@@ -5,6 +5,8 @@ export type Me = {
   id: number; username: string; name: string; avatar_url: string | null; admin: boolean; moderator: boolean
   /** How they chose to be shown. An older server doesn't say. */
   status?: Status
+  /** What the server can do that older ones can't. */
+  features?: ('chat_only' | 'known_files' | 'reactions' | 'pins')[]
   permissions: string[]; may_invite_with: string[]; must_change_password: boolean
   restriction: { kind: string; expires_at?: string | null } | null
 }
@@ -12,10 +14,13 @@ export type Me = {
 export type Room = { id: number; kind: 'text' | 'voice'; name: string; topic: string | null; position: number; people_limit: number | null; newest?: number; read?: number }
 export type Person = { id: number; username: string; name: string; avatar_url: string | null; role: string | null; online: boolean; away?: boolean }
 export type InVoice = { user: number; muted: boolean; sharing: boolean; watching: boolean; since: number }
+export type Reaction = { emoji: string; users: number[] }
 export type Attached = { type: 'video' | 'image'; id: string }
 export type Message = {
   id: number; room: number; deleted: boolean; at: string; user?: number | null; username?: string | null; name?: string
   avatar_url?: string | null; text?: string; reply_to?: number | null; media?: Attached | null; edited_at?: string | null
+  /** Not there from a server that doesn't have them. */
+  pinned?: boolean; reactions?: Reaction[]
 }
 
 export type Uploader = { username: string; name: string; display_name: string | null; avatar_url: string | null } | null

@@ -119,5 +119,7 @@ async fn an_upload_that_was_cut_off_carries_on() {
     // The same one again is said to be there already.
     let again = upload::send(&api, &admin, &clip, &details, Arc::new(|_| ())).await.unwrap_err();
     assert_eq!(again.code, "conflict", "{again}");
+    // And can be known without sending it.
+    assert!(upload::known(&api, &admin, &clip, true).await.unwrap().is_some());
     api.sign_out(&admin).await.unwrap();
 }

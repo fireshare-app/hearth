@@ -52,6 +52,45 @@ async fn a_redirect_never_takes_the_token_along() {
     assert!(!seen.contains("authorization") && !seen.contains("fsd_") && !seen.contains("cookie") && !seen.contains("referer"), "{seen}");
 }
 
+/// A server that keeps its files in a bucket, which answers with `status` and `head`.
+async fn with_bucket(status: &'static str, head: &'static str) -> Api {
+    let (bucket, _) = server(move |_| answer(status, head, "part")).await;
+    let to = format!("location: {}/b/videos/a/original.mp4?X-Amz-Signature=1\r\n", bucket.origin());
+    let (first, _) = server(move |_| answer("302 Found", &to, "")).await;
+    Api::new(first).unwrap()
+}
+
+#[tokio::test]
+async fn files_in_a_bucket_play() {
+    let path = "/_content/video/a.mp4";
+    for head in ["content-type: video/mp4\r\ncontent-range: bytes 0-3/4\r\n", "content-type: binary/octet-stream\r\ncontent-range: bytes 0-3/4\r\n", "content-range: bytes 0-3/4\r\n"] {
+        let api = with_bucket("206 Partial Content", head).await;
+        for _ in 0..2 {
+            let got = media::get(&api, "fsd_t", path, Some("bytes=0-")).await.unwrap();
+            assert_eq!((got.status, got.body.as_slice()), (206, &b"part"[..]));
+            assert_eq!((got.headers["content-type"].as_bytes(), got.headers["content-range"].as_bytes()), (&b"video/mp4"[..], &b"bytes 0-3/4"[..]));
+        }
+    }
+    // A page is no video, whatever its name says.
+    let api = with_bucket("206 Partial Content", "content-type: text/html\r\n").await;
+    assert_eq!(media::get(&api, "fsd_t", path, Some("bytes=0-")).await.err().unwrap().code, "type");
+    // A bucket that refuses says nothing about the sign-in.
+    let api = with_bucket("401 Unauthorized", "content-type: application/json\r\n").await;
+    assert_eq!(media::get(&api, "fsd_t", path, Some("bytes=0-")).await.err().unwrap().code, "bucket");
+}
+
+#[tokio::test]
+async fn a_bucket_can_be_behind_the_servers_own_name() {
+    let (a, _) = server(|asked| match asked.starts_with("GET /b/") {
+        true => answer("200 OK", "content-type: image/png\r\n", "png"),
+        false => answer("302 Found", "location: /b/original.png\r\n", ""),
+    }).await;
+    let api = Api::new(a).unwrap();
+    assert_eq!(media::get(&api, "fsd_t", "/api/image?id=a", None).await.unwrap().body, b"png");
+    let (a, _) = server(|_| answer("302 Found", "location: /api/image?again\r\n", "")).await;
+    assert_eq!(media::get(&Api::new(a).unwrap(), "fsd_t", "/api/image?id=a", None).await.err().unwrap().code, "redirect");
+}
+
 #[tokio::test]
 async fn a_public_server_cannot_point_the_app_into_the_home() {
     // An address in numbers, so nothing is looked up.

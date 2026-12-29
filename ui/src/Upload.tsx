@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { host } from './bridge'
 import { Icon } from './icons'
 import { GamePicker, TagPicker, useGames } from './Library'
-import { addFiles, ask, can, changeSending, complain, dropUpload, type Sending, startUpload, useLive, useStore } from './store'
+import { addFiles, ask, can, changeSending, complain, dropUpload, has, type Sending, startUpload, useLive, useStore } from './store'
 import type { Tag } from './types'
 import { bytes, Button, Check, cx, Empty, Field, IconButton, Select, TextField, useLoad } from './ui'
 
@@ -73,6 +73,9 @@ export function Fields({ server, s }: { server: string; s: Sending }) {
       <GamePicker games={games} value={s.details.game_id ?? null} disabled={fixed} onChange={(id) => put({ game_id: id ?? undefined })} />
       {!!folders?.folders.length && <Field label="Folder">{(id) => <Select id={id} disabled={fixed} value={s.details.folder ?? folders.default_folder ?? folders.folders[0]} onChange={(folder) => put({ folder })} options={folders.folders.map((f) => ({ value: f, name: f }))} />}</Field>}
       {can(me, 'manage_tags') && <div className="field"><label>Tags</label><TagPicker server={server} tags={tags} mayMake onChange={(t) => { setTags(t); put({ tag_ids: t.map((x) => x.id) }) }} /></div>}
+      {has(me, 'chat_only') && (
+        <Check on={!!s.details.chat_only} disabled={fixed} onChange={(chat_only) => put({ chat_only })} title="Keep it out of the website" hint="It's seen in the app, and left out of Home, Videos and Images on the website. An administrator can add it there later." />
+      )}
     </>
   )
 }

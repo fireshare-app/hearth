@@ -23,12 +23,14 @@ export type Live = {
   read: Record<number, number>
   talk: Record<number, Talk>
   typing: Record<number, Record<number, number>>
+  /** Goes up each time something is pinned or unpinned in a room. */
+  pins: Record<number, number>
   share: { height: number; fps: number; mbps: number }
 }
 
 export type Sending = {
   key: number; id: number | null; server: string; file: number; name: string; size: number; kind: 'video' | 'image' | null
-  details: { title?: string; folder?: string; game_id?: number; tag_ids: number[] }
+  details: { title?: string; folder?: string; game_id?: number; tag_ids: number[]; chat_only?: boolean }
   postTo: number | null
   /** Dropped in the room it is posted to, and seen to there. */
   inRoom: boolean
@@ -83,7 +85,7 @@ export function useStore<T>(pick: (s: State) => T): T {
 }
 
 const NOTHING: Live = {
-  status: 'connecting', me: null, rooms: [], people: [], voice: {}, newest: {}, read: {}, talk: {}, typing: {},
+  status: 'connecting', me: null, rooms: [], people: [], voice: {}, newest: {}, read: {}, talk: {}, typing: {}, pins: {},
   share: { height: 1080, fps: 60, mbps: 8 },
 }
 export const liveOf = (s: State, id: string | null): Live => (id && s.live[id]) || NOTHING
@@ -111,6 +113,8 @@ export async function ask<T>(server: string, path: string, { method = 'GET', que
   return answer
 }
 
+/** Whether the server can do it: an older one can't. */
+export const has = (me: Me | null, feature: NonNullable<Me['features']>[number]) => !!me?.features?.includes(feature)
 export const can = (me: Me | null, permission: string) => !!me && (me.admin || me.permissions.includes(permission))
 
 // ---- servers ----------------------------------------------------------------------------------
@@ -186,6 +190,7 @@ export async function saveSettings(change: Partial<Settings>) {
 type Incoming = {
   type: string; nonce?: string; message?: Message; id?: number; room?: number; user?: number; code?: string; text?: string
   rooms?: Room[]; people?: Person[]; voice?: Record<number, InVoice[]>; me?: Me
+  reactions?: Message['reactions']; pinned?: boolean
 }
 
 const pending = new Map<string, (error: string | null) => void>()
@@ -224,6 +229,10 @@ function heard(id: string, is: string, m?: Incoming) {
     }
     case 'edited': return change(id, m.message!.room, (list) => list.map((x) => (x.id === m.message!.id ? m.message! : x)))
     case 'deleted': return change(id, m.room!, (list) => list.map((x) => (x.id === m.id ? { id: x.id, room: x.room, at: x.at, deleted: true } : x)))
+    case 'reactions': return change(id, m.room!, (list) => list.map((x) => (x.id === m.id ? { ...x, reactions: m.reactions } : x)))
+    case 'pinned':
+      setLive(id, (l) => ({ pins: { ...l.pins, [m.room!]: (l.pins[m.room!] ?? 0) + 1 } }))
+      return change(id, m.room!, (list) => list.map((x) => (x.id === m.id ? { ...x, pinned: m.pinned } : x)))
     case 'read': return setLive(id, (l) => ({ read: { ...l.read, [m.room!]: Math.max(l.read[m.room!] ?? 0, m.id!) } }))
     case 'typing': return setLive(id, (l) => ({ typing: { ...l.typing, [m.room!]: { ...l.typing[m.room!], [m.user!]: Date.now() } } }))
     case 'error':
@@ -263,10 +272,27 @@ export async function loadOlder(id: string, room: number) {
   const talk = liveOf(state, id).talk[room]
   if (!talk?.more || !talk.list.length) return
   const p = await ask<Pageful>(id, `/api/rooms/${room}/messages`, { query: { before: String(talk.list[0].id) } })
-  setLive(id, (l) => ({ talk: { ...l.talk, [room]: { ...l.talk[room], list: [...p.messages, ...l.talk[room].list], quoted: { ...quotes(p), ...l.talk[room].quoted }, more: p.more } } }))
+  // Asked for twice at once, by scrolling and by looking for a message, it comes twice.
+  setLive(id, (l) => ({ talk: { ...l.talk, [room]: { ...l.talk[room], list: [...p.messages.filter((m) => m.id < l.talk[room].list[0].id), ...l.talk[room].list], quoted: { ...quotes(p), ...l.talk[room].quoted }, more: p.more } } }))
 }
 
 export const tell = (server: string, message: object) => call<boolean>('rooms_send', { server, message })
+
+/** For what shows once the server has done it: says so when it can't be asked. */
+export async function tellOr(server: string, message: object) {
+  if (!(await tell(server, message).catch(() => false))) note('The server can\'t be reached. Try again in a moment.', true)
+}
+
+/** Loads further back until a message is there. False when it isn't any more. */
+export async function reach(server: string, room: number, id: number): Promise<boolean> {
+  for (;;) {
+    const talk = liveOf(state, server).talk[room]
+    if (talk?.list.some((m) => m.id === id)) return true
+    if (!talk?.more || !talk.list.length || talk.list[0].id < id) return false
+    await loadOlder(server, room)
+    if (liveOf(state, server).talk[room]?.list[0].id === talk.list[0].id) return false
+  }
+}
 
 /** Null when it was sent, else why not. */
 export async function sendMessage(server: string, room: number, text: string, extra: { reply_to?: number; media?: { type: string; id: string } } = {}): Promise<string | null> {
@@ -310,11 +336,12 @@ let sendKey = 0
 export function addFiles(server: string, files: Picked[], room: number | null = null) {
   if (room !== null && files.length && !mayUpload(server)) return
   const good = files.filter((f) => f.kind)
+  const chat_only = room !== null && has(liveOf(state, server).me, 'chat_only')
   if (good.length < files.length) note('Fireshare takes MP4, MOV, WebM, JPG, PNG, WebP, GIF and AVIF files. The others were left out.', true)
   if (!good.length) return
   const added: Sending[] = good.map((f) => ({
     key: ++sendKey, id: null, server, file: f.file, name: f.name, size: f.size, kind: f.kind, postTo: room, inRoom: room !== null, sent: 0, began: 0, state: 'draft',
-    details: { title: f.title ?? f.name.replace(/\.[^.]+$/, ''), tag_ids: [] },
+    details: { title: f.title ?? f.name.replace(/\.[^.]+$/, ''), tag_ids: [], chat_only },
   }))
   set({ sending: [...state.sending, ...added], ...(room === null && { page: { at: 'upload' }, from: null }) })
 }
@@ -324,6 +351,12 @@ export async function startUpload(key: number) {
   const s = state.sending.find((x) => x.key === key)
   if (!s) return
   changeSending(key, { state: 'waiting', sent: 0, error: undefined })
+  if (s.postTo && has(liveOf(state, s.server).me, 'known_files')) {
+    // Not finding out is no trouble: then it is sent, and the server says so.
+    const id = await call<string | null>('upload_known', { server: s.server, file: s.file, details: s.details }).catch(() => null)
+    if (!state.sending.some((x) => x.key === key)) return
+    if (id) return postExisting(s, id)
+  }
   const before = s.postTo ? await mineOf(s).catch(() => null) : null
   try {
     if (before) known.set(key, before)
@@ -337,6 +370,11 @@ export function dropUpload(key: number) {
   if (s?.id != null && (s.state === 'waiting' || s.state === 'going')) void call('upload_stop', { id: s.id })
   set({ sending: state.sending.filter((x) => x.key !== key) })
 }
+function postExisting(s: Sending, id: string) {
+  changeSending(s.key, { state: 'done', sent: s.size })
+  note(`That ${s.kind === 'video' ? 'video' : 'image'} was on the server already, so that one is posted.`)
+  void post(s.key, id, true)
+}
 function uploadNews(e: { id: number; is: string; sent?: number; error?: Failure }) {
   // The first news can come before the answer that says which one it is about.
   const s = state.sending.find((x) => x.id === e.id)
@@ -344,12 +382,9 @@ function uploadNews(e: { id: number; is: string; sent?: number; error?: Failure 
   if (e.is === 'going' && s.state !== 'done') changeSending(s.key, { state: 'going', sent: e.sent ?? 0, began: s.began || Date.now() })
   if (e.is === 'failed') {
     const { detail, text } = e.error ?? {}
-    // The server has this video already, and says which it is: as good as a new one to post.
-    if (s.postTo && s.kind === 'video' && detail?.error === 'duplicate' && typeof detail.video_id === 'string') {
-      changeSending(s.key, { state: 'done', sent: s.size })
-      note('That video was on the server already, so that one is posted.')
-      return void post(s.key, detail.video_id)
-    }
+    // The server has this file already, and says which it is: as good as a new one to post.
+    const twin = detail?.error === 'duplicate' && (s.kind === 'video' ? detail.video_id : detail.image_id)
+    if (s.postTo && typeof twin === 'string') return postExisting(s, twin)
     changeSending(s.key, { state: 'failed', error: typeof detail?.message === 'string' ? detail.message : text })
   }
   if (e.is === 'done') {
@@ -396,12 +431,12 @@ async function postWhenReady(key: number) {
   notPosted(key, 'Uploaded, but the server is still adding it. Post it from its page when it\'s there.')
 }
 
-async function post(key: number, id: string) {
+async function post(key: number, id: string, there = false) {
   const s = state.sending.find((x) => x.key === key)
   if (!s?.postTo) return
   posted.add(`${s.server}/${id}`)
   // Its picture is made a little after it: without one, everyone in the room would see a gap.
-  for (let i = 0; i < 15 && !(await hasPicture(s, id)); i++) await wait(2000)
+  for (let i = 0; !there && i < 15 && !(await hasPicture(s, id)); i++) await wait(2000)
   const error = await sendMessage(s.server, s.postTo, '', { media: { type: s.kind!, id } })
   if (error) return notPosted(key, error)
   if (s.inRoom) set({ sending: state.sending.filter((x) => x.key !== key) })

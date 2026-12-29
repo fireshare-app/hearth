@@ -2,9 +2,12 @@ import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState 
 import { host } from './bridge'
 import { Icon } from './icons'
 import { ClipPicker, MediaCard } from './MediaCard'
+import { MessageMenu, type MenuAt } from './MessageMenu'
+import { PinsButton, useShown, type Shown } from './Pins'
 import { PostFiles } from './PostFiles'
+import { EmojiPicker, Reactions, react } from './Reactions'
 import { RoomDialog } from './Sidebar'
-import { addFiles, can, complain, go, isUnread, loadOlder, loadTalk, markRead, note, pasted, sendMessage, tell, useLive } from './store'
+import { addFiles, can, complain, go, has, isUnread, loadOlder, loadTalk, markRead, note, pasted, sendMessage, tell, useLive } from './store'
 import type { Attached, Message, Person } from './types'
 import { Avatar, Button, clock, colorOf, Confirm, cx, Empty, IconButton, Loading, Modal, Select } from './ui'
 import { goWatch } from './voice'
@@ -62,7 +65,7 @@ function Moderate({ server, m, onClose }: { server: string; m: Message; onClose:
   )
 }
 
-export function MessageList({ server, room, onReply, small }: { server: string; room: number; onReply?: (m: Message) => void; small?: boolean }) {
+export function MessageList({ server, room, onReply, small, shown }: { server: string; room: number; onReply?: (m: Message) => void; small?: boolean; shown?: Shown | null }) {
   const live = useLive(server)
   const talk = live.talk[room]
   const box = useRef<HTMLDivElement>(null)
@@ -71,6 +74,8 @@ export function MessageList({ server, room, onReply, small }: { server: string; 
   const older = useRef<{ height: number } | null>(null)
   const [editing, setEditing] = useState<{ id: number; text: string } | null>(null)
   const [asking, setAsking] = useState<{ what: 'delete' | 'moderate'; m: Message } | null>(null)
+  const [menu, setMenu] = useState<(MenuAt & { id: number }) | null>(null)
+  const [picking, setPicking] = useState<{ id: number; x: number; y: number } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const load = () => { setError(null); loadTalk(server, room).catch((e) => setError(e.text)) }
   useEffect(() => { if (!talk) load() }, [server, room])
@@ -99,6 +104,17 @@ export function MessageList({ server, room, onReply, small }: { server: string; 
     return () => window.removeEventListener('focus', seen)
   }, [live.newest[room], live.read[room], talk])
 
+  // A message that was asked for is brought into view, and stands out for a moment.
+  useEffect(() => {
+    const found = shown && box.current?.querySelector(`[data-id="${shown.id}"]`)
+    if (!found) return
+    atEnd.current = false
+    found.scrollIntoView({ block: 'center' })
+    found.classList.add('found')
+    const t = setTimeout(() => found.classList.remove('found'), 2200)
+    return () => { clearTimeout(t); found.classList.remove('found') }
+  }, [shown])
+
   if (!talk) return <div className="messages"><Loading error={error} retry={load} /></div>
   const scrolled = () => {
     const b = box.current!
@@ -114,6 +130,10 @@ export function MessageList({ server, room, onReply, small }: { server: string; 
   }
   const find = (id: number) => talk.list.find((m) => m.id === id) ?? talk.quoted[id]
   const mod = !!live.me?.moderator
+  const reacts = has(live.me, 'reactions') && !live.me?.restriction
+  const mayPin = has(live.me, 'pins') && !live.me?.restriction && (mod || can(live.me, 'manage_rooms'))
+  // As it is now: it can change, or go, while its menu is open.
+  const about = menu && talk.list.find((m) => m.id === menu.id && !m.deleted)
   let before: Message | null = null
   return (
     <div className={cx('messages', small && 'small')} ref={box} onScroll={scrolled}>
@@ -130,7 +150,13 @@ export function MessageList({ server, room, onReply, small }: { server: string; 
             <Fragment key={m.id}>
               {newDay && <div className="day"><span>{new Date(m.at).toDateString() === new Date().toDateString() ? 'Today' : new Date(m.at).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</span></div>}
               {m.deleted ? <p className="gone">A message was deleted</p> : (
-                <article className={cx('message', follows && 'follows')}>
+                <article data-id={m.id} className={cx('message', follows && 'follows', (menu?.id === m.id || picking?.id === m.id) && 'open')}
+                  onContextMenu={(e) => {
+                    if ((e.target as Element).closest('input, .context-menu, dialog')) return
+                    e.preventDefault()
+                    setMenu({ id: m.id, x: e.clientX, y: e.clientY, key: Date.now(), media: !!e.currentTarget.querySelector('.media'),
+                      link: (e.target as Element).closest('.as-link')?.textContent ?? null, picked: e.currentTarget.contains(getSelection()?.anchorNode ?? null) ? getSelection()!.toString().trim() : '' })
+                  }}>
                   {!follows && <button type="button" className="face" aria-label={`${m.name}'s profile`} disabled={!m.username} onClick={() => m.username && go({ at: 'profile', username: m.username })}><Avatar server={server} who={m} size={small ? 26 : 40} /></button>}
                   <div className="said">
                     {m.reply_to && <p className="answers"><Icon name="reply" size={13} />{answer && !answer.deleted ? <><b>{answer.name}</b> {answer.text?.slice(0, 120) || 'a clip'}</> : 'a message that is gone'}</p>}
@@ -141,12 +167,19 @@ export function MessageList({ server, room, onReply, small }: { server: string; 
                       </form>
                     ) : (m.text || (small && !follows)) && <p className="text selectable">{small && !follows && <><b title={clock(m.at)} style={{ color: colorOf(m.username ?? m.name) }}>{m.name}</b> </>}<Words text={m.text ?? ''} />{m.edited_at && <small> (edited)</small>}</p>}
                     {m.media && <MediaCard server={server} media={m.media} />}
+                    {!!m.reactions?.length && <Reactions server={server} m={m} may={reacts} onMore={(x, y) => setPicking({ id: m.id, x, y })} />}
                   </div>
+                  {m.pinned && <span className="pinned" title="Pinned"><Icon name="pin" size={13} /></span>}
                   <div className="tools">
+                    {reacts && <IconButton icon="smile" label="React" size={16} onClick={(e) => setPicking({ id: m.id, x: e.clientX, y: e.clientY })} />}
                     {onReply && <IconButton icon="reply" label="Reply" size={16} onClick={() => onReply(m)} />}
                     {mine && !!m.text && <IconButton icon="pencil" label="Edit" size={16} onClick={() => setEditing({ id: m.id, text: m.text ?? '' })} />}
                     {!mine && mod && m.user && <IconButton icon="warn" label="Moderate" size={16} onClick={() => setAsking({ what: 'moderate', m })} />}
                     {(mine || mod) && <IconButton icon="trash" label="Delete" size={16} onClick={() => setAsking({ what: 'delete', m })} />}
+                    <IconButton icon="more" label="More" size={16} aria-haspopup="menu" onClick={(e) => {
+                      const { left, bottom } = e.currentTarget.getBoundingClientRect()
+                      setMenu({ id: m.id, x: left, y: bottom + 4, key: Date.now(), media: !!e.currentTarget.closest('article')?.querySelector('.media'), link: null, picked: '' })
+                    }} />
                   </div>
                 </article>
               )}
@@ -154,6 +187,18 @@ export function MessageList({ server, room, onReply, small }: { server: string; 
           )
         })}
       </div>
+      {menu && about && (
+        <MessageMenu key={menu.key} server={server} m={about} at={menu} onClose={() => setMenu((now) => (now === menu ? null : now))}
+          onReact={reacts ? (emoji) => (emoji ? react(server, about, live.me!.id, emoji) : setPicking({ id: about.id, x: menu.x, y: menu.y })) : undefined}
+          onReply={onReply && (() => onReply(about))} mayPin={mayPin}
+          onEdit={about.user === live.me?.id && about.text ? () => setEditing({ id: about.id, text: about.text ?? '' }) : undefined}
+          onModerate={mod && about.user && about.user !== live.me?.id ? () => setAsking({ what: 'moderate', m: about }) : undefined}
+          onDelete={mod || about.user === live.me?.id ? () => setAsking({ what: 'delete', m: about }) : undefined} />
+      )}
+      {picking && <EmojiPicker key={`${picking.id}/${picking.x}/${picking.y}`} at={picking} onClose={() => setPicking((now) => (now === picking ? null : now))} onPick={(emoji) => {
+        const m = talk.list.find((x) => x.id === picking.id)
+        if (m && live.me) react(server, m, live.me.id, emoji, true)
+      }} />}
       {asking?.what === 'delete' && <Confirm title="Delete this message?" text={asking.m.text?.slice(0, 200) || 'The clip stays in the library.'} yes="Delete" onClose={() => setAsking(null)} onYes={() => void tell(server, { type: 'delete', id: asking.m.id })} />}
       {asking?.what === 'moderate' && <Moderate server={server} m={asking.m} onClose={() => setAsking(null)} />}
     </div>
@@ -237,6 +282,7 @@ export function TextRoom({ server, room: id }: { server: string; room: number })
   const [reply, setReply] = useState<Message | null>(null)
   const [people, setPeople] = useState(true)
   const [editing, setEditing] = useState(false)
+  const [shown, show] = useShown(server, id)
   const room = live.rooms.find((r) => r.id === id)
   if (!room) return <main className="page">{live.status === 'connecting' ? <Loading /> : <Empty icon="hash" title="That room is gone" />}</main>
   return (
@@ -245,9 +291,10 @@ export function TextRoom({ server, room: id }: { server: string; room: number })
         <header className="page-head">
           <Icon name="hash" /><h1>{room.name}</h1><p>{room.topic}</p>
           {can(live.me, 'manage_rooms') && <IconButton icon="gear" label="Room settings" onClick={() => setEditing(true)} />}
+          <PinsButton server={server} room={id} name={`#${room.name}`} onShow={show} />
           <IconButton icon="people" label={people ? 'Hide people' : 'Show people'} className={cx(people && 'blue')} onClick={() => setPeople(!people)} />
         </header>
-        <MessageList server={server} room={id} onReply={setReply} />
+        <MessageList server={server} room={id} onReply={setReply} shown={shown} />
         <Composer server={server} room={id} name={`#${room.name}`} reply={reply} onReplied={() => setReply(null)} />
         <Typing server={server} room={id} />
       </main>

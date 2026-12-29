@@ -7,6 +7,7 @@ use futures_util::{StreamExt, TryStreamExt, stream};
 use reqwest::multipart::{Form, Part};
 use reqwest::{Body, Method};
 use serde::Deserialize;
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -44,12 +45,15 @@ pub struct Details {
     pub folder: Option<String>,
     pub game_id: Option<u64>,
     pub tag_ids: Vec<u64>,
+    /// Seen in the room it is posted to and in the app, and not in the website's lists.
+    pub chat_only: bool,
 }
 
 impl Details {
     fn put(&self, mut form: Form) -> Form {
         for (key, value) in [("title", self.title.clone()), ("folder", self.folder.clone()), ("game_id", self.game_id.map(|n| n.to_string())),
-                             ("tag_ids", (!self.tag_ids.is_empty()).then(|| self.tag_ids.iter().map(u64::to_string).collect::<Vec<_>>().join(",")))] {
+                             ("tag_ids", (!self.tag_ids.is_empty()).then(|| self.tag_ids.iter().map(u64::to_string).collect::<Vec<_>>().join(","))),
+                             ("chat_only", self.chat_only.then(|| "1".to_string()))] {
             if let Some(value) = value {
                 form = form.text(key, value);
             }
@@ -118,6 +122,24 @@ fn upload_id(token: &str, file: &File, folder: &str) -> String {
 /// it may well have failed after taking all of it.
 fn passing(e: &Error) -> bool {
     matches!(e.code, "offline" | "wait")
+}
+
+/// How much of a file the server knows it by.
+const KNOWN_BY: u64 = 16 * 1024 * 1024;
+
+/// What the server has this file as, if it does. Only the file's hash is sent.
+pub async fn known(api: &Api, token: &str, path: &Path, chat_only: bool) -> Result<Option<String>> {
+    let Some(kind) = kind_of(path) else { return Ok(None) };
+    let mut start = Vec::new();
+    tokio::fs::File::open(path).await.map_err(gone)?.take(KNOWN_BY).read_to_end(&mut start).await.map_err(gone)?;
+    let body = json!({"kind": kind, "hash": hash(&start), "chat_only": chat_only});
+    let found = api.ask(token, "POST", "/api/app/known-file", &[], Some(&body)).await?;
+    Ok(found["id"].as_str().map(str::to_string))
+}
+
+/// As the server writes it.
+fn hash(bytes: &[u8]) -> String {
+    format!("{:032x}", xxhash_rust::xxh3::xxh3_128(bytes))
 }
 
 pub async fn send(api: &Api, token: &str, path: &Path, details: &Details, progress: Progress) -> Result<()> {
@@ -225,4 +247,14 @@ async fn video(api: &Api, token: &str, path: &Path, details: &Details, progress:
 
 async fn wait(tries: u32) {
     tokio::time::sleep(Duration::from_secs(2u64.pow(tries.min(5)))).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_hash_is_the_one_the_server_makes() {
+        assert_eq!(hash(b""), "99aa06d3014798d86001c324468d497f");
+    }
 }
