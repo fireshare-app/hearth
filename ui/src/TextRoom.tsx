@@ -1,0 +1,234 @@
+import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { host } from './bridge'
+import { Icon } from './icons'
+import { ClipPicker, MediaCard } from './MediaCard'
+import { RoomDialog } from './Sidebar'
+import { can, complain, go, isUnread, loadOlder, loadTalk, markRead, note, sendMessage, tell, useLive } from './store'
+import type { Attached, Message, Person } from './types'
+import { Avatar, Button, clock, colorOf, Confirm, cx, Empty, IconButton, Loading, Modal, Select } from './ui'
+
+const LINK = /https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]'}]/g
+
+/** Text with its links made so. What a link shows is where it goes, always. */
+export function Words({ text }: { text: string }) {
+  const out: ReactNode[] = []
+  let from = 0
+  for (const m of text.matchAll(LINK)) {
+    out.push(text.slice(from, m.index), <button key={m.index} type="button" className="as-link" onClick={() => host.openLink(m[0])}>{m[0]}</button>)
+    from = m.index + m[0].length
+  }
+  return <>{out}{text.slice(from)}</>
+}
+
+function People({ server }: { server: string }) {
+  const live = useLive(server)
+  const where = (p: Person) => {
+    for (const r of live.rooms) {
+      const v = live.voice[r.id]?.find((x) => x.user === p.id)
+      if (v) return v.sharing ? `Sharing in ${r.name}` : `In ${r.name}`
+    }
+    return p.role === 'admin' ? 'Administrator' : p.role === 'mod' ? 'Moderator' : null
+  }
+  const group = (name: string, list: Person[]) => list.length > 0 && (
+    <>
+      <h3>{name}, {list.length}</h3>
+      {list.map((p) => (
+        <button key={p.id} type="button" className={cx('person', !p.online && 'away')} onClick={() => go({ at: 'profile', username: p.username })}>
+          <Avatar server={server} who={p} size={34} online={p.online} /><span><b>{p.name}</b>{where(p) && <small>{where(p)}</small>}</span>
+        </button>
+      ))}
+    </>
+  )
+  return <aside className="people">{group('Online', live.people.filter((p) => p.online))}{group('Offline', live.people.filter((p) => !p.online))}</aside>
+}
+
+const TIMES = [{ value: 60, name: '1 minute' }, { value: 300, name: '5 minutes' }, { value: 600, name: '10 minutes' }, { value: 3600, name: '1 hour' }, { value: 86400, name: '1 day' }]
+
+function Moderate({ server, m, onClose }: { server: string; m: Message; onClose: () => void }) {
+  const [seconds, setSeconds] = useState(600)
+  const act = (message: object) => { void tell(server, { type: 'mod', user: m.user, ...message }); onClose() }
+  return (
+    <Modal title={`Moderate ${m.name}`} about="Holds in every room, in voice, in comments and in live chat." onClose={onClose}>
+      <div className="stack">
+        <div className="row"><Select label="For how long" value={seconds} options={TIMES} onChange={setSeconds} /><Button onClick={() => act({ action: 'timeout', seconds })}>Time out</Button></div>
+        <footer><Button onClick={() => act({ action: 'lift' })}>Lift timeouts</Button><Button look="danger" onClick={() => act({ action: 'ban' })}>Ban, and delete the last day</Button></footer>
+      </div>
+    </Modal>
+  )
+}
+
+export function MessageList({ server, room, onReply, small }: { server: string; room: number; onReply?: (m: Message) => void; small?: boolean }) {
+  const live = useLive(server)
+  const talk = live.talk[room]
+  const box = useRef<HTMLDivElement>(null)
+  const atEnd = useRef(true)
+  const top = useRef(0)
+  const older = useRef<{ height: number } | null>(null)
+  const [editing, setEditing] = useState<{ id: number; text: string } | null>(null)
+  const [asking, setAsking] = useState<{ what: 'delete' | 'moderate'; m: Message } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const load = () => { setError(null); loadTalk(server, room).catch((e) => setError(e.text)) }
+  useEffect(() => { if (!talk) load() }, [server, room])
+
+  useLayoutEffect(() => {
+    const b = box.current
+    if (!b) return
+    if (older.current) {
+      b.scrollTop += b.scrollHeight - older.current.height
+      older.current = null
+    } else if (atEnd.current) b.scrollTop = b.scrollHeight
+  }, [talk])
+  // Pictures come in later and make the list longer.
+  useEffect(() => {
+    const inner = box.current?.firstElementChild
+    if (!inner) return
+    const o = new ResizeObserver(() => { if (atEnd.current && box.current) box.current.scrollTop = box.current.scrollHeight })
+    o.observe(inner)
+    return () => o.disconnect()
+  }, [!!talk])
+  useEffect(() => {
+    const seen = () => { if (atEnd.current && document.hasFocus() && isUnread(live, room)) markRead(server, room) }
+    seen()
+    window.addEventListener('focus', seen)
+    return () => window.removeEventListener('focus', seen)
+  }, [live.newest[room], live.read[room], talk])
+
+  if (!talk) return <div className="messages"><Loading error={error} retry={load} /></div>
+  const scrolled = () => {
+    const b = box.current!
+    // Only scrolling up leaves the end: a picture that loads moves the end away by itself.
+    if (b.scrollHeight - b.scrollTop - b.clientHeight < 60) atEnd.current = true
+    else if (b.scrollTop < top.current) atEnd.current = false
+    top.current = b.scrollTop
+    if (atEnd.current && document.hasFocus()) markRead(server, room)
+    if (b.scrollTop < 200 && talk.more && !older.current) {
+      older.current = { height: b.scrollHeight }
+      loadOlder(server, room).catch((e) => { older.current = null; complain(e) })
+    }
+  }
+  const find = (id: number) => talk.list.find((m) => m.id === id) ?? talk.quoted[id]
+  const mod = !!live.me?.moderator
+  let before: Message | null = null
+  return (
+    <div className={cx('messages', small && 'small')} ref={box} onScroll={scrolled}>
+      <div>
+        {!talk.list.length && <Empty icon="hash" title="Nothing here yet">Say something, or post a clip.</Empty>}
+        {talk.list.map((m) => {
+          const last = before
+          before = m
+          const newDay = !small && (!last || new Date(last.at).toDateString() !== new Date(m.at).toDateString())
+          const follows = !newDay && last && !last.deleted && !m.deleted && last.user === m.user && !m.reply_to && +new Date(m.at) - +new Date(last.at) < 5 * 60e3
+          const answer = m.reply_to ? find(m.reply_to) : null
+          const mine = m.user === live.me?.id
+          return (
+            <Fragment key={m.id}>
+              {newDay && <div className="day"><span>{new Date(m.at).toDateString() === new Date().toDateString() ? 'Today' : new Date(m.at).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</span></div>}
+              {m.deleted ? <p className="gone">A message was deleted</p> : (
+                <article className={cx('message', follows && 'follows')}>
+                  {!follows && <button type="button" className="face" aria-label={`${m.name}'s profile`} disabled={!m.username} onClick={() => m.username && go({ at: 'profile', username: m.username })}><Avatar server={server} who={m} size={small ? 26 : 38} /></button>}
+                  <div className="said">
+                    {m.reply_to && <p className="answers"><Icon name="reply" size={13} />{answer && !answer.deleted ? <><b>{answer.name}</b> {answer.text?.slice(0, 120) || 'a clip'}</> : 'a message that is gone'}</p>}
+                    {!follows && <p className="by"><b style={{ color: colorOf(m.username ?? m.name) }}>{m.name}</b> <time>{clock(m.at)}</time></p>}
+                    {editing?.id === m.id ? (
+                      <form onSubmit={(e) => { e.preventDefault(); void tell(server, { type: 'edit', id: m.id, text: editing.text }); setEditing(null) }}>
+                        <input autoFocus aria-label="Edit message" maxLength={2000} value={editing.text} onChange={(e) => setEditing({ id: m.id, text: e.target.value })} onKeyDown={(e) => { if (e.key === 'Escape') setEditing(null) }} />
+                      </form>
+                    ) : m.text && <p className="text selectable"><Words text={m.text} />{m.edited_at && <small> (edited)</small>}</p>}
+                    {m.media && <MediaCard server={server} media={m.media} />}
+                  </div>
+                  <div className="tools">
+                    {onReply && <IconButton icon="reply" label="Reply" size={16} onClick={() => onReply(m)} />}
+                    {mine && !!m.text && <IconButton icon="pencil" label="Edit" size={16} onClick={() => setEditing({ id: m.id, text: m.text ?? '' })} />}
+                    {!mine && mod && m.user && <IconButton icon="warn" label="Moderate" size={16} onClick={() => setAsking({ what: 'moderate', m })} />}
+                    {(mine || mod) && <IconButton icon="trash" label="Delete" size={16} onClick={() => setAsking({ what: 'delete', m })} />}
+                  </div>
+                </article>
+              )}
+            </Fragment>
+          )
+        })}
+      </div>
+      {asking?.what === 'delete' && <Confirm title="Delete this message?" text={asking.m.text?.slice(0, 200) || 'The clip stays in the library.'} yes="Delete" onClose={() => setAsking(null)} onYes={() => void tell(server, { type: 'delete', id: asking.m.id })} />}
+      {asking?.what === 'moderate' && <Moderate server={server} m={asking.m} onClose={() => setAsking(null)} />}
+    </div>
+  )
+}
+
+export function Composer({ server, room, name, reply, onReplied }: { server: string; room: number; name: string; reply?: Message | null; onReplied?: () => void }) {
+  const live = useLive(server)
+  const [text, setText] = useState('')
+  const [clip, setClip] = useState<Attached | null>(null)
+  const [picking, setPicking] = useState(false)
+  const typed = useRef(0)
+  const box = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => { if (reply) box.current?.focus() }, [reply])
+  const held = live.me?.restriction
+  const send = async () => {
+    const words = text.trim()
+    if (!words && !clip) return
+    setText('')
+    setClip(null)
+    onReplied?.()
+    const error = await sendMessage(server, room, words, { reply_to: reply?.id, media: clip ?? undefined })
+    if (error) {
+      note(error, true)
+      // Back where it was, unless something new is being written.
+      setText((now) => now || words)
+      setClip((now) => now ?? clip)
+    }
+  }
+  if (held) return <div className="composer held">{held.kind === 'ban' ? 'You\'re banned from chat here.' : 'You\'re timed out, and can read but not write.'}</div>
+  return (
+    <div className="composer">
+      {reply && <p className="replying"><Icon name="reply" size={14} />Replying to <b>{reply.name}</b><IconButton icon="close" size={14} label="Don't reply" onClick={onReplied} /></p>}
+      {clip && <div className="with"><MediaCard server={server} media={clip} /><IconButton icon="close" label="Take off" onClick={() => setClip(null)} /></div>}
+      <div className="write">
+        <IconButton icon="plus" label="Post a clip" onClick={() => setPicking(true)} />
+        <textarea ref={box} rows={1} aria-label={`Message ${name}`} placeholder={`Message ${name}`} maxLength={2000} value={text}
+          onChange={(e) => {
+            setText(e.target.value)
+            if (Date.now() - typed.current > 3000) { typed.current = Date.now(); void tell(server, { type: 'typing', room }) }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() }
+            if (e.key === 'Escape') onReplied?.()
+          }} />
+        <IconButton icon="send" label="Send" className="go" disabled={(!text.trim() && !clip) || live.status !== 'online'} onClick={() => void send()} />
+      </div>
+      {picking && <ClipPicker server={server} onClose={() => setPicking(false)} onPick={(m) => { setClip(m); setPicking(false); box.current?.focus() }} />}
+    </div>
+  )
+}
+
+function Typing({ server, room }: { server: string; room: number }) {
+  const live = useLive(server)
+  const [, tick] = useState(0)
+  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 1500); return () => clearInterval(t) }, [])
+  const names = Object.entries(live.typing[room] ?? {}).filter(([, at]) => Date.now() - at < 5000).map(([id]) => live.people.find((p) => p.id === +id)?.name).filter(Boolean)
+  return <p className="typing" aria-live="polite">{names.length === 1 ? `${names[0]} is typing` : names.length > 1 ? `${names.length} people are typing` : ''}</p>
+}
+
+export function TextRoom({ server, room: id }: { server: string; room: number }) {
+  const live = useLive(server)
+  const [reply, setReply] = useState<Message | null>(null)
+  const [people, setPeople] = useState(true)
+  const [editing, setEditing] = useState(false)
+  const room = live.rooms.find((r) => r.id === id)
+  if (!room) return <main className="page">{live.status === 'connecting' ? <Loading /> : <Empty icon="hash" title="That room is gone" />}</main>
+  return (
+    <>
+      <main className="page chat">
+        <header className="page-head">
+          <Icon name="hash" /><h1>{room.name}</h1><p>{room.topic}</p>
+          {can(live.me, 'manage_rooms') && <IconButton icon="gear" label="Room settings" onClick={() => setEditing(true)} />}
+          <IconButton icon="people" label={people ? 'Hide people' : 'Show people'} className={cx(people && 'blue')} onClick={() => setPeople(!people)} />
+        </header>
+        <MessageList server={server} room={id} onReply={setReply} />
+        <Composer server={server} room={id} name={`#${room.name}`} reply={reply} onReplied={() => setReply(null)} />
+        <Typing server={server} room={id} />
+      </main>
+      {people && <People server={server} />}
+      {editing && <RoomDialog server={server} room={room} kind="text" onClose={() => setEditing(false)} />}
+    </>
+  )
+}

@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "bar",
+  "description": "The small window shown while sharing. All it can do is end the share, and be moved.",
+  "local": true,
+  "windows": ["bar"],
+  "permissions": ["allow-stop-sharing", "core:window:allow-start-dragging"]
+}

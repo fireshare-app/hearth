@@ -1,0 +1,60 @@
+// The way to the app's core. In the app that is Tauri. While developing in a browser it is
+// `cargo run -p fireshare-core --example bridge`, which does the same over HTTP.
+import { invoke, isTauri } from '@tauri-apps/api/core'
+import { listen as tauriListen } from '@tauri-apps/api/event'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+
+export type Failure = { code: string; text: string; detail?: Record<string, unknown> }
+export type Picked = { file: number; name: string; size: number; kind: 'video' | 'image' | null }
+
+const DEV = import.meta.env.DEV
+const inApp = isTauri()
+const WINDOWS = navigator.userAgent.includes('Windows')
+const BRIDGE = 'http://127.0.0.1:5175'
+
+export function failure(e: unknown): Failure {
+  if (e && typeof e === 'object' && 'text' in e && 'code' in e) return e as Failure
+  return { code: 'app', text: typeof e === 'string' && e ? e : 'Something in the app went wrong. Try again.' }
+}
+
+async function overHttp<T>(what: string, args: object): Promise<T> {
+  const r = await fetch(`${BRIDGE}/call/${what}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(args) })
+  const v = await r.json()
+  if (!r.ok) throw v
+  return v
+}
+
+export function call<T = null>(what: string, args: object = {}): Promise<T> {
+  return DEV && !inApp ? overHttp(what, args) : invoke<T>('call', { what, args })
+}
+
+let source: EventSource | undefined
+export function listen<T>(event: string, heard: (payload: T) => void): () => void {
+  if (DEV && !inApp) {
+    source ??= new EventSource(`${BRIDGE}/events`)
+    const on = (e: MessageEvent) => heard(JSON.parse(e.data))
+    source.addEventListener(event, on)
+    return () => source?.removeEventListener(event, on)
+  }
+  const off = tauriListen<T>(event, (e) => heard(e.payload))
+  return () => void off.then((f) => f())
+}
+
+/** A picture or video of a server's, by its path there. */
+export function media(server: string, path: string): string {
+  if (DEV && !inApp) return `${BRIDGE}/media/${server}${path}`
+  return `${WINDOWS ? 'http://fsmedia.localhost' : 'fsmedia://localhost'}/${server}${path}`
+}
+
+export const VOICE = DEV && !inApp ? 'http://127.0.0.1:5174' : WINDOWS ? 'http://fsvoice.frame.localhost' : 'fsvoice://frame.localhost'
+
+/** What only the window can do. In a browser these do nothing, or the nearest thing. */
+export const host = {
+  pickFiles: () => (DEV && !inApp ? overHttp<Picked[]>('dev_pick_files', {}) : invoke<Picked[]>('pick_files')),
+  openLink: (url: string) => (DEV && !inApp ? void window.open(url, '_blank', 'noopener') : void invoke('open_link', { url })),
+  takeLink: () => (inApp ? invoke<string | null>('take_link') : Promise.resolve(null)),
+  inVoice: (on: boolean) => { if (inApp) void invoke('in_voice', { on }) },
+  minimize: () => { if (inApp) void getCurrentWindow().minimize() },
+  maximize: () => { if (inApp) void getCurrentWindow().toggleMaximize() },
+  close: () => { if (inApp) void getCurrentWindow().close() },
+}

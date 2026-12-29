@@ -1,0 +1,230 @@
+//! Calls to a server's API.
+use crate::address::Address;
+use crate::net::{self, Leads};
+use crate::{Error, Result};
+use futures_util::StreamExt;
+use reqwest::{Method, Response, StatusCode};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::time::Duration;
+
+/// The newest version of the server's app API this app knows.
+const API: u64 = 1;
+/// The most an answer may be. A library of ten thousand clips is some 15 MB.
+const MOST: usize = 48 * 1024 * 1024;
+
+/// What a server says of itself before anyone signs in.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Info {
+    pub name: String,
+    pub rooms: bool,
+    pub voice: bool,
+    #[serde(default)]
+    pub account_requests: bool,
+}
+
+#[derive(Clone)]
+pub struct Api {
+    pub address: Address,
+    http: reqwest::Client,
+}
+
+/// How a sign-in went. The token is for the store, and never for the interface.
+pub enum SignIn {
+    Done { token: String, me: Value },
+    NeedsCode { step: String },
+}
+
+impl Api {
+    pub fn new(address: Address) -> Result<Api> {
+        Ok(Api { http: net::client(Leads::to(&address), true)?, address })
+    }
+
+    pub fn request(&self, method: Method, path: &str, token: Option<&str>) -> Result<reqwest::RequestBuilder> {
+        let mut r = self.http.request(method, self.address.join(path)?);
+        if let Some(token) = token {
+            let mut value = http::HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| crate::store::signed_out())?;
+            value.set_sensitive(true);
+            r = r.header(http::header::AUTHORIZATION, value);
+        }
+        Ok(r)
+    }
+
+    async fn call(&self, method: Method, path: &str, token: Option<&str>, query: &[(String, String)], body: Option<&Value>) -> Result<Value> {
+        let mut r = self.request(method, path, token)?.query(query).timeout(Duration::from_secs(60));
+        if let Some(body) = body {
+            r = r.json(body);
+        }
+        answer(r.send().await.map_err(net::failed)?).await
+    }
+
+    pub async fn info(&self) -> Result<Info> {
+        let not = || Error::new("not_fireshare", "There's no Fireshare server there, or it's too old for the app. Its owner may need to update it.");
+        let found = match self.call(Method::GET, "/api/app/info", None, &[], None).await {
+            Ok(v) => v,
+            Err(e) if e.code == "offline" || e.code == "certificate" || e.code == "moved" => return Err(e),
+            Err(_) => return Err(not()),
+        };
+        if found["fireshare"] != true {
+            return Err(not());
+        }
+        if found["api"].as_u64().is_none_or(|v| v > API) {
+            return Err(Error::new("old_app", "This server is newer than the app. Update the app to use it."));
+        }
+        let mut info: Info = serde_json::from_value(found).map_err(|_| not())?;
+        info.name = info.name.chars().filter(|c| !c.is_control()).take(80).collect();
+        Ok(info)
+    }
+
+    pub async fn sign_in(&self, username: &str, password: &str, device: &str) -> Result<SignIn> {
+        let body = json!({"username": username, "password": password, "device": device});
+        signed_in(self.call(Method::POST, "/api/app/login", None, &[], Some(&body)).await?)
+    }
+
+    pub async fn sign_in_code(&self, step: &str, code: &str, device: &str) -> Result<SignIn> {
+        let body = json!({"step": step, "code": code, "device": device});
+        signed_in(self.call(Method::POST, "/api/app/login/mfa", None, &[], Some(&body)).await?)
+    }
+
+    pub async fn look(&self, code: &str) -> Result<Value> {
+        self.call(Method::POST, "/api/app/invite/look", None, &[], Some(&json!({"code": code}))).await
+    }
+
+    pub async fn accept(&self, code: &str, username: &str, password: &str, name: &str, device: &str) -> Result<SignIn> {
+        let body = json!({"code": code, "username": username, "password": password, "display_name": name, "device": device});
+        signed_in(self.call(Method::POST, "/api/app/invite/accept", None, &[], Some(&body)).await?)
+    }
+
+    pub async fn sign_out(&self, token: &str) -> Result<()> {
+        self.call(Method::POST, "/api/app/logout", Some(token), &[], None).await.map(|_| ())
+    }
+
+    /// Whatever else the interface asks a server for.
+    pub async fn ask(&self, token: &str, method: &str, path: &str, query: &[(String, String)], body: Option<&Value>) -> Result<Value> {
+        let method = match method {
+            "GET" => Method::GET,
+            "POST" => Method::POST,
+            "PUT" => Method::PUT,
+            "DELETE" => Method::DELETE,
+            _ => return Err(Error::new("path", "The app can't do that.")),
+        };
+        if !may_ask(&method, path) {
+            return Err(Error::new("path", "The app can't do that."));
+        }
+        self.call(method, path, Some(token), query, body).await
+    }
+
+    /// Leave to send a screen into a room: the sharing program's token, which stays here.
+    pub async fn share(&self, token: &str, room: u64) -> Result<Value> {
+        self.call(Method::POST, &format!("/api/rooms/{room}/share"), Some(token), &[], None).await
+    }
+}
+
+/// The interface gets no answer that has a device's token or a share's in it.
+fn may_ask(method: &Method, path: &str) -> bool {
+    let kept = ["/api/app/login", "/api/app/logout", "/api/app/invite/"];
+    // The same path in other clothes (a doubled slash, an escape) is not a path the app uses.
+    path.starts_with("/api/") && !path.contains("//") && !path.contains('%')
+        && !kept.iter().any(|k| path.starts_with(k))
+        && !(method == Method::POST && path.starts_with("/api/rooms/") && path.trim_end_matches('/').ends_with("/share"))
+}
+
+fn signed_in(v: Value) -> Result<SignIn> {
+    let bad = || Error::new("server", "The server answered with something the app doesn't understand.");
+    if v["mfa_required"] == true {
+        return Ok(SignIn::NeedsCode { step: v["step"].as_str().ok_or_else(bad)?.into() });
+    }
+    let token = v["token"].as_str().filter(|t| t.starts_with("fsd_") && t.len() < 200 && t.bytes().all(|b| b.is_ascii_graphic())).ok_or_else(bad)?;
+    if !v["me"]["username"].is_string() {
+        return Err(bad());
+    }
+    Ok(SignIn::Done { token: token.into(), me: v["me"].clone() })
+}
+
+/// All of a body, unless it is more than `most`.
+pub async fn read(response: Response, most: usize) -> Result<Vec<u8>> {
+    let big = || Error::new("server", "The server's answer was too large.");
+    if response.content_length().is_some_and(|n| n > most as u64) {
+        return Err(big());
+    }
+    let mut out = Vec::new();
+    let mut parts = response.bytes_stream();
+    while let Some(part) = parts.next().await {
+        let part = part.map_err(net::failed)?;
+        if out.len() + part.len() > most {
+            return Err(big());
+        }
+        out.extend_from_slice(&part);
+    }
+    Ok(out)
+}
+
+/// The JSON of a good answer, or what went wrong in the server's words.
+pub async fn answer(response: Response) -> Result<Value> {
+    let status = response.status();
+    if status.is_redirection() {
+        return Err(moved(&response));
+    }
+    let kind = response.headers().get(http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_ascii_lowercase();
+    let body = read(response, if status.is_success() { MOST } else { 256 * 1024 }).await?;
+    let value: Option<Value> = if kind.contains("json") { serde_json::from_slice(&body).ok() } else { None };
+    if status.is_success() {
+        return Ok(value.unwrap_or(Value::Null));
+    }
+    let value = value.unwrap_or(Value::Null);
+    let said = value["error"].as_str().map(str::to_string)
+        .or_else(|| (kind.starts_with("text/plain") || kind.starts_with("text/html")).then(|| String::from_utf8_lossy(&body).trim().to_string()))
+        .filter(|t| !t.is_empty() && t.len() <= 400 && !t.contains('<'));
+    let code = match status {
+        StatusCode::UNAUTHORIZED if value["signed_out"] == true => "signed_out",
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => "refused",
+        StatusCode::NOT_FOUND => "gone",
+        StatusCode::CONFLICT => "conflict",
+        StatusCode::TOO_MANY_REQUESTS => "wait",
+        // What a proxy says while the server behind it restarts.
+        s if (502..=504).contains(&s.as_u16()) => "offline",
+        s if s.is_client_error() => "invalid",
+        _ => "server",
+    };
+    let text = said.unwrap_or_else(|| match status.as_u16() {
+        401 | 403 => "You can't do that on this server.".into(),
+        404 => "That's gone, or it was never there.".into(),
+        413 => "That's too large for this server.".into(),
+        429 => "Too many requests. Wait a moment.".into(),
+        502..=504 => "The server isn't answering right now. Try again in a minute.".into(),
+        n => format!("The server had a problem (error {n})."),
+    });
+    Err(Error { code, text, detail: value.is_object().then_some(value) })
+}
+
+fn moved(response: &Response) -> Error {
+    let to = response.headers().get(http::header::LOCATION).and_then(|v| v.to_str().ok()).and_then(|l| response.url().join(l).ok());
+    match to.and_then(|u| Address::parse(u.as_str()).ok()) {
+        Some(a) if !a.is_same_place(response.url()) => Error::new("moved", format!("This server is at {} now. Use that address.", a.shown())),
+        _ => Error::new("server", "The server sent the app in a circle. Something in front of it may need a sign-in of its own."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_the_interface_may_ask() {
+        for path in ["/api/videos", "/api/app/me", "/api/app/invites", "/api/app/sessions/3", "/api/rooms/2/voice", "/api/rooms/2/watch"] {
+            assert!(may_ask(&Method::POST, path), "{path}");
+        }
+        for path in ["/api/app/login", "/api/app/login/mfa", "/api/app/logout", "/api/app/invite/accept", "/api/rooms/2/share", "/api/rooms/2/share/",
+                     "/api//app/login", "/api/app/log%69n", "/login", "/_rooms/", "/_voice/rtc"] {
+            assert!(!may_ask(&Method::POST, path), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_sign_in_must_look_like_one() {
+        assert!(signed_in(json!({"token": "x", "me": {"username": "a"}})).is_err());
+        assert!(signed_in(json!({"token": "fsd_a\nb", "me": {"username": "a"}})).is_err());
+        assert!(signed_in(json!({"token": "fsd_ab"})).is_err());
+        assert!(signed_in(json!({"token": "fsd_ab", "me": {"username": "a"}})).is_ok());
+    }
+}

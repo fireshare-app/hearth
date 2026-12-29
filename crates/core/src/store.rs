@@ -1,0 +1,159 @@
+//! The servers someone has added, and their device tokens. The list is a file; the tokens are
+//! in the system's credential store (Windows Credential Manager), never in the file.
+use crate::address::Address;
+use crate::{Error, Result};
+use rand::Rng;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Server {
+    /// This app's own name for it: what the interface says instead of an address.
+    pub id: String,
+    pub address: Address,
+    pub name: String,
+    pub username: String,
+}
+
+pub trait Secrets: Send + Sync {
+    fn get(&self, id: &str) -> Option<String>;
+    fn set(&self, id: &str, token: &str) -> Result<()>;
+    fn remove(&self, id: &str);
+}
+
+/// Windows Credential Manager, or the Mac's keychain while developing.
+pub struct SystemSecrets;
+
+impl SystemSecrets {
+    fn entry(id: &str) -> Option<keyring::Entry> {
+        keyring::Entry::new("Fireshare", id).ok()
+    }
+}
+
+impl Secrets for SystemSecrets {
+    fn get(&self, id: &str) -> Option<String> {
+        SystemSecrets::entry(id)?.get_password().ok()
+    }
+    fn set(&self, id: &str, token: &str) -> Result<()> {
+        SystemSecrets::entry(id).and_then(|e| e.set_password(token).ok())
+            .ok_or_else(|| Error::new("store", "Windows would not save the sign-in. Try again."))
+    }
+    fn remove(&self, id: &str) {
+        if let Some(e) = SystemSecrets::entry(id) {
+            let _ = e.delete_credential();
+        }
+    }
+}
+
+pub struct Servers {
+    file: PathBuf,
+    list: Mutex<Vec<Server>>,
+    secrets: Box<dyn Secrets>,
+}
+
+impl Servers {
+    pub fn open(file: &Path, secrets: Box<dyn Secrets>) -> Servers {
+        // One that can't be read starts empty; what it held is signed in to again.
+        let list = std::fs::read(file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        Servers { file: file.into(), list: Mutex::new(list), secrets }
+    }
+
+    pub fn list(&self) -> Vec<Server> {
+        self.list.lock().unwrap().clone()
+    }
+
+    pub fn get(&self, id: &str) -> Result<Server> {
+        self.list().into_iter().find(|s| s.id == id).ok_or_else(|| Error::new("no_server", "That server isn't in the app any more."))
+    }
+
+    pub fn token(&self, id: &str) -> Result<String> {
+        self.secrets.get(id).ok_or_else(signed_out)
+    }
+
+    /// Keep a sign-in. Signing in again to a server that is here takes the old one's place.
+    pub fn add(&self, address: Address, name: &str, username: &str, token: &str) -> Result<Server> {
+        let mut list = self.list.lock().unwrap();
+        let old = list.iter().position(|s| s.address == address);
+        let id = old.map_or_else(|| format!("{:016x}", rand::rng().random::<u64>()), |i| list[i].id.clone());
+        let server = Server { id, address, name: name.chars().filter(|c| !c.is_control()).take(80).collect(), username: username.into() };
+        self.secrets.set(&server.id, token)?;
+        match old {
+            Some(i) => list[i] = server.clone(),
+            None => list.push(server.clone()),
+        }
+        self.save(&list)?;
+        Ok(server)
+    }
+
+    pub fn forget_token(&self, id: &str) {
+        self.secrets.remove(id);
+    }
+
+    pub fn remove(&self, id: &str) -> Result<()> {
+        let mut list = self.list.lock().unwrap();
+        list.retain(|s| s.id != id);
+        self.secrets.remove(id);
+        self.save(&list)
+    }
+
+    fn save(&self, list: &[Server]) -> Result<()> {
+        let failed = |_| Error::new("store", "The list of servers could not be saved.");
+        if let Some(folder) = self.file.parent() {
+            std::fs::create_dir_all(folder).map_err(failed)?;
+        }
+        let new = self.file.with_extension("new");
+        std::fs::write(&new, serde_json::to_vec_pretty(list).unwrap_or_default()).map_err(failed)?;
+        std::fs::rename(&new, &self.file).map_err(failed)
+    }
+}
+
+pub fn signed_out() -> Error {
+    Error::new("signed_out", "You're signed out of this server. Sign in again.")
+}
+
+#[cfg(test)]
+pub mod testing {
+    use super::*;
+    /// Tokens kept in memory, for tests.
+    #[derive(Default)]
+    pub struct MemorySecrets(Mutex<std::collections::HashMap<String, String>>);
+    impl Secrets for MemorySecrets {
+        fn get(&self, id: &str) -> Option<String> {
+            self.0.lock().unwrap().get(id).cloned()
+        }
+        fn set(&self, id: &str, token: &str) -> Result<()> {
+            self.0.lock().unwrap().insert(id.into(), token.into());
+            Ok(())
+        }
+        fn remove(&self, id: &str) {
+            self.0.lock().unwrap().remove(id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn servers_are_kept_without_their_tokens() {
+        let folder = std::env::temp_dir().join(format!("fireshare-store-{:x}", rand::rng().random::<u64>()));
+        let file = folder.join("servers.json");
+        let servers = Servers::open(&file, Box::new(testing::MemorySecrets::default()));
+        let a = servers.add(Address::parse("a.example").unwrap(), "A\u{7}", "sam", "fsd_one").unwrap();
+        servers.add(Address::parse("b.example").unwrap(), "B", "sam", "fsd_two").unwrap();
+        let again = servers.add(Address::parse("https://a.example/").unwrap(), "A2", "sam", "fsd_three").unwrap();
+        assert_eq!((again.id.as_str(), servers.list().len(), servers.token(&a.id).unwrap().as_str()), (a.id.as_str(), 2, "fsd_three"));
+        assert_eq!(a.name, "A");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("fsd_"), "{text}");
+        assert_eq!(Servers::open(&file, Box::new(testing::MemorySecrets::default())).list(), servers.list());
+        servers.remove(&a.id).unwrap();
+        assert_eq!(servers.token(&a.id).unwrap_err().code, "signed_out");
+        // An address no one could have added doesn't come back from an edited file.
+        std::fs::write(&file, text.replace("https://a.example", "http://a.example")).unwrap();
+        assert!(Servers::open(&file, Box::new(testing::MemorySecrets::default())).list().is_empty());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}

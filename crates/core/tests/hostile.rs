@@ -1,0 +1,115 @@
+//! A server that means harm, or is broken: what it can get the app to do.
+use fireshare_core::address::Address;
+use fireshare_core::api::Api;
+use fireshare_core::rooms::{Event, Rooms};
+use fireshare_core::{media, net};
+use std::sync::{Arc, Mutex};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+/// Answers every connection with `reply`, and keeps what it was sent.
+async fn server(reply: impl Fn(&str) -> Vec<u8> + Send + Sync + 'static) -> (Address, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = Address::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (kept, reply) = (seen.clone(), Arc::new(reply));
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = listener.accept().await {
+            let (kept, reply) = (kept.clone(), reply.clone());
+            tokio::spawn(async move {
+                let mut buf = vec![0; 16 * 1024];
+                let n = s.read(&mut buf).await.unwrap_or(0);
+                let asked = String::from_utf8_lossy(&buf[..n]).to_string();
+                let answer = reply(&asked);
+                kept.lock().unwrap().push(asked);
+                let _ = s.write_all(&answer).await;
+                let _ = s.shutdown().await;
+            });
+        }
+    });
+    (address, seen)
+}
+
+fn answer(status: &str, headers: &str, body: &str) -> Vec<u8> {
+    format!("HTTP/1.1 {status}\r\n{headers}content-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).into_bytes()
+}
+
+#[tokio::test]
+async fn a_redirect_never_takes_the_token_along() {
+    let (other, at_other) = server(|_| answer("200 OK", "content-type: video/mp4\r\n", "video")).await;
+    let to = format!("location: {}/secret\r\n", other.origin());
+    let (first, _) = server(move |_| answer("302 Found", &to, "")).await;
+    let api = Api::new(first).unwrap();
+    // An API call goes nowhere else at all.
+    let e = api.ask("fsd_token", "GET", "/api/videos", &[], None).await.unwrap_err();
+    assert_eq!(e.code, "moved", "{e}");
+    assert!(at_other.lock().unwrap().is_empty());
+    // Media may, without the token or anything else about where it came from.
+    let got = media::get(&api, "fsd_token", "/_content/video/a.mp4", Some("bytes=0-")).await;
+    assert!(got.is_err()); // whole and not the part that was asked for
+    let seen = at_other.lock().unwrap().join("\n").to_lowercase();
+    assert!(seen.contains("get /secret"), "{seen}");
+    assert!(!seen.contains("authorization") && !seen.contains("fsd_") && !seen.contains("cookie") && !seen.contains("referer"), "{seen}");
+}
+
+#[tokio::test]
+async fn a_public_server_cannot_point_the_app_into_the_home() {
+    // An address in numbers, so nothing is looked up.
+    let public = Address::parse("https://93.184.215.14").unwrap();
+    for to in ["https://192.168.1.1/", "https://127.0.0.1/", "https://[::1]/", "https://[::ffff:10.0.0.1]/", "https://localhost/", "https://169.254.169.254/",
+               "https://router.local/", "http://example.com/", "file:///etc/passwd", "https://a@example.com/"] {
+        assert!(net::elsewhere(&public, &to.parse().unwrap()).await.is_err(), "{to}");
+    }
+    // A public name that leads to a private address is found out when it is looked up.
+    assert!(net::resolve("localhost", 80, net::Leads::PublicOnly).await.is_err());
+    assert!(net::resolve("93.184.215.14", 80, net::Leads::PrivateOnly).await.is_err());
+}
+
+#[tokio::test]
+async fn only_media_comes_through_as_media() {
+    for kind in ["text/html", "image/svg+xml", "application/javascript"] {
+        let head = format!("content-type: {kind}\r\n");
+        let (a, _) = server(move |_| answer("200 OK", &head, "<script>alert(1)</script>")).await;
+        let e = media::get(&Api::new(a).unwrap(), "fsd_t", "/_content/derived/x/thumbnail", None).await.err().unwrap();
+        assert_eq!(e.code, "type");
+    }
+    let (a, seen) = server(|_| answer("200 OK", "content-type: image/png\r\nset-cookie: a=b\r\naccess-control-allow-origin: *\r\nx-own: 1\r\n", "png")).await;
+    let api = Api::new(a).unwrap();
+    let got = media::get(&api, "fsd_t", "/_content/derived/x/thumbnail", None).await.unwrap();
+    let names: Vec<_> = got.headers.keys().map(|k| k.as_str()).collect();
+    assert!(!names.iter().any(|n| ["set-cookie", "access-control-allow-origin", "x-own"].contains(n)), "{names:?}");
+    assert_eq!(got.headers["x-content-type-options"], "nosniff");
+    let before = seen.lock().unwrap().len();
+    for path in ["/api/app/me", "/_rooms/", "//evil.example/_content/", "/_content/../api/app/me", "/_content/a#b"] {
+        assert!(media::get(&api, "fsd_t", path, None).await.is_err(), "{path}");
+    }
+    assert_eq!(seen.lock().unwrap().len(), before);
+}
+
+#[tokio::test]
+async fn an_endless_or_odd_answer_ends() {
+    let (a, _) = server(|_| b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 99999999999\r\n\r\n{".to_vec()).await;
+    let e = Api::new(a).unwrap().ask("fsd_t", "GET", "/api/videos", &[], None).await.unwrap_err();
+    assert_eq!(e.text, "The server's answer was too large.");
+    // A page from something in front of the server isn't shown as if it were a message.
+    let (a, _) = server(|_| answer("502 Bad Gateway", "content-type: text/html\r\n", "<html>nginx</html>")).await;
+    let e = Api::new(a).unwrap().ask("fsd_t", "GET", "/api/videos", &[], None).await.unwrap_err();
+    assert!(e.text.contains("isn't answering"), "{e}");
+    let (a, _) = server(|_| answer("200 OK", "content-type: text/html\r\n", "<html>")).await;
+    assert_eq!(Api::new(a).unwrap().info().await.unwrap_err().code, "not_fireshare");
+    let (a, _) = server(|_| answer("200 OK", "content-type: application/json\r\n", r#"{"fireshare":true,"api":2,"name":"x","rooms":true,"voice":true}"#)).await;
+    assert_eq!(Api::new(a).unwrap().info().await.unwrap_err().code, "old_app");
+}
+
+#[tokio::test]
+async fn the_rooms_end_when_the_server_says_so() {
+    for (status, event) in [("401 Unauthorized", Event::SignedOut), ("403 Forbidden", Event::NoRooms)] {
+        let (a, seen) = server(move |_| answer(status, "", "")).await;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let rooms = Rooms::connect(a, "fsd_t".into(), move |e| { let _ = tx.send(e); });
+        assert_eq!(rx.recv().await, Some(event));
+        let asked = seen.lock().unwrap()[0].to_lowercase();
+        assert!(asked.contains("authorization: bearer fsd_t") && !asked.contains("origin:"), "{asked}");
+        assert!(!rooms.send(serde_json::json!({"type": "nonsense"})));
+    }
+}

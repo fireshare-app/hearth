@@ -1,0 +1,21 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "The app's window. The voice frame inside it is on an address Tauri doesn't count as the app's, so none of this is open to it.",
+  "local": true,
+  "windows": ["main"],
+  "permissions": [
+    "allow-call",
+    "allow-pick-files",
+    "allow-open-link",
+    "allow-take-link",
+    "allow-in-voice",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-start-dragging",
+    "core:window:allow-close",
+    "core:window:allow-is-maximized"
+  ]
+}

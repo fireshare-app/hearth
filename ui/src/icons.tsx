@@ -1,0 +1,52 @@
+import type { ReactNode } from 'react'
+
+const shapes: Record<string, ReactNode> = {
+  search: <><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.500 4.500" /></>,
+  gear: <><circle cx="12" cy="12" r="3" /><path d="M12 2.800v3M12 18.200v3M2.800 12h3M18.200 12h3M5.500 5.500l2.100 2.100M16.400 16.400l2.100 2.100M18.500 5.500l-2.100 2.100M7.600 16.400l-2.100 2.100" /></>,
+  user: <><circle cx="12" cy="8" r="4" /><path d="M4 20c1-4 4-6 8-6s7 2 8 6" /></>,
+  people: <><circle cx="9" cy="8" r="3.500" /><path d="M2.500 19c.8-3.400 3.200-5 6.500-5s5.700 1.600 6.500 5M16 5a3.500 3.500 0 0 1 0 6.500M18 14.500c2 .7 3.200 2.200 3.700 4.500" /></>,
+  upload: <path d="M12 16V4M7 9l5-5 5 5M4 16v3a1.500 1.500 0 0 0 1.500 1.500h13A1.500 1.500 0 0 0 20 19v-3" />,
+  plus: <path d="M12 5v14M5 12h14" />,
+  eye: <><path d="M2.500 12C5 7.500 8.200 5.500 12 5.500s7 2 9.500 6.500c-2.500 4.500-5.700 6.500-9.500 6.500S5 16.500 2.500 12z" /><circle cx="12" cy="12" r="3" /></>,
+  hangup: <path d="M3 14.500c-.6-1.600-.2-3 1-4 4.500-3.600 11.500-3.600 16 0 1.200 1 1.600 2.400 1 4l-.5 1-4.500-1.200v-2.800c-2.600-1-5.400-1-8 0v2.800L3.500 15.500z" />,
+  headphones: <><path d="M4 15v-3a8 8 0 0 1 16 0v3" /><rect x="3" y="14" width="4.500" height="6.500" rx="1.800" /><rect x="16.500" y="14" width="4.500" height="6.500" rx="1.800" /></>,
+  deaf: <><path d="M4 15v-3a8 8 0 0 1 11.500-7.200M18.500 7.500A8 8 0 0 1 20 12v3M3.500 3.500l17 17" /><rect x="3" y="14" width="4.500" height="6.500" rx="1.800" /></>,
+  send: <path d="M4 4.500 21 12 4 19.500l2.500-7.500zM6.500 12H21" />,
+  speaker: <path d="M4 9.500v5h3.500L12 19V5L7.500 9.500zM15.500 9a4 4 0 0 1 0 6M18 6.500a7.500 7.500 0 0 1 0 11" />,
+  signal: <path d="M5 19v-4M10 19v-7M15 19V9M20 19V5" />,
+  minimize: <path d="M6 12h12" />,
+  maximize: <rect x="6.500" y="6.500" width="11" height="11" />,
+  close: <path d="M6 6l12 12M18 6 6 18" />,
+  play: <path d="M7 4.500v15l12-7.500z" />,
+  mic: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3" /></>,
+  micOff: <path d="M9 5.500A3 3 0 0 1 15 6v5M9 9v2a3 3 0 0 0 4.500 2.600M5.500 11.500a6.500 6.500 0 0 0 10 5.500M18.500 11.500c0 .8-.1 1.500-.4 2.200M12 18v3M3.500 3.500l17 17" />,
+  reply: <path d="M9 7 4 12l5 5M4 12h10a6 6 0 0 1 6 6v1" />,
+  hash: <path d="M9.500 4 7.500 20M16.500 4l-2 16M4 9h16.500M3.500 15H20" />,
+  share: <><rect x="3" y="4" width="18" height="13" rx="2.500" /><path d="M12 13.500V8M9.500 10 12 7.500l2.500 2.500M8.500 20.500h7" /></>,
+  screen: <><rect x="3" y="4" width="18" height="13" rx="2.500" /><path d="M8.500 20.500h7M12 17v3.500" /></>,
+  chat: <path d="M4 5.500h16v11h-8.500L7 20v-3.500H4z" />,
+  image: <><rect x="3" y="4" width="18" height="16" rx="3" /><circle cx="9" cy="10" r="1.600" /><path d="m4 18 5-4 3 2 4-4 4 4" /></>,
+  video: <><rect x="3" y="5" width="18" height="14" rx="3" /><path d="m10 9 5 3-5 3z" /></>,
+  lock: <><rect x="5" y="10.500" width="14" height="10" rx="2.500" /><path d="M8 10.500V8a4 4 0 0 1 8 0v2.500" /></>,
+  unlocked: <><rect x="5" y="10.500" width="14" height="10" rx="2.500" /><path d="M8 10.500V8a4 4 0 0 1 7.500-2" /></>,
+  info: <><circle cx="12" cy="12" r="9" /><path d="M12 11v5.500M12 7.600v.1" /></>,
+  link: <path d="M10 14a4 4 0 0 0 6 .3l3-3a4 4 0 0 0-5.700-5.700L12 7M14 10a4 4 0 0 0-6-.3l-3 3a4 4 0 0 0 5.700 5.700L12 17" />,
+  external: <path d="M14 4h6v6M20 4l-9 9M18 14v4.500A1.500 1.500 0 0 1 16.500 20h-11A1.500 1.500 0 0 1 4 18.500v-11A1.500 1.500 0 0 1 5.500 6H10" />,
+  back: <path d="m15 6-6 6 6 6" />,
+  down: <path d="m6 9 6 6 6-6" />,
+  trash: <path d="M4 7h16M9 7V4.500h6V7M6.500 7l1 13h9l1-13" />,
+  full: <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />,
+  check: <path d="m5 12.500 4.500 4.500L19 7.500" />,
+  pencil: <path d="M4 20l1-4.500L16 4.500 19.500 8 8.500 19zM13.500 7l3.500 3.500" />,
+  warn: <path d="M12 4 2.500 20h19zM12 10v4.500M12 17v.1" />,
+}
+
+export type IconName = keyof typeof shapes
+
+export function Icon({ name, size = 19 }: { name: string; size?: number }) {
+  return (
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      {shapes[name]}
+    </svg>
+  )
+}
