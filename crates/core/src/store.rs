@@ -29,6 +29,7 @@ pub struct SystemSecrets;
 
 impl SystemSecrets {
     fn entry(id: &str) -> Option<keyring::Entry> {
+        // The app's first name. Under another, everyone would be signed out.
         keyring::Entry::new("Fireshare", id).ok()
     }
 }

@@ -1,0 +1,27 @@
+/* What the app opens with, below the title bar and under the notes: the fireplace, dark until its flame wakes up. */
+.opening { position: fixed; z-index: 3; inset: 38px 0 0; display: grid; place-items: center; background: var(--deep); transition: opacity .35s; }
+.opening .hearth { width: min(720px, 86vw, 100vh); height: auto; max-height: calc(100vh - 60px); transition: transform .45s; }
+.opening.leaving { opacity: 0; pointer-events: none; }
+.opening.leaving .hearth { transform: scale(1.04); }
+.opening.leaving .wake { visibility: hidden; }
+.flying { position: fixed; z-index: 6; left: 0; top: 0; height: auto; transform-origin: 0 0; visibility: hidden; pointer-events: none; }
+.flying ellipse { fill: #110022; }
+
+.opening .rise { animation: opening-rise .6s cubic-bezier(.2, .8, .3, 1) both; }
+.opening .embers { animation: opening-show .35s .3s both, hearth-ember 1.3s .65s ease-in-out infinite alternate; }
+.opening .light { animation: opening-show .8s .65s ease-out both; }
+.opening .wake { transform-origin: 256px 400px; animation: opening-wake .75s .55s both; }
+.opening .open { transform-origin: 256px 322px; animation: opening-eyes .3s 1.3s cubic-bezier(.3, 1.6, .6, 1) both; }
+.opening .name { fill: none; stroke: var(--text); stroke-width: 19; stroke-linecap: round; stroke-linejoin: round; animation: opening-name .6s 1.35s cubic-bezier(.2, .8, .3, 1) both; }
+.opening .flicker { animation-delay: 1.4s; } .opening .flame { animation-delay: .55s; } .opening .look { animation-delay: 1.8s; } .opening .blink { animation-delay: 2.1s; }
+
+@keyframes opening-rise { from { opacity: 0; transform: translateY(14px); } }
+@keyframes opening-show { from { opacity: 0; } }
+@keyframes opening-name { from { opacity: 0; transform: translateY(10px); } }
+@keyframes opening-wake {
+  0% { transform: scale(0); animation-timing-function: cubic-bezier(.2, .7, .4, 1); }
+  55% { transform: scale(.92, 1.1); animation-timing-function: ease-in-out; }
+  78% { transform: scale(1.04, .96); animation-timing-function: ease-in-out; }
+}
+@keyframes opening-eyes { from { transform: scaleY(.12); } }
+@media (prefers-reduced-motion: reduce) { .opening .hearth { transition: none; } .opening.leaving .hearth { transform: none; } .opening.leaving .wake { visibility: visible; } }

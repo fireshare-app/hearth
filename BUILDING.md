@@ -1,4 +1,4 @@
-# Building Fireshare for Windows
+# Building Hearth
 
 ## The installer
 
@@ -31,7 +31,10 @@ These couldn't be tried on the Mac this was written on, so start with them:
 5. **Share a whole screen**, on each monitor. The "You're sharing" bar should be on your screen and not in the picture.
 6. **Which encoder it used.** Your own tile in the voice room says. On an NVIDIA card it should name NVIDIA, not the processor.
 7. **Push to talk** while a game has focus. It can't work in a game that runs as administrator.
-8. **Close, and open again from the tray.** Then turn on "Start with Windows" and sign in to Windows again.
+8. **Away.** Set "Show me as away" to 5 minutes and leave the PC alone. A friend should see you go away, and come
+   back when you touch it. Playing with a controller, or talking in voice, should keep you online, and so
+   should a second PC that is in use.
+9. **Close, and open again from the tray.** Then turn on "Start with Windows" and sign in to Windows again.
 
 ## Working on it
 
@@ -59,7 +62,7 @@ server when `FIRESHARE_TEST_SERVER`, `FIRESHARE_TEST_LOGIN` and `FIRESHARE_TEST_
 
 `crates/core/src/obs-33.0.3.json` lists each file the app takes from OBS's release, with its size and SHA-256.
 `tools/obs_manifest.py` makes that list. Screen sharing has to be tested again after changing it, because the app
-uses OBS's functions directly.
+uses OBS's functions directly. The same goes for recording. `ffmpeg-9.1.json` is such a list too, of the two files taken from FFmpeg's release.
 
 ## Releases
 

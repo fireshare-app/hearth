@@ -72,8 +72,8 @@ export function Said({ server, m, before }: { server: string; m: Message; before
   return (
     <>
       {(words || before || (text && m.edited_at)) && <p className="text selectable">{before}<Words text={words} />{m.edited_at && <small> (edited)</small>}</p>}
-      {m.media && <MediaCard server={server} media={m.media} />}
-      {own.map((a) => <MediaCard key={a.id} server={server} media={a} />)}
+      {m.media && <MediaCard server={server} media={m.media} by={m.username} />}
+      {own.map((a) => <MediaCard key={a.id} server={server} media={a} by={m.username} />)}
       {far.map((p) => cards[p.link] && <FarCard key={p.link} card={cards[p.link]} />)}
     </>
   )

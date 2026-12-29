@@ -1,6 +1,6 @@
-//! The few dozen functions of OBS's engine (libobs) that a share uses, found in the library
-//! when it is opened. OBS is downloaded the first time someone shares (see the app's
-//! `obs_download`), so nothing here is linked against it.
+//! The few dozen functions of OBS's engine (libobs) that a share or a recording uses, found in
+//! the library when it is opened. OBS is downloaded the first time (see the app's `runtime`),
+//! so nothing here is linked against it.
 //!
 //! Signatures are those of OBS 33.0.3's headers. The version is checked when it's opened: a
 //! library with other ones would be undefined behaviour, not an error.
@@ -28,7 +28,9 @@ pub struct VideoInfo {
     pub scale_type: c_int,
 }
 pub const FORMAT_NV12: c_int = 2;
+pub const FORMAT_P010: c_int = 18;
 pub const COLORSPACE_709: c_int = 2;
+pub const COLORSPACE_2100_PQ: c_int = 4;
 pub const RANGE_PARTIAL: c_int = 1;
 pub const SCALE_BICUBIC: c_int = 2;
 
@@ -48,6 +50,7 @@ pub struct Vec2 {
 type P = *mut c_void;
 type S = *const c_char;
 type SignalFn = unsafe extern "C" fn(data: P, calldata: P);
+type RenderedFn = unsafe extern "C" fn(param: P);
 type LogFn = unsafe extern "C" fn(level: c_int, format: S, args: P, param: P);
 
 macro_rules! library {
@@ -94,10 +97,19 @@ library! {
     obs_source_create: fn(S, S, P, P) -> P;
     obs_source_release: fn(P);
     obs_source_update: fn(P, P);
+    obs_source_get_width: fn(P) -> u32;
+    obs_source_get_height: fn(P) -> u32;
+    obs_source_inc_showing: fn(P);
+    obs_source_dec_showing: fn(P);
+    obs_source_video_render: fn(P);
     obs_scene_create: fn(S) -> P;
     obs_scene_get_source: fn(P) -> P;
     obs_scene_add: fn(P, P) -> P;
     obs_sceneitem_remove: fn(P);
+    obs_sceneitem_set_visible: fn(P, bool) -> bool;
+    obs_source_set_volume: fn(P, f32);
+    obs_source_set_audio_mixers: fn(P, u32);
+    obs_source_filter_add: fn(P, P);
     obs_sceneitem_set_bounds_type: fn(P, c_int);
     obs_sceneitem_set_bounds: fn(P, *const Vec2);
     obs_set_output_source: fn(u32, P);
@@ -124,9 +136,59 @@ library! {
     obs_output_get_total_bytes: fn(P) -> u64;
     obs_output_get_total_frames: fn(P) -> c_int;
     obs_output_get_frames_dropped: fn(P) -> c_int;
+    obs_output_get_proc_handler: fn(P) -> P;
+    proc_handler_call: fn(P, S, *mut CallData) -> bool;
+    calldata_get_string: fn(*const CallData, S, *mut S) -> bool;
+    obs_get_total_frames: fn() -> u32;
+    obs_get_lagged_frames: fn() -> u32;
+    video_output_get_skipped_frames: fn(P) -> u32;
+    obs_enter_graphics: fn();
+    obs_leave_graphics: fn();
+    obs_add_main_rendered_callback: fn(RenderedFn, P);
+    obs_remove_main_rendered_callback: fn(RenderedFn, P);
+    obs_render_main_texture: fn();
+    gs_texrender_create: fn(c_int, c_int) -> P;
+    gs_texrender_destroy: fn(P);
+    gs_texrender_reset: fn(P);
+    gs_texrender_begin: fn(P, u32, u32) -> bool;
+    gs_texrender_begin_with_color_space: fn(P, u32, u32, c_int) -> bool;
+    gs_texrender_end: fn(P);
+    gs_texrender_get_texture: fn(P) -> P;
+    gs_ortho: fn(f32, f32, f32, f32, f32, f32);
+    gs_clear: fn(u32, *const [f32; 4], f32, u8);
+    gs_stagesurface_create: fn(u32, u32, c_int) -> P;
+    gs_stagesurface_destroy: fn(P);
+    gs_stagesurface_map: fn(P, *mut *mut u8, *mut u32) -> bool;
+    gs_stagesurface_unmap: fn(P);
+    gs_stage_texture: fn(P, P);
     signal_handler_connect: fn(P, S, SignalFn, P);
     calldata_get_data: fn(P, S, *mut c_void, usize) -> bool;
     base_set_log_handler: fn(LogFn, P);
+}
+
+/// What goes in and out of a call by name, with room of our own for it: OBS's own way of
+/// making more frees it with a function that is only in its headers.
+#[repr(C)]
+pub struct CallData {
+    stack: *mut u8,
+    size: usize,
+    capacity: usize,
+    fixed: bool,
+}
+
+impl Obs {
+    /// Calls one of the commands an output has, and gives back the text it answers with.
+    pub fn command(&self, output: P, name: &str, answer: Option<&str>) -> Option<String> {
+        let mut room = vec![0u8; 4096];
+        let mut data = CallData { stack: room.as_mut_ptr(), size: size_of::<usize>(), capacity: room.len(), fixed: true };
+        unsafe {
+            if !(self.proc_handler_call)((self.obs_output_get_proc_handler)(output), c(name).as_ptr(), &mut data) {
+                return None;
+            }
+            let mut found: S = null();
+            (answer.is_some_and(|a| (self.calldata_get_string)(&data, c(a).as_ptr(), &mut found)) && !found.is_null()).then(|| text(found))
+        }
+    }
 }
 
 pub fn c(text: &str) -> CString {

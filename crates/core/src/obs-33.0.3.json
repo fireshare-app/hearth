@@ -100,6 +100,14 @@
    "sha256": "a1a6c38aa22e13d129035584b90d735367fc698aefe31835df0a13322d7a8c38"
   },
   {
+   "path": "bin/64bit/obs-ffmpeg-mux.exe",
+   "offset": 21047200,
+   "packed": 18346,
+   "size": 35088,
+   "method": "deflate",
+   "sha256": "f308ebd3b3732248a5582dd4aa08ded18b484bc1c3d2c3d3b460d7dec29761b2"
+  },
+  {
    "path": "bin/64bit/obs-nvenc-test.exe",
    "offset": 21252501,
    "packed": 41741,
@@ -180,6 +188,22 @@
    "sha256": "490bf46236055e973da6af12b61e930f48bd8ec34100b2776b0b887571f68375"
   },
   {
+   "path": "core/obs-filters/data/locale/en-US.ini",
+   "offset": 225515157,
+   "packed": 1558,
+   "size": 4628,
+   "method": "deflate",
+   "sha256": "9342c5334bcaaba58a7326df460b1a4c014a2c16e3c6f8ebbab73a067493d119"
+  },
+  {
+   "path": "core/obs-filters/obs-filters.dll",
+   "offset": 225998467,
+   "packed": 187171,
+   "size": 305936,
+   "method": "deflate",
+   "sha256": "ba86c5d43bf5c9a3f416e6741b3977a727ea6319606d68962e2a5ec4b5ec10b3"
+  },
+  {
    "path": "core/obs-nvenc/data/locale/en-US.ini",
    "offset": 226241858,
    "packed": 1591,
@@ -194,6 +218,22 @@
    "size": 77584,
    "method": "deflate",
    "sha256": "377fd71b4667afab9ebf6b00ff798a773a315e6aaac2a592c8c7eae7bdf8d358"
+  },
+  {
+   "path": "core/obs-outputs/data/locale/en-US.ini",
+   "offset": 226385591,
+   "packed": 796,
+   "size": 1973,
+   "method": "deflate",
+   "sha256": "45bae50fd08eed64baa3a996db4f215a1282e03615b050e3f8b199acf2bf80d5"
+  },
+  {
+   "path": "core/obs-outputs/obs-outputs.dll",
+   "offset": 226432013,
+   "packed": 432384,
+   "size": 944912,
+   "method": "deflate",
+   "sha256": "ddaa752ae2541ead75a5411001df62a539af515b14f1e3ecf6362de552bc8973"
   },
   {
    "path": "core/obs-qsv11/data/locale/en-US.ini",

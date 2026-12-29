@@ -1,4 +1,4 @@
-//! Fireshare's app, without its window.
+//! Hearth, without its window.
 //!
 //! A server is run by someone else, and what it sends is never trusted: not its redirects,
 //! not the types it says its files have, not its sizes. Device tokens stay in this crate and
@@ -6,6 +6,7 @@
 pub mod address;
 pub mod api;
 pub mod app;
+pub mod capture;
 pub mod cards;
 pub mod media;
 pub mod net;

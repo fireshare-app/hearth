@@ -1,4 +1,4 @@
-import { type ReactNode, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { failure, host, media, thumb } from './bridge'
 import { Icon } from './icons'
 import { Picture, picturesOf } from './Picture'
@@ -54,11 +54,11 @@ export function ImageGrid({ server, images }: { server: string; images: Image[] 
   )
 }
 
-type Sort = 'new' | 'old' | 'title' | 'views'
-const SORTS: { value: Sort; name: string }[] = [{ value: 'new', name: 'Newest' }, { value: 'old', name: 'Oldest' }, { value: 'title', name: 'Title' }, { value: 'views', name: 'Most viewed' }]
+export type Sort = 'new' | 'old' | 'title' | 'views'
+export const SORTS: { value: Sort; name: string }[] = [{ value: 'new', name: 'Newest' }, { value: 'old', name: 'Oldest' }, { value: 'title', name: 'Title' }, { value: 'views', name: 'Most viewed' }]
 
 type Common = { title: string; game: string | null; tags: Tag[]; at: string; views: number; who?: string }
-function narrow<T>(all: T[], about: (t: T) => Common, find: string, game: string, sort: Sort): T[] {
+export function narrow<T>(all: T[], about: (t: T) => Common, find: string, game: string, sort: Sort): T[] {
   const words = find.toLowerCase().split(/\s+/).filter(Boolean)
   const fits = (c: Common) => (game === '' || c.game === game) && words.every((w) =>
     w[0] === '#' ? c.tags.some((t) => t.name.toLowerCase().startsWith(w.slice(1))) : `${c.title} ${c.game ?? ''} ${c.who ?? ''}`.toLowerCase().includes(w))
@@ -89,20 +89,21 @@ function Browse<T>({ title, all, error, reload, about, render, icon }: { title: 
   )
 }
 
-export const useGames = (server: string) => useLoad(() => ask<Game[]>(server, '/api/games'), [server], `${server}/games`).data
+export const aboutVideo = (v: Video): Common => ({ title: v.info.title ?? '', game: v.game_name ?? null, tags: v.tags ?? [], at: v.recorded_at ?? v.created_at ?? '', views: v.view_count, who: v.uploader?.name })
+export const aboutImage = (i: Image): Common => ({ title: i.info.title ?? '', game: i.game?.name ?? null, tags: i.tags ?? [], at: i.created_at ?? '', views: i.view_count, who: i.uploader?.name })
+
+export const useGames = (server: string) => useLoad(() => ask<Game[]>(server, '/api/games'), [server], `${server}/games`)
 
 export function Videos({ server }: { server: string }) {
   const { data, error, reload } = useLoad(() => ask<{ videos: Video[] }>(server, '/api/videos', { query: { sort: 'updated_at desc' } }).then((r) => r.videos.filter((v) => v.available)), [server], `${server}/videos`)
-  const games = useGames(server)
-  return <Browse title="Videos" icon="video" all={data} error={error} reload={reload}
-    about={(v) => ({ title: v.info.title ?? '', game: v.game_name ?? null, tags: v.tags, at: v.recorded_at ?? v.created_at ?? '', views: v.view_count, who: v.uploader?.name })}
+  const games = useGames(server).data
+  return <Browse title="Videos" icon="video" all={data} error={error} reload={reload} about={aboutVideo}
     render={(videos) => <VideoGrid server={server} videos={videos} games={games} />} />
 }
 
 export function Images({ server }: { server: string }) {
   const { data, error, reload } = useLoad(() => ask<{ images: Image[] }>(server, '/api/images').then((r) => r.images), [server], `${server}/images`)
-  return <Browse title="Images" icon="image" all={data} error={error} reload={reload}
-    about={(i) => ({ title: i.info.title ?? '', game: i.game?.name ?? null, tags: i.tags, at: i.created_at ?? '', views: i.view_count, who: i.uploader?.name })}
+  return <Browse title="Images" icon="image" all={data} error={error} reload={reload} about={aboutImage}
     render={(images) => <ImageGrid server={server} images={images} />} />
 }
 
@@ -173,7 +174,7 @@ type Item = { kind: 'video' | 'image'; id: string; title: string; description: s
 /** The details beside a video or picture, which whoever may change them can. */
 function Details({ server, item, mayEdit, mayDelete, onSaved }: { server: string; item: Item; mayEdit: boolean; mayDelete: boolean; onSaved: () => void }) {
   const { me } = useLive(server)
-  const games = useGames(server)
+  const games = useGames(server).data
   const [title, setTitle] = useState(item.title)
   const [about, setAbout] = useState(item.description)
   const [hidden, setHidden] = useState(item.hidden)
@@ -239,19 +240,66 @@ function Actions({ server, kind, id }: { server: string; kind: 'video' | 'image'
 }
 
 type Remark = { id: number; at: string; deleted?: boolean; text?: string; name?: string; username?: string | null; avatar_url?: string | null; can_delete?: boolean; replies?: Remark[] }
-type Remarks = { state: string; comments: Remark[]; total?: number }
+type Remarks = { state: string; comments: Remark[]; total?: number; more?: boolean }
 /** A server that has none, or is too old to, says so as one where they're turned off. */
 const remarks = (server: string, id: string) => ask<Remarks>(server, `/api/video/${id}/comments`)
   .catch((e): Remarks => { if (['gone', 'refused'].includes(failure(e).code)) return { state: 'off', comments: [] }; throw e })
+/** With those that come after the last of them. */
+async function further(server: string, id: string, has: Remarks): Promise<Remarks> {
+  const next = await ask<Remarks>(server, `/api/video/${id}/comments`, { query: { after: String(has.comments.at(-1)!.id) } })
+  return { ...has, comments: [...has.comments, ...next.comments], more: !!next.more && next.comments.length > 0 }
+}
 
-function Comments({ server, id, data, error, reload }: { server: string; id: string; data: Remarks | null; error: string | null; reload: () => void }) {
+/** The newest comments, and older ones as they are asked for. */
+function useRemarks(server: string, id: string) {
+  const reached = useRef(0)
+  const { data, error, reload, setData } = useLoad(async () => {
+    let all = await remarks(server, id)
+    // Again after one was written or deleted: as far back as was read before.
+    while (all.more && all.comments.length < reached.current) all = await further(server, id, all)
+    return all
+  }, [server, id])
+  const now = useRef(data)
+  now.current = data
+  reached.current = data?.comments.length ?? 0
+  const older = async () => {
+    const from = now.current
+    if (!from?.comments.length) return
+    const all = await further(server, id, from)
+    // Not onto a list that ends elsewhere by now: that one asks for itself.
+    const last = from.comments.length
+    if (now.current?.comments.at(-1)?.id === from.comments[last - 1].id) setData({ ...now.current, comments: [...now.current.comments, ...all.comments.slice(last)], more: all.more })
+  }
+  return { data, error, reload, older }
+}
+
+/** The end of what there is so far: gets more once it is nearly in sight. */
+function Older({ load }: { load: () => Promise<void> }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    if (failed) return
+    const o = new IntersectionObserver((e) => {
+      if (!e.some((x) => x.isIntersecting)) return
+      o.disconnect()
+      load().catch((x) => { complain(x); setFailed(true) })
+    }, { root: ref.current!.closest('.scroll'), rootMargin: '300px' })
+    o.observe(ref.current!)
+    return () => o.disconnect()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [failed])
+  return <div ref={ref} className="older">{failed ? <Button className="small" onClick={() => setFailed(false)}>Load older comments</Button> : <Loading />}</div>
+}
+
+function Comments({ server, id, data, error, reload, older }: { older: () => Promise<void>; server: string; id: string; data: Remarks | null; error: string | null; reload: () => void }) {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
+  const list = useRef<HTMLDivElement>(null) // The newest is at its top.
   if (!data) return <Loading error={error} retry={reload} />
   const send = async () => {
     if (!text.trim() || busy) return
     setBusy(true)
-    try { await ask(server, `/api/video/${id}/comments`, { method: 'POST', body: { text } }); setText(''); reload() } catch (e) { complain(e) } finally { setBusy(false) }
+    try { await ask(server, `/api/video/${id}/comments`, { method: 'POST', body: { text } }); setText(''); reload(); list.current?.scrollTo({ top: 0 }) } catch (e) { complain(e) } finally { setBusy(false) }
   }
   const one = (c: Remark): ReactNode => (
     <div key={c.id} className="comment">
@@ -267,19 +315,19 @@ function Comments({ server, id, data, error, reload }: { server: string; id: str
   )
   return (
     <>
+      <div ref={list} className="scroll comments">{data.comments.length ? data.comments.map(one) : <Empty icon="chat" title="No comments yet" />}{data.more && <Older key={data.comments.at(-1)?.id} load={older} />}</div>
       <form className="write" onSubmit={(e) => { e.preventDefault(); void send() }}>
         <textarea rows={1} aria-label="Add a comment" placeholder="Add a comment" value={text} maxLength={2000} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() } }} />
         <IconButton icon="send" label="Comment" className="go" type="submit" disabled={!text.trim() || busy} />
       </form>
-      <div className="scroll comments">{data.comments.length ? data.comments.map(one) : <Empty icon="chat" title="No comments yet" />}</div>
     </>
   )
 }
 
 /** Beside a video: what is said of it, and its details. Without comments, the details alone. */
 function VideoSide({ server, id, children }: { server: string; id: string; children: ReactNode }) {
-  const { data, error, reload } = useLoad(() => remarks(server, id), [server, id])
+  const { data, error, reload, older } = useRemarks(server, id)
   const [tab, setTab] = useState<'comments' | 'details'>('comments')
   if (data && data.state !== 'on') return <aside className="details"><h2>Details</h2>{children}</aside>
   const count = data?.total ?? data?.comments.length
@@ -287,7 +335,7 @@ function VideoSide({ server, id, children }: { server: string; id: string; child
   return (
     <aside className="details">
       <Tabs value={tab} onChange={setTab} options={[{ value: 'comments', name: count ? `Comments (${count})` : 'Comments' }, { value: 'details', name: 'Details' }]} />
-      <div className="side-tab" hidden={tab !== 'comments'}><Comments server={server} id={id} data={data} error={error} reload={reload} /></div>
+      <div className="side-tab" hidden={tab !== 'comments'}><Comments server={server} id={id} data={data} error={error} reload={reload} older={older} /></div>
       <div className="side-tab" hidden={tab !== 'details'}>{children}</div>
     </aside>
   )

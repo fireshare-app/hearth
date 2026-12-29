@@ -1,0 +1,4 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: #173150; color: #fff; font: 600 14px 'Segoe UI', sans-serif; user-select: none; }
+#note { height: 100%; box-sizing: border-box; padding: 0 17px; display: flex; align-items: center; gap: 10px; border: 1px solid #2d5b8c; }
+#note i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #3ee07f; } #note.on i { background: #ff4c5b; } #note.bad i { background: #ffb545; }
+#note span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

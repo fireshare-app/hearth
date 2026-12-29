@@ -28,6 +28,10 @@ export const SOUNDS = {
   someone_ended: { notes: [[392, 0, 0.22], [330, 0.12, 0.22], [262, 0.24, 0.4]], wood: true, level: -19 },
   watched: { notes: [[523, 0, 0.6, 0.6], [262, 0, 0.6]], level: -21 }, unwatched: { notes: [[294, 0, 0.5, 0.8], [147, 0, 0.5]], level: -21 },
   uploaded: { notes: [[294, 0, 0.35], [440, 0.12, 0.4], [587, 0.24, 0.9, 0.7], [294, 0.24, 0.9, 0.7]] },
+  // These are heard over a game, so they are short, and as clear as the loudest here.
+  record_on: { notes: [[262, 0, 0.2, 0.8], [392, 0.11, 0.55], [196, 0.11, 0.55, 0.6]], level: -16 }, record_off: { notes: [[392, 0, 0.2, 0.8], [262, 0.11, 0.55], [131, 0.11, 0.55, 0.6]], level: -16 },
+  clipped: { notes: [[440, 0, 0.12], [587, 0.07, 0.4, 0.8]], level: -17 },
+  record_failed: { notes: [[220, 0, 0.24], [165, 0, 0.24, 0.7], [220, 0.2, 0.24], [165, 0.2, 0.24, 0.7], [165, 0.4, 0.8], [131, 0.4, 0.8, 0.7]], wood: true, level: -16 },
   upload_failed: { notes: [[220, 0, 0.22], [156, 0, 0.22, 0.7], [208, 0.2, 0.7], [147, 0.2, 0.7, 0.7]], wood: true },
 } satisfies Partial<Record<Chime, Sound>>
 

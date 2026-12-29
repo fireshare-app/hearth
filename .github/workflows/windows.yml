@@ -37,7 +37,7 @@ jobs:
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Fireshare for Windows
+          name: Hearth for Windows
           path: target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
 
@@ -68,7 +68,7 @@ jobs:
         run: |
           npm.cmd ci --prefix ui --ignore-scripts
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          gh run download $env:RUN --repo $env:REPO --name 'Fireshare for Windows' --dir out
+          gh run download $env:RUN --repo $env:REPO --name 'Hearth for Windows' --dir out
           exit $LASTEXITCODE
       - name: Sign it and draft the release
         shell: pwsh

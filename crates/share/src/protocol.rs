@@ -14,6 +14,20 @@ pub enum Request {
     Start(Box<Start>),
     SetBitrate { kbps: u32 },
     Stop,
+    /// What records: to a file on this PC, never to an address. Ends the program, as a share does.
+    Record(Box<Record>),
+    /// Writes a file as well while the last moments are kept ready, or with none ends that file.
+    Keep { file: Option<String> },
+    SaveReplay,
+    Mark,
+    /// What goes in the recording from now on. The tracks stay as they were at its start.
+    Hear { streams: Vec<Stream> },
+    /// A small picture now and then, while someone looks at one.
+    Watch { on: bool },
+    /// The kinds of video this PC can make. Answered with `Event::Formats`, and the program ends.
+    Formats,
+    /// Answered with `Event::Devices`.
+    Devices,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -57,6 +71,102 @@ impl std::fmt::Debug for Start {
     }
 }
 
+/// A recording to a file, the last moments kept ready, or both from one encoder.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Record {
+    pub source: Source,
+    /// The game's process, for a window: the recording ends with it, not with its window.
+    pub pid: Option<u32>,
+    /// Record the screen while the game has it to itself, which its window doesn't show.
+    pub screen_too: bool,
+    /// The game had the screen to itself last time: start with that.
+    pub exclusive: bool,
+    pub file: Option<String>,
+    pub replay: Option<Replay>,
+    pub codec: Codec,
+    /// On the processor instead of the graphics card. Only H.264.
+    pub processor: bool,
+    pub height: u32,
+    pub fps: u32,
+    pub rate: Rate,
+    pub kbps: u32,
+    /// The highest it may get, for `Rate::Vbr`. 0 for half as much again.
+    pub most: u32,
+    /// For `Rate::Cqp`: lower is sharper, and larger.
+    pub level: u32,
+    /// Keep the colours of a screen that is in HDR. Not with H.264.
+    pub hdr: bool,
+    /// The game showed HDR last time: turn that into normal colours from the start.
+    pub was_hdr: bool,
+    pub cursor: bool,
+    pub streams: Vec<Stream>,
+    pub app_pid: u32,
+}
+
+/// How an encoder decides what each second may take.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Rate {
+    /// Always the same.
+    Cbr,
+    /// More for busy scenes, less for quiet ones.
+    #[default]
+    Vbr,
+    /// Whatever the same quality takes.
+    Cqp,
+}
+
+/// About what a second takes at a constant quality, in kilobits: only known afterwards, and a
+/// busy game takes a few times what a quiet one does. The interface has the same (`guess`).
+pub fn guess(width: u32, height: u32, fps: u32, codec: Codec, level: u32) -> u32 {
+    let one = if codec == Codec::H264 { 0.25 } else { 0.16 };
+    (width as f64 * height as f64 * fps as f64 * one * 2f64.powf((20.0 - level as f64) / 6.0) / 1000.0) as u32
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Replay {
+    pub seconds: u32,
+    pub folder: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Codec {
+    H264,
+    Hevc,
+    Av1,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Stream {
+    pub heard: Heard,
+    /// In percent.
+    pub loud: u32,
+    /// Counted from 0.
+    pub track: u32,
+    /// Take the noise out.
+    #[serde(default)]
+    pub clean: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum Heard {
+    /// The game's own program.
+    Game,
+    /// Everything that plays on Windows' usual speakers.
+    Everything,
+    /// The voices of other apps: what plays on this device, or Windows' one for communication.
+    Chat { device: Option<String> },
+    /// By its id, by the name a browser gives it, or Windows' usual one.
+    Microphone { device: Option<String> },
+    /// This app's own sound.
+    App,
+}
+
+/// The most tracks a file has. The one after them holds all of it, for clips.
+pub const TRACKS: u32 = 4;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
@@ -69,6 +179,31 @@ pub enum Event {
     Stats { kbps: u32, frames: u32, dropped: u32 },
     Stopped { reason: Stopped, text: String },
     Log { text: String },
+    /// The last moments are being kept, and with `file` everything is written too.
+    Recording { width: u32, height: u32, fps: u32, encoder: String, codec: Codec, hdr: bool, file: bool },
+    /// The file, or the last moments, are saved and can be opened.
+    Saved { file: String, replay: bool, seconds: f64, image: Option<String> },
+    ReplayFailed,
+    Marked { seconds: f64 },
+    /// Once a second: how long the file is, how many frames there were, and how many of them
+    /// the graphics card or the encoder had no time for.
+    Going { seconds: f64, frames: u32, missed: u32 },
+    /// A JPEG, as an address an <img> takes.
+    Picture { image: String },
+    /// Nothing has been seen of the game for a while, or it can be seen again.
+    Black { on: bool },
+    /// The screen is recorded from now on, or the game's window again.
+    Shown { screen: bool },
+    /// The game shows HDR, which is turned into normal colours, or doesn't any more.
+    Hdr { on: bool },
+    Formats { codecs: Vec<Codec>, processor: bool },
+    Devices { microphones: Vec<Device>, speakers: Vec<Device>, one_for_both: bool },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,9 +250,53 @@ pub fn fit(source: (u32, u32), height: u32) -> (u32, u32) {
     (even(w), even(h))
 }
 
+/// The most lines a picture may have when nothing limits it: as large as the source is.
+pub const ANY_HEIGHT: u32 = 4320;
+
+/// A shared picture's size: as `fit` has it, and no wider than graphics cards encode H.264.
+/// Only a screen wider than 4K, sent as it is, gets there.
+pub fn fit_shared(source: (u32, u32), height: u32) -> (u32, u32) {
+    let (w, h) = fit(source, height);
+    if w <= 4096 { (w, h) } else { (4096, ((h as f64 * 2048.0 / w as f64).round() as u32 * 2).max(2)) }
+}
+
+/// Kilobits a second for a picture of games: about 6 Mbps at 1080p30 and 9 at 60.
+pub fn bitrate(height: u32, fps: u32) -> u32 {
+    let base = match height { 0..=720 => 3000, 721..=1080 => 6000, 1081..=1440 => 10000, _ => 16000 };
+    if fps > 30 { base * 3 / 2 } else { base }
+}
+
+/// What a share sends once its picture's size is known. Asked for more than 1440 lines, which
+/// "as large as it is" does, a smaller source doesn't take what a 4K one would.
+pub fn shared_bitrate(asked: u32, size: (u32, u32), height: u32, fps: u32) -> u32 {
+    if height <= 1440 {
+        return asked;
+    }
+    // The lines of a 16:9 picture with as many pixels, give or take what `fit` rounded.
+    let lines = (size.0 as f64 * size.1 as f64 * 9.0 / 16.0).sqrt() as u32;
+    asked.min(bitrate(lines.saturating_sub(8).max(1080), fps))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn as_large_as_it_is() {
+        assert_eq!(fit_shared((3840, 2160), ANY_HEIGHT), (3840, 2160));
+        assert_eq!(fit_shared((1920, 1080), ANY_HEIGHT), (1920, 1080));
+        assert_eq!(fit_shared((2560, 1440), 1080), (1920, 1080));
+        for wide in [(5120, 1440), (7680, 4320), (7680, 2160)] {
+            let (w, h) = fit_shared(wide, ANY_HEIGHT);
+            assert!(w == 4096 && h % 2 == 0, "{w}x{h}");
+            assert!((w as f32 / h as f32 - wide.0 as f32 / wide.1 as f32).abs() < 0.02, "{w}x{h}");
+        }
+        assert_eq!(shared_bitrate(24_000, (3840, 2160), ANY_HEIGHT, 60), 24_000);
+        assert_eq!(shared_bitrate(24_000, (2560, 1440), ANY_HEIGHT, 60), 15_000);
+        assert_eq!(shared_bitrate(24_000, (1920, 1080), ANY_HEIGHT, 60), 9_000);
+        assert_eq!(shared_bitrate(8_000, (3840, 2160), ANY_HEIGHT, 60), 8_000);
+        assert_eq!(shared_bitrate(15_000, (1920, 1080), 1440, 60), 15_000);
+    }
 
     #[test]
     fn sizes() {

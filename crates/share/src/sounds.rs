@@ -67,7 +67,7 @@ mod tests {
 
     #[test]
     fn everything_but_this_app() {
-        let all = pc(&[(10, 0, "explorer.exe", true), (20, 10, "fireshare.exe", true), (21, 20, "msedgewebview2.exe", false),
+        let all = pc(&[(10, 0, "explorer.exe", true), (20, 10, "hearth.exe", true), (21, 20, "msedgewebview2.exe", false),
                        (22, 21, "msedgewebview2.exe", false), (30, 10, "game.exe", true), (40, 10, "chrome.exe", true),
                        (41, 40, "chrome.exe", false), (50, 10, "tray.exe", false)]);
         assert_eq!(choose(&[22, 30, 41, 50, 0, 999], &all, 20), vec![30, 40]);
@@ -75,7 +75,7 @@ mod tests {
 
     #[test]
     fn a_game_and_its_launcher_are_heard_once() {
-        let all = pc(&[(1, 0, "explorer.exe", true), (2, 1, "steam.exe", true), (3, 2, "game.exe", true), (9, 1, "fireshare.exe", true)]);
+        let all = pc(&[(1, 0, "explorer.exe", true), (2, 1, "steam.exe", true), (3, 2, "game.exe", true), (9, 1, "hearth.exe", true)]);
         assert_eq!(choose(&[3, 2], &all, 9), vec![2]);
         assert_eq!(choose(&[3], &all, 9), vec![3]);
     }
@@ -83,19 +83,19 @@ mod tests {
     #[test]
     fn a_program_that_started_this_app_is_left_out() {
         // Taking its sound would take this app's with it.
-        let all = pc(&[(1, 0, "explorer.exe", true), (2, 1, "browser.exe", true), (3, 2, "fireshare.exe", true), (4, 2, "browser.exe", false)]);
+        let all = pc(&[(1, 0, "explorer.exe", true), (2, 1, "browser.exe", true), (3, 2, "hearth.exe", true), (4, 2, "browser.exe", false)]);
         assert_eq!(choose(&[4, 2], &all, 3), Vec::<u32>::new());
     }
 
     #[test]
     fn another_apps_web_view_counts_for_that_app() {
-        let all = pc(&[(1, 0, "explorer.exe", true), (2, 1, "teams.exe", true), (3, 2, "msedgewebview2.exe", false), (9, 1, "fireshare.exe", true)]);
+        let all = pc(&[(1, 0, "explorer.exe", true), (2, 1, "teams.exe", true), (3, 2, "msedgewebview2.exe", false), (9, 1, "hearth.exe", true)]);
         assert_eq!(choose(&[3], &all, 9), vec![2]);
     }
 
     #[test]
     fn loops_end() {
-        let all = pc(&[(5, 6, "a.exe", false), (6, 5, "b.exe", false), (9, 9, "fireshare.exe", true)]);
+        let all = pc(&[(5, 6, "a.exe", false), (6, 5, "b.exe", false), (9, 9, "hearth.exe", true)]);
         assert_eq!(choose(&[5], &all, 9), Vec::<u32>::new());
     }
 }

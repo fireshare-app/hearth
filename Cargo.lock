@@ -1147,23 +1147,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
-name = "fireshare"
-version = "0.1.0"
-dependencies = [
- "fireshare-core",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-autostart",
- "tauri-plugin-deep-link",
- "tauri-plugin-dialog",
- "tauri-plugin-opener",
- "tauri-plugin-single-instance",
- "url",
- "windows 0.62.2",
-]
-
-[[package]]
 name = "fireshare-core"
 version = "0.1.0"
 dependencies = [
@@ -1184,6 +1167,7 @@ dependencies = [
  "tokio-tungstenite",
  "tokio-util",
  "url",
+ "windows 0.61.3",
  "xxhash-rust",
 ]
 
@@ -1192,6 +1176,7 @@ name = "fireshare-share"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "jpeg-encoder",
  "libloading 0.8.9",
  "serde",
  "serde_json",
@@ -1649,6 +1634,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
+name = "hearth"
+version = "0.1.0"
+dependencies = [
+ "fireshare-core",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-autostart",
+ "tauri-plugin-deep-link",
+ "tauri-plugin-dialog",
+ "tauri-plugin-opener",
+ "tauri-plugin-single-instance",
+ "url",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2052,6 +2054,12 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "jpeg-encoder"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b454d911ac55068f53495488d8ccd0646eaa540c033a28ee15b07838afafb01f"
 
 [[package]]
 name = "js-sys"

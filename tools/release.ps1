@@ -4,7 +4,7 @@ param([Parameter(Mandatory)][string]$Folder, [Parameter(Mandatory)][string]$Tag,
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $version = $Tag -replace '^v', ''
-$name = "Fireshare_${version}_x64-setup.exe"
+$name = "Hearth_${version}_x64-setup.exe"
 $installer = Join-Path (Resolve-Path $Folder) $name
 # Its name is signed along with it, and is how an app knows which version it was given.
 if (-not (Test-Path $installer)) { throw "There is no $name. Is the version in Cargo.toml the same as the tag?" }
@@ -33,5 +33,5 @@ if ($DryRun) { return }
 
 $about = Join-Path (Resolve-Path $Folder) 'notes.md'
 [IO.File]::WriteAllText($about, "$notes`n`nSHA-256 of the installer: ``$((Get-FileHash $installer).Hash.ToLower())``")
-gh release create $Tag $installer $latest --repo $Repo --draft --title "Fireshare $version" --notes-file $about
+gh release create $Tag $installer $latest --repo $Repo --draft --title "Hearth $version" --notes-file $about
 if ($LASTEXITCODE -ne 0) { throw 'The release could not be drafted.' }

@@ -28,19 +28,25 @@ impl Places {
     }
 
     /// Fetches OBS to where it is looked for. That isn't the folder the settings are in.
-    pub async fn set_up(&self, progress: impl Fn(u64) + Send + Sync) -> Result<()> {
-        runtime::download(&self.data, progress).await
+    /// `again` is for all of it, whatever is there already.
+    pub async fn set_up(&self, again: bool, progress: impl Fn(u64) + Send + Sync) -> Result<()> {
+        runtime::download(&self.data, again, progress).await
+    }
+
+    /// Whether what recording needs is here as well.
+    pub fn complete(&self) -> bool {
+        self.obs.is_some() || runtime::complete(&self.data)
     }
 
     /// OBS finds its libraries, and the programs it tries encoders with, in the folder of
     /// the program that runs it. So the sharing program is put in there with it.
-    fn program(&self) -> Result<(PathBuf, PathBuf)> {
+    pub(crate) fn program(&self) -> Result<(PathBuf, PathBuf)> {
         if let Some(obs) = &self.obs {
             return Ok((self.helper.clone(), obs.clone()));
         }
         let root = runtime::folder(&self.data);
         let inside = root.join("bin").join("64bit").join(self.helper.file_name().unwrap_or_default());
-        let failed = |_| Error::new("share", "The sharing part of the app is missing. Install Fireshare again.");
+        let failed = |_| Error::new("share", "The sharing part of the app is missing. Install Hearth again.");
         let ours = std::fs::read(&self.helper).map_err(failed)?;
         if std::fs::read(&inside).ok().as_ref() != Some(&ours) {
             std::fs::write(&inside, ours).map_err(failed)?;
@@ -68,15 +74,17 @@ pub struct Share {
     count: std::sync::atomic::AtomicU64,
 }
 
-fn spawn(program: &Path, root: &Path) -> Result<Child> {
+/// `alone`: it isn't ended with the app, because a recording's file has to be finished. It ends
+/// itself once its input closes, which it also does when the app is gone.
+pub(crate) fn spawn(program: &Path, root: &Path, alone: bool) -> Result<Child> {
     let mut command = Command::new(program);
-    command.arg(root).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).current_dir(std::env::temp_dir());
+    command.arg(root).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(!alone).current_dir(std::env::temp_dir());
     #[cfg(windows)]
     command.creation_flags(0x0800_0000); // no console window
     command.spawn().map_err(|_| Error::new("share", "The sharing part of the app would not start. Security software may be holding it back."))
 }
 
-async fn write(input: &mut ChildStdin, request: &Request) -> bool {
+pub(crate) async fn write(input: &mut ChildStdin, request: &Request) -> bool {
     let Ok(mut line) = serde_json::to_string(request) else { return false };
     line.push('\n');
     input.write_all(line.as_bytes()).await.is_ok() && input.flush().await.is_ok()
@@ -93,7 +101,7 @@ impl Share {
 
     fn start_program(&self, tell: impl Fn(Event) + Send + 'static, over: impl FnOnce(u64) + Send + 'static) -> Result<Running> {
         let (program, root) = self.places.program()?;
-        let mut child = spawn(&program, &root)?;
+        let mut child = spawn(&program, &root, false)?;
         let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else { return Err(Error::new("share", "The sharing part of the app would not start.")) };
         let number = self.count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         tokio::spawn(async move {

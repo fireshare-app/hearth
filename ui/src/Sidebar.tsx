@@ -1,8 +1,11 @@
 import { type ButtonHTMLAttributes, type KeyboardEvent, useRef, useState } from 'react'
+import { RecordingDock } from './CapturePages'
+import { openCapture, useCapture } from './capture'
 import { EditProfile } from './EditProfile'
+import { useHasGames } from './Games'
 import { Icon } from './icons'
 import { InviteDialog } from './Invite'
-import { ask, can, go, isUnread, liveOf, open, openPrefs, type Page, set, setLive, tell, useLive, useStore } from './store'
+import { ask, can, go, has, isUnread, liveOf, open, openPrefs, type Page, set, setLive, tell, useLive, useStore } from './store'
 import { usePersonMenu } from './PersonMenu'
 import { DeleteRoom, useRoomTools } from './RoomTools'
 import { SharePicker } from './SharePicker'
@@ -13,18 +16,23 @@ import { deafen, goWatch, join, leave, mute, showVoice, stopSharing, useVoice } 
 
 export function Rail() {
   const servers = useStore((s) => s.servers)
-  const now = useStore((s) => (s.adding || s.prefs ? null : s.server))
+  const now = useStore((s) => (s.adding || s.capture || s.prefs ? null : s.server))
+  const capture = useStore((s) => !!s.capture && !s.adding)
   const prefs = useStore((s) => !!s.prefs && !s.adding)
   const newer = useUpdate().update?.new
+  const home = useStore((s) => s.settings.home_server)
+  const recording = useCapture((c) => !!c.now?.live?.file)
   const live = useStore((s) => s.live)
   return (
-    <nav className="rail" aria-label="Servers and settings">
+    <nav className="rail" aria-label="Capture, servers and settings">
+      {servers.length > 0 && <><button type="button" className="capture" title="Game capture" aria-label={recording ? 'Game capture, recording' : 'Game capture'} aria-current={capture} onClick={() => openCapture()}><Icon name="camera" size={24} />{recording && <b>REC</b>}</button>
+      <hr /></>}
       {servers.map((s) => {
         const l = live[s.id]
         const unread = !!l && l.rooms.some((r) => isUnread(l, r.id))
         return (
-          <button key={s.id} type="button" title={s.name} aria-label={s.name + (unread ? ', unread messages' : '')} aria-current={s.id === now} onClick={() => open(s.id)} className={cx(!s.signed_in && 'out')}>
-            <ServerIcon name={s.name} picture={s.picture} />{unread && s.id !== now && <i />}
+          <button key={s.id} type="button" title={s.name + (s.id === home ? ', your home server' : '')} aria-label={s.name + (s.id === home ? ', your home server' : '') + (unread ? ', unread messages' : '')} aria-current={s.id === now} onClick={() => open(s.id)} className={cx(!s.signed_in && 'out')}>
+            <ServerIcon name={s.name} picture={s.picture} />{s.id === home && <span className="home"><Icon name="home" size={14} /></span>}{unread && s.id !== now && <i />}
           </button>
         )
       })}
@@ -36,7 +44,7 @@ export function Rail() {
 
 function Item({ page, icon, name, badge, strong, count, ...rest }: { page: Page; icon: string; name: string; badge?: boolean; strong?: boolean; count?: string } & ButtonHTMLAttributes<HTMLButtonElement>) {
   const at = useStore((s) => s.page)
-  const here = at.at === page.at && ('room' in page ? 'room' in at && at.room === page.room : 'username' in page ? 'username' in at && at.username === page.username : true)
+  const here = at.at === page.at && ('room' in page ? 'room' in at && at.room === page.room : true)
   return (
     <button type="button" className={cx('item', here && 'here', strong && 'strong')} aria-current={here || undefined} onClick={() => go(page)} {...rest}>
       <Icon name={icon} size={18} /><span>{name}</span>{badge && <i className="dot" aria-label="Unread" />}{count && <small>{count}</small>}
@@ -76,9 +84,12 @@ function VoiceItem({ server, room, look, on }: { server: string; room: Room; loo
   const here = at.at === 'voice' && at.room === room.id
   return (
     <div data-room={room.id} className={look}>
-      <button type="button" {...on} className={cx('item', here && 'here')} aria-current={here || undefined} onClick={() => { go({ at: 'voice', room: room.id }); void join(server, room.id) }}>
-        <Icon name="speaker" size={18} /><span>{room.name}</span>{isUnread(live, room.id) && <i className="dot" aria-label="Unread" />}{people.length > 0 && <small>{people.length}/{room.people_limit}</small>}
-      </button>
+      <div className="voice-room">
+        <button type="button" {...on} className={cx('item', here && 'here')} aria-current={here || undefined} onClick={() => { go({ at: 'voice', room: room.id }); void join(server, room.id) }}>
+          <Icon name="speaker" size={18} /><span>{room.name}</span>{isUnread(live, room.id) && <i className="dot" aria-label="Unread" />}{people.length > 0 && <small>{people.length}/{room.people_limit}</small>}
+        </button>
+        <IconButton icon="chat" size={17} label={`Open the chat of ${room.name}`} title="Open chat" onContextMenu={on.onContextMenu} onClick={() => go({ at: 'voice', room: room.id, chat: true })} />
+      </div>
       {people.map((p) => <PersonInVoice key={p.user} server={server} room={room.id} person={p} />)}
     </div>
   )
@@ -175,6 +186,8 @@ function MyArea({ server }: { server: Server }) {
   )
 }
 
+const GamesItem = ({ server }: { server: string }) => useHasGames(server) && <Item page={{ at: 'games' }} icon="pad" name="Games" />
+
 export function Sidebar({ server }: { server: Server }) {
   const live = useLive(server.id)
   const v = useVoice()
@@ -201,20 +214,21 @@ export function Sidebar({ server }: { server: Server }) {
           <h3>Library</h3>
           <Item page={{ at: 'videos' }} icon="video" name="Videos" />
           <Item page={{ at: 'images' }} icon="image" name="Images" />
+          <GamesItem key={server.id} server={server.id} />
           {(uploads > 0 || at === 'upload') && <Item page={{ at: 'upload' }} icon="upload" name="Uploads" count={uploads ? String(uploads) : undefined} />}
         </div>
-        {me && <Item page={{ at: 'profile', username: me.username }} icon="user" name="My profile" />}
         {live.status !== 'no_rooms' && (
           <>
             {(text.length > 0 || manages) && section('Rooms', 'text')}
             <div className="rooms">{text.map((r, i) => <div key={r.id} data-room={r.id} className={look(r, i === text.length - 1)}><Item {...on(r)} page={{ at: 'text', room: r.id }} icon="hash" name={r.name} strong={isUnread(live, r.id)} badge={isUnread(live, r.id)} /></div>)}</div>
-            {(voice.length > 0 || manages) && section('Voice', 'voice')}
+            {(voice.length > 0 || (manages && has(me, 'voice'))) && section('Voice', 'voice')}
             <div className="rooms">{voice.map((r, i) => <VoiceItem key={r.id} server={server.id} room={r} look={look(r, i === voice.length - 1)} on={on(r)} />)}</div>
           </>
         )}
       </div>
       <footer>
         {live.status === 'offline' && <p className="offline" role="status">Reconnecting to {server.name}…</p>}
+        <RecordingDock />
         <VoicePanel />
         <div className="me">
           <MyArea key={server.id} server={server} />

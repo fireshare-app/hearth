@@ -2,13 +2,17 @@
 import { useSyncExternalStore } from 'react'
 import { call, failure, type Failure, host, listen, type Picked, thumb } from './bridge'
 import type { Chime } from '../voice/messages'
+import type { CapPage } from './capture'
 import { forgetKept } from './kept'
 import type { Attached, InVoice, Me, Message, Person, Room, Server } from './types'
 
 export type Page =
-  | { at: 'text'; room: number } | { at: 'voice'; room: number } | { at: 'videos' } | { at: 'video'; id: string }
-  | { at: 'images' } | { at: 'image'; id: string } | { at: 'profile'; username: string } | { at: 'upload' }
+  | { at: 'text'; room: number } | { at: 'voice'; room: number; chat?: true } | { at: 'videos' } | { at: 'video'; id: string }
+  | { at: 'images' } | { at: 'image'; id: string } | { at: 'profile'; username: string; tab?: ProfileTab } | { at: 'upload' }
+  /** `by`: whose profile it was opened from. */
+  | { at: 'games' } | { at: 'game'; id: number; by?: string }
   | { at: 'settings'; tab: SettingsTab } | { at: 'home' }
+export type ProfileTab = 'videos' | 'images' | 'games'
 export type SettingsTab = 'devices' | 'server' | 'rooms'
 /** The app's own settings. */
 export type PrefsTab = 'general' | 'voice' | 'sounds' | 'updates'
@@ -27,13 +31,16 @@ export type Live = {
   typing: Record<number, Record<number, number>>
   /** Goes up each time something is pinned or unpinned in a room. */
   pins: Record<number, number>
-  share: { height: number; fps: number; mbps: number }
+  /** The most a shared screen may be. A height of null: as large as the screen is. */
+  share: { height: number | null; fps: number; mbps: number }
 }
 
 export type Sending = {
   key: number; id: number | null; server: string; file: number; name: string; size: number; kind: 'video' | 'image' | null
   details: { title?: string; folder?: string; game_id?: number; tag_ids: number[]; chat_only?: boolean }
   postTo: number | null
+  /** One of this PC's clips, by its number. */
+  recording?: number
   /** Dropped in the room it is posted to, and seen to there. */
   inRoom: boolean
   state: 'draft' | 'waiting' | 'going' | 'done' | 'failed'
@@ -41,7 +48,8 @@ export type Sending = {
 }
 
 export type Settings = {
-  last_server?: string
+  /** The one game capture goes by, and that the app opens with. */
+  home_server?: string
   /** `by_hand`: whether `least` says how loud the microphone has to be, in decibels, and not the app. */
   sound?: { mic?: string; speaker?: string; echo: boolean; noise: boolean; gain: boolean; by_hand?: boolean; least?: number }
   push_to_talk?: boolean; push_to_talk_key?: number; push_to_talk_name?: string
@@ -51,9 +59,13 @@ export type Settings = {
   /** The names of someone's own files. */
   own_sounds?: Partial<Record<Chime, string>>
   chat_width?: number
+  /** Clips in chats as a low row, and not as a large picture. */
+  compact_clips?: boolean
   volumes?: Record<string, Record<number, number>>
   close_quits?: boolean; start_with_windows?: boolean; auto_update?: boolean
-  share?: { height: number; fps: number }
+  share?: { height: number | null; fps: number }
+  /** After how many minutes without a touch someone is shown as away. 0: never. */
+  away_after?: number
 }
 
 export type State = {
@@ -61,6 +73,8 @@ export type State = {
   servers: Server[]
   server: string | null
   page: Page
+  /** Game capture's page, while that is open and not a server. */
+  capture: CapPage | null
   /** The app's settings, while those are open and not a server. */
   prefs: PrefsTab | null
   /** Where the clip or picture on screen was opened from. */
@@ -76,7 +90,7 @@ export type State = {
 }
 
 let state: State = {
-  started: false, servers: [], server: null, page: { at: 'home' }, prefs: null, from: null, adding: null, live: {}, sending: [], settings: {}, viewing: null, note: null,
+  started: false, servers: [], server: null, page: { at: 'home' }, capture: null, prefs: null, from: null, adding: null, live: {}, sending: [], settings: {}, viewing: null, note: null,
 }
 const watchers = new Set<() => void>()
 
@@ -133,10 +147,12 @@ export async function start() {
   })
   listen<{ id: number; is: string; sent?: number; error?: Failure }>('upload', uploadNews)
   const [servers, settings] = await Promise.all([call<Server[]>('servers'), call<Settings>('settings')])
-  const first = servers.find((s) => s.id === settings.last_server) ?? servers[0]
-  set({ started: true, servers, settings, server: first?.id ?? null })
+  set({ started: true, servers, settings, server: firstOf(servers, settings) })
   servers.filter((s) => s.signed_in).forEach((s) => void connect(s.id))
 }
+
+/** What the app opens with: the home server, or the first on the list. Never game capture. */
+export const firstOf = (servers: Server[], settings: Settings) => (servers.find((s) => s.id === settings.home_server) ?? servers[0])?.id ?? null
 
 /** Takes up the name and picture the server goes by now, which its administrator can change. */
 export async function refresh(id: string) {
@@ -148,7 +164,9 @@ export async function connect(id: string) {
   setLive(id, { ...NOTHING })
   try {
     const me = await ask<Me>(id, '/api/app/me')
-    setLive(id, { me })
+    // A server whose owner hasn't turned rooms on. The connection goes on trying, and gets
+    // through once they are.
+    setLive(id, has(me, 'rooms') ? { me } : { me, status: 'no_rooms' })
     void refresh(id)
     await call('rooms_open', { server: id })
   } catch (e) {
@@ -161,14 +179,14 @@ export async function connect(id: string) {
 }
 
 export function open(server: string, page: Page = { at: 'home' }) {
-  set({ server, page, prefs: null, from: null, adding: null })
-  void saveSettings({ last_server: server })
+  set({ server, page, capture: null, prefs: null, from: null, adding: null })
 }
 const isMedia = (p: Page) => p.at === 'video' || p.at === 'image'
-export const go = (page: Page) => set((s) => ({ page, prefs: null, from: !isMedia(page) ? null : isMedia(s.page) ? s.from : s.page }))
-export const openPrefs = (prefs: PrefsTab = 'general') => set({ prefs, adding: null })
-/** From a clip or picture to where it was opened. */
-export const back = () => set((s) => ({ page: s.from ?? { at: s.page.at === 'image' ? 'images' : 'videos' }, from: null }))
+export const go = (page: Page) => set((s) => ({ page, capture: null, prefs: null, from: !isMedia(page) ? null : isMedia(s.page) ? s.from : s.page }))
+export const openPrefs = (prefs: PrefsTab = 'general') => set({ prefs, capture: null, adding: null })
+const above = (p: Page): Page => (p.at !== 'game' ? { at: p.at === 'image' ? 'images' : 'videos' } : p.by ? { at: 'profile', username: p.by, tab: 'games' } : { at: 'games' })
+/** From a clip, picture or game to where it was opened. */
+export const back = () => set((s) => ({ page: s.from ?? above(s.page), from: null }))
 
 export async function joined(server: Server) {
   forgetKept(server.id)
@@ -182,7 +200,7 @@ export async function leaveServer(id: string) {
   forgetKept(id)
   const servers = state.servers.filter((s) => s.id !== id)
   const { [id]: _, ...live } = state.live
-  set({ servers, live, server: servers[0]?.id ?? null, page: { at: 'home' }, from: null })
+  set({ servers, live, server: firstOf(servers, state.settings), page: { at: 'home' }, from: null })
   if (!told) note('The server couldn\'t be told. Remove this device in its account settings when it\'s back.', true)
 }
 
@@ -205,7 +223,7 @@ function heard(id: string, is: string, m?: Incoming) {
   if (is === 'offline') {
     pending.forEach((done) => done('Not sent: the server can\'t be reached.'))
     pending.clear()
-    return setLive(id, (l) => ({ status: l.status === 'connecting' ? 'connecting' : 'offline', voice: {} }))
+    return setLive(id, (l) => ({ status: l.status === 'connecting' || l.status === 'no_rooms' ? l.status : 'offline', voice: {} }))
   }
   if (is === 'no_rooms') return setLive(id, { status: 'no_rooms' })
   if (is !== 'message' || !m) return
@@ -213,6 +231,7 @@ function heard(id: string, is: string, m?: Incoming) {
     case 'hello':
       if (liveOf(state, id).status === 'offline') void refresh(id)
       setLive(id, { status: 'online', me: m.me ?? null, rooms: m.rooms ?? [], people: m.people ?? [], voice: m.voice ?? {} })
+      if (left) sayLeft(id)
       return void catchUp(id)
     case 'rooms': return setLive(id, { rooms: m.rooms ?? [] })
     case 'people': return setLive(id, { people: m.people ?? [] })
@@ -284,6 +303,19 @@ export async function loadOlder(id: string, room: number) {
 
 export const tell = (server: string, message: object) => call<boolean>('rooms_send', { server, message })
 
+// ---- away ------------------------------------------------------------------------------------------
+
+export const awayAfter = (s: Settings) => s.away_after ?? 10
+let left = false
+/** Whether nobody is at the PC now. The server shows someone as away once that is so on every
+ *  device they are connected with, and forgets it with the connection. */
+export function leftPC(now: boolean) {
+  if (now === left) return
+  left = now
+  for (const s of state.servers) if (liveOf(state, s.id).status === 'online') sayLeft(s.id)
+}
+const sayLeft = (id: string) => void tell(id, { type: 'idle', idle: left }).catch(() => {})
+
 /** For what shows once the server has done it: says so when it can't be asked. */
 export async function tellOr(server: string, message: object) {
   if (!(await tell(server, message).catch(() => false))) note('The server can\'t be reached. Try again in a moment.', true)
@@ -343,13 +375,25 @@ export function addFiles(server: string, files: Picked[], room: number | null = 
   if (room !== null && files.length && !mayUpload(server)) return
   const good = files.filter((f) => f.kind)
   const chat_only = room !== null && has(liveOf(state, server).me, 'chat_only')
-  if (good.length < files.length) note('Fireshare takes MP4, MOV, WebM, JPG, PNG, WebP, GIF and AVIF files. The others were left out.', true)
+  if (good.length < files.length) note('Hearth takes MP4, MOV, WebM, JPG, PNG, WebP, GIF and AVIF files. The others were left out.', true)
   if (!good.length) return
   const added: Sending[] = good.map((f) => ({
     key: ++sendKey, id: null, server, file: f.file, name: f.name, size: f.size, kind: f.kind, postTo: room, inRoom: room !== null, sent: 0, began: 0, state: 'draft',
     details: { title: f.title ?? f.name.replace(/\.[^.]+$/, ''), tag_ids: [], chat_only },
   }))
   set({ sending: [...state.sending, ...added], ...(room === null && { page: { at: 'upload' }, from: null }) })
+}
+/** Sends one of this PC's clips to a server and posts it there, without asking anything more. */
+export async function postRecording(server: string, room: number, id: number, title: string) {
+  if (!mayUpload(server)) return
+  try {
+    const last = sendKey
+    addFiles(server, (await call<Picked[]>('upload_recording', { id })).map((f) => ({ ...f, title })), room)
+    for (const s of state.sending.filter((x) => x.key > last && x.server === server)) {
+      changeSending(s.key, { recording: id })
+      void startUpload(s.key)
+    }
+  } catch (e) { complain(e) }
 }
 export const changeSending = (key: number, c: Partial<Sending>) => set({ sending: state.sending.map((s) => (s.key === key ? { ...s, ...c } : s)) })
 

@@ -227,7 +227,7 @@ mod tests {
     fn paths_stay_on_the_server() {
         let a = Address::parse("clips.example.com").unwrap();
         assert_eq!(a.join("/api/videos").unwrap().as_str(), "https://clips.example.com/api/videos");
-        assert_eq!(a.join_socket("/_rooms/").unwrap().as_str(), "wss://clips.example.com/_rooms/");
+        assert_eq!(a.join_socket("/_hearth/").unwrap().as_str(), "wss://clips.example.com/_hearth/");
         for path in ["", "api", "//evil.com/x", "/\\evil.com", "/api/../x", "/api/%2e%2E/x", "/api/..%2fx", "/a?b", "/a#b", "/a b", "https://evil.com", "/a\n"] {
             assert!(a.join(path).is_err(), "{path}");
         }

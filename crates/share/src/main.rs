@@ -1,8 +1,10 @@
-//! Fireshare's sharing helper. Started by the app with OBS's folder as its only argument; see
-//! `protocol` for what goes over stdin and stdout.
+//! Hearth's sharing and recording helper. Started by the app with OBS's
+//! folder as its only argument; see `protocol` for what goes over stdin and stdout.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod engine;
 mod obs;
+mod picture;
+mod record;
 #[cfg_attr(windows, path = "sources_windows.rs")]
 #[cfg_attr(not(windows), path = "sources_test.rs")]
 mod sources;
@@ -22,7 +24,7 @@ pub fn say(event: &Event) {
 
 fn main() {
     let Some(root) = std::env::args_os().nth(1).map(std::path::PathBuf::from) else {
-        eprintln!("This is part of Fireshare, which starts it when someone shares their screen.");
+        eprintln!("This is part of Hearth, which starts it when someone shares their screen.");
         std::process::exit(2);
     };
     sources::prepare();
@@ -39,31 +41,34 @@ fn main() {
                     say(&Event::Preview { source, image });
                 }
             }
-            Ok(Request::Start(start)) if running.is_none() => {
+            Ok(Request::Devices) => {
+                let (microphones, speakers, one_for_both) = sources::devices();
+                say(&Event::Devices { microphones, speakers, one_for_both });
+            }
+            Ok(act @ (Request::Start(_) | Request::Record(_) | Request::Formats)) if running.is_none() => {
                 let (tx, rx) = channel();
                 let root = root.clone();
                 let thread = std::thread::spawn(move || {
-                    engine::run(&root, *start, rx, say);
-                    // A share is this program's last act: OBS isn't made to start twice, and
+                    match act {
+                        Request::Start(start) => engine::run(&root, *start, rx, say),
+                        Request::Record(what) => record::run(&root, *what, rx, say),
+                        _ => record::formats(&root, say),
+                    }
+                    // This is the program's last act: OBS isn't made to start twice, and
                     // ending here frees the graphics card whatever state a driver is in.
                     std::process::exit(0);
                 });
                 running = Some((tx, thread));
             }
-            Ok(Request::SetBitrate { kbps }) => {
-                if let Some((tx, _)) = &running {
-                    let _ = tx.send(Command::Bitrate(kbps));
+            Ok(Request::Start(_) | Request::Record(_) | Request::Formats) | Err(_) => {}
+            Ok(other) => {
+                if let (Some((tx, _)), Some(command)) = (&running, Command::from(other)) {
+                    let _ = tx.send(command);
                 }
             }
-            Ok(Request::Stop) => {
-                if let Some((tx, _)) = &running {
-                    let _ = tx.send(Command::Stop);
-                }
-            }
-            Ok(Request::Start(_)) | Err(_) => {}
         }
     }
-    // The app is gone: nothing is shared without it.
+    // The app is gone: nothing is shared or recorded without it. A recording's file is finished.
     if let Some((tx, thread)) = running {
         let _ = tx.send(Command::Stop);
         let _ = thread.join();

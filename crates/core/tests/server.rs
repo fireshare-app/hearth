@@ -43,7 +43,7 @@ fn listen(api: &Api, token: &str) -> (Rooms, tokio::sync::mpsc::UnboundedReceive
 async fn an_evening_on_a_server() {
     let Some((api, name, password)) = setup() else { return eprintln!("skipped: no server") };
     let info = api.info().await.unwrap();
-    assert!(info.rooms, "{info:?}");
+    assert_eq!(info.hearth, "on", "{info:?}");
     assert_eq!(api.sign_in(&name, "wrong", "test").await.err().unwrap().code, "refused");
     let admin = token(&api, &name, &password).await;
 

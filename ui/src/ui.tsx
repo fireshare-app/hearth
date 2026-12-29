@@ -143,8 +143,12 @@ export function Confirm({ title, text, yes, onYes, onClose }: { title: string; t
 }
 
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0]).join('').toUpperCase() || '?'
+/** Behind white letters, and the same colors brighter for names, which are read on a dark page. */
 const HUES = ['#5b8def', '#c95be0', '#e0705b', '#3fae7a', '#c99a2e', '#4fb0c6', '#8f7bf0', '#d65b8f']
-export const colorOf = (id: number | string | null | undefined) => HUES[[...String(id ?? 0)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % HUES.length]
+const BRIGHT = ['#7fabff', '#df85f2', '#f78f7a', '#58d198', '#ecbb4b', '#6bcfe5', '#ab9bff', '#f380ae']
+const hueOf = (id: number | string | null | undefined) => [...String(id ?? 0)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % HUES.length
+export const colorOf = (id: number | string | null | undefined) => HUES[hueOf(id)]
+export const nameColorOf = (id: number | string | null | undefined) => BRIGHT[hueOf(id)]
 
 export function Avatar({ server, who, size = 36, dot, speaking }: { server: string; who: { name?: string; username?: string | null; avatar_url?: string | null }; size?: number; dot?: 'online' | 'away' | 'hidden' | false; speaking?: boolean }) {
   const [bad, setBad] = useState<string | null>(null)

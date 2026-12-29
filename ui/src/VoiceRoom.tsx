@@ -8,7 +8,7 @@ import { toggleFull } from './Stage'
 import { can, get, isUnread, saveSettings, useLive, useStore } from './store'
 import { Composer, MessageList } from './TextRoom'
 import { Avatar, Button, cx, Empty, IconButton } from './ui'
-import { deafen, goWatch, join, leave, mute, stopSharing, unwatch, useVoice } from './voice'
+import { deafen, goWatch, join, leave, mute, popOutScreen, stopSharing, unwatch, useVoice } from './voice'
 
 /** `over` a screen that fills this one, where there is no choosing what to share. */
 export function Controls({ server, over }: { server: string; over?: boolean }) {
@@ -72,6 +72,9 @@ export function VoiceRoom({ server, room: id }: { server: string; room: number }
   // Files for the room are asked about in its chat.
   const files = useStore((s) => s.sending.some((x) => x.inRoom && x.server === server && x.postTo === id && x.state === 'draft'))
   useEffect(() => { if (files) setChat(true) }, [files])
+  // The sidebar's chat button shows it again when it was hidden here.
+  const page = useStore((s) => s.page)
+  useEffect(() => { if (page.at === 'voice' && page.chat) setChat(true) }, [page])
   const room = live.rooms.find((r) => r.id === id)
   const people = live.voice[id] ?? []
   const here = v.server === server && v.room === id && v.state !== 'off'
@@ -93,6 +96,7 @@ export function VoiceRoom({ server, room: id }: { server: string; room: number }
           <Avatar server={server} who={faceOf(user)} size={32} />
           <div><h1>{own ? 'Your stream' : `${nameOf(user)} is sharing`}</h1><p>{state === 'playing' ? [height && `${height}p`, seen].filter(Boolean).join(', ') : state === 'waiting' ? 'Connecting…' : 'Reconnecting…'}</p></div>
           {chatButton}
+          <IconButton icon="popout" label="Open in its own window" onClick={() => void popOutScreen(user)} />
           <IconButton icon="full" label="Full screen" onClick={toggleFull} />
         </header>
         <div id="watch-spot">{state === 'waiting' && <div className="loading" />}</div>

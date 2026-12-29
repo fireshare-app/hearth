@@ -1,4 +1,4 @@
-Fireshare contains the work of others. This file goes with the app and carries what their
+Hearth contains the work of others. This file goes with the app and carries what their
 licences ask for.
 
 ================================================================================
@@ -249,3 +249,46 @@ Copyright 2021-2025, Shiguredo Inc.
       of your accepting any such warranty or additional liability.
 
    END OF TERMS AND CONDITIONS
+
+================================================================================
+jpeg-encoder 0.6.1, which makes the pictures of recordings
+https://github.com/vstroebel/jpeg-encoder
+================================================================================
+
+This software is based in part on the work of the Independent JPEG Group.
+
+Copyright (c) 2021 Volker Ströbel <volkerstroebel@mysurdity.de>
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+================================================================================
+FFmpeg 9.1, which makes clips
+https://ffmpeg.org
+================================================================================
+
+Not a part of this app: a program of its own that the app downloads when game capture is
+set up, and runs. It is the "essentials" build by Gyan Doshi, as he released it, under the
+GNU General Public License, version 3. The licence is saved with it. Its source:
+https://github.com/GyanD/codexffmpeg/releases/tag/9.1

@@ -4,7 +4,7 @@ export const PICTURES = 'image/png,image/jpeg,image/webp,image/gif,image/avif'
 
 /** The middle of a picture in the shape of `width` to `height`, and no larger, as a data: URL. */
 export async function fitted(file: File, width: number, height: number, kind: 'image/png' | 'image/webp' = 'image/webp'): Promise<string> {
-  const from = await createImageBitmap(file).catch(() => { throw { code: 'file', text: 'That file isn\'t a picture Fireshare can read.' } })
+  const from = await createImageBitmap(file).catch(() => { throw { code: 'file', text: 'That file isn\'t a picture Hearth can read.' } })
   const part = Math.min(from.width / width, from.height / height)
   const [w, h] = [width * part, height * part]
   const scale = Math.min(1, 1 / part)

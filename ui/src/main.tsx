@@ -1,7 +1,10 @@
 import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/inter/wght.css'
 import './style.css'
+import './capture.css'
 import { App } from './App'
+import { startAway } from './away'
+import { startCapture } from './capture'
 import { start } from './store'
 import { startUpdates } from './updates'
 import { begin } from './voice'
@@ -11,6 +14,7 @@ for (const type of ['dragover', 'drop'] as const) window.addEventListener(type, 
 window.addEventListener('contextmenu', (e) => { if (!(e.target as Element).closest('input, textarea, .selectable')) e.preventDefault() })
 
 begin()
+startAway()
 createRoot(document.getElementById('root')!).render(<App />)
-void start()
+void start().then(startCapture)
 void startUpdates()

@@ -1,11 +1,15 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
 import { PrefsScreen, PrefsSidebar, UpdateNote } from './AppSettings'
 import { host, listen } from './bridge'
+import { CaptureScreen, CaptureSidebar } from './CapturePages'
+import { type CapPage, openCapture } from './capture'
 import { DropHint } from './Drop'
 import { QuickFind } from './Find'
+import { GamePage, Games } from './Games'
+import logo from './flame.svg'
 import { Icon } from './icons'
 import { ImageDetails, Images, VideoDetails, Videos } from './Library'
-import logo from './logo.png'
+import { Opening } from './Opening'
 import { ProfilePage } from './Profile'
 import { SettingsPage } from './Settings'
 import { Rail, Sidebar } from './Sidebar'
@@ -18,10 +22,10 @@ import { VoiceRoom } from './VoiceRoom'
 import { Viewer } from './Viewer'
 import { Welcome } from './Welcome'
 
-function TitleBar({ find }: { find?: () => void }) {
+function TitleBar({ find, opening }: { find?: () => void; opening: boolean }) {
   return (
     <header className="title-bar" data-tauri-drag-region onDoubleClick={(e) => { if ((e.target as Element).hasAttribute('data-tauri-drag-region')) host.maximize() }}>
-      <span className="brand" data-tauri-drag-region><img src={logo} alt="" data-tauri-drag-region draggable={false} />Fireshare</span>
+      <span className="brand" data-tauri-drag-region><img src={logo} alt="" className={cx(opening && 'away')} data-tauri-drag-region draggable={false} />Hearth</span>
       {find && <button type="button" className="find" onClick={find}><Icon name="search" size={15} />Find a clip, room or person <kbd>Ctrl K</kbd></button>}
       <span className="window-buttons" data-tauri-drag-region>
         <IconButton icon="minimize" label="Minimize" size={17} onClick={host.minimize} />
@@ -40,7 +44,9 @@ function Screen({ server, page }: { server: string; page: Page }) {
     case 'video': return <VideoDetails key={page.id} server={server} id={page.id} />
     case 'images': return <Images key={server} server={server} />
     case 'image': return <ImageDetails key={page.id} server={server} id={page.id} />
-    case 'profile': return <ProfilePage key={`${server}/${page.username}`} server={server} username={page.username} />
+    case 'profile': return <ProfilePage key={`${server}/${page.username}`} server={server} username={page.username} first={page.tab} />
+    case 'games': return <Games key={server} server={server} />
+    case 'game': return <GamePage key={`${server}/${page.id}`} server={server} id={page.id} />
     case 'upload': return <UploadPage key={server} server={server} />
     case 'settings': return <SettingsPage server={server} tab={page.tab} />
     case 'home': return <Home key={server} server={server} />
@@ -61,33 +67,38 @@ export function App() {
   const server = useStore((s) => s.servers.find((x) => x.id === s.server))
   const page = useStore((s) => s.page)
   const adding = useStore((s) => s.adding)
+  const capture = useStore((s) => s.capture)
   const prefs = useStore((s) => s.prefs)
   const said = useStore((s) => s.note)
   const [finding, setFinding] = useState(false)
+  const [opening, setOpening] = useState(() => !document.hidden) // Not when it starts with Windows, beside the clock.
 
   useEffect(() => {
     let opened = 0 // The same link opened twice is asked about twice.
     const invited = () => void host.takeLink().then((text) => { if (text) set({ adding: { text, key: ++opened } }) })
     invited()
     const off = listen('link', invited)
+    const offPage = listen<CapPage>('capture_page', openCapture)
     const key = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (get().server) setFinding(true) }
     }
     window.addEventListener('keydown', key)
-    return () => { off(); window.removeEventListener('keydown', key) }
+    return () => { off(); offPage(); window.removeEventListener('keydown', key) }
   }, [])
 
-  const welcome = started && (adding || (!prefs && !server?.signed_in))
+  const welcome = started && (adding || (!prefs && (!server || (!server.signed_in && !capture))))
   return (
     <>
-      <TitleBar find={server?.signed_in && !welcome ? () => setFinding(true) : undefined} />
+      <TitleBar find={server?.signed_in && !welcome ? () => setFinding(true) : undefined} opening={opening} />
       <div className="body">
         {started && <Rail />}
-        {!started ? <main className="page"><Loading /></main>
+        {!started ? <main className="page">{!opening && <Loading />}</main>
           : welcome ? <Welcome key={adding ? `${adding.key ?? ''} ${adding.text}` : server?.id ?? 'first'} text={adding?.text ?? ''} again={adding ? adding.again : server} />
             : prefs ? <><PrefsSidebar tab={prefs} /><PrefsScreen key={prefs} tab={prefs} /></>
-              : <><Sidebar server={server!} /><Screen server={server!.id} page={page} /></>}
+              : capture ? <>{capture !== 'edit' && <CaptureSidebar page={capture} />}<CaptureScreen page={capture} /></>
+                : <><Sidebar server={server!} /><Screen server={server!.id} page={page} /></>}
       </div>
+      {opening && <Opening ready={started} onDone={() => setOpening(false)} />}
       <Stage />
       <Viewer />
       <DropHint />

@@ -2,6 +2,7 @@
 //! (src-tauri) passes these on; tests and the development bridge do too.
 use crate::address::{self, Address};
 use crate::api::{Api, SignIn};
+use crate::capture::Capture;
 use crate::cards::Cards;
 use crate::pictures::Pictures;
 use crate::rooms::{self, Rooms};
@@ -10,7 +11,7 @@ use crate::store::{Secrets, Server, Servers};
 use crate::update::{self, Updates};
 use crate::upload::{self, Details};
 use crate::{Error, Result, media, runtime};
-use fireshare_share::protocol::{Event, Sound, Source, Start};
+use fireshare_share::protocol::{ANY_HEIGHT, Event, Sound, Source, Start, bitrate};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -38,6 +39,7 @@ pub struct App {
     turn: Arc<tokio::sync::Semaphore>,
     pictures: Pictures,
     share: Arc<Share>,
+    pub capture: Arc<Capture>,
     pub updates: Updates,
     cards: Cards,
     fetching: tokio::sync::Mutex<()>,
@@ -70,7 +72,8 @@ struct SendRooms { server: String, message: Value }
 #[derive(Deserialize)]
 struct Upload { server: String, file: u64, #[serde(default)] details: Details }
 #[derive(Deserialize)]
-struct ShareTo { server: String, room: u64, source: Source, sound: Sound, height: u32, fps: u32, #[serde(default)] cursor: bool }
+/// `height` null: as large as the source is, if the server allows that.
+struct ShareTo { server: String, room: u64, source: Source, sound: Sound, height: Option<u32>, fps: u32, #[serde(default)] cursor: bool }
 
 impl App {
     pub fn new(data: &Path, device: &str, secrets: Box<dyn Secrets>, places: Places, emit: Emit) -> Arc<App> {
@@ -81,16 +84,38 @@ impl App {
         let pictures = places.data.join("pictures");
         let (folder, known) = (pictures.clone(), servers.list().into_iter().map(|s| s.id).collect::<Vec<_>>());
         std::thread::spawn(move || Pictures::tidy(&folder, &known));
-        Arc::new(App {
-            updates: Updates::new(&places.data, emit.clone()), cards: Cards::new(),
-            data: data.into(), device: device.into(), servers, pictures: Pictures::open(pictures),
+        let capture = Capture::new(data, places.clone(), emit.clone());
+        let updates = Updates::new(&places.data, emit.clone());
+        let app = Arc::new(App {
+            capture, updates, cards: Cards::new(), data: data.into(), device: device.into(), servers, pictures: Pictures::open(pictures),
             apis: Default::default(), rooms: Default::default(), files: Default::default(), uploads: Default::default(),
             turn: Arc::new(tokio::sync::Semaphore::new(1)), share: Arc::new(Share::new(places)), fetching: Default::default(),
             settings: Mutex::new(settings), count: AtomicU64::new(1), emit,
-        })
+        });
+        app.home_changed();
+        app
+    }
+
+    /// The server most of game capture goes by. Someone chose it, and it's still on the list.
+    pub fn home(&self) -> Option<String> {
+        let id = self.setting("home_server").as_str()?.to_string();
+        self.servers.get(&id).is_ok().then_some(id)
+    }
+
+    fn home_changed(&self) {
+        self.capture.go_home(self.home());
+        (self.emit)("capture", json!({"is": "state", "about": self.capture.state()}));
     }
 
     pub async fn call(self: &Arc<Self>, what: &str, a: Value) -> Result<Value> {
+        match what {
+            "capture_kept" => return Ok(self.about_kept().await),
+            "capture_take_kept" => return self.take_kept().await.map(|()| Value::Null),
+            _ => {}
+        }
+        if let Some(what) = what.strip_prefix("capture_") {
+            return self.capture.call(what, a).await;
+        }
         match what {
             "servers" => Ok(self.servers.list().iter().map(|s| self.about(s)).collect()),
             // Its name or picture may have changed since it was signed in to.
@@ -126,6 +151,8 @@ impl App {
                 let api = self.api(&a.server);
                 // Gone here whatever the server says; told, so the token is worth nothing.
                 self.servers.remove(&a.server)?;
+                self.home_changed();
+                self.capture.leave(&a.server);
                 self.apis.lock().unwrap().remove(&a.server);
                 self.pictures.forget(&a.server);
                 let told = match (token, api) { (Ok(token), Ok(api)) => api.sign_out(&token).await.is_ok(), _ => true };
@@ -159,13 +186,19 @@ impl App {
                 }
                 Ok(found.into())
             }
+            // One of the recordings on this PC, to go the way of any chosen file.
+            "upload_recording" => {
+                let id = a["id"].as_u64().ok_or_else(|| Error::new("args", "Which recording?"))?;
+                Ok(self.add_files([self.capture.path(id)?]))
+            }
             "upload_stop" => {
                 if let Some(task) = a["id"].as_u64().and_then(|id| self.uploads.lock().unwrap().remove(&id)) {
                     task.abort();
                 }
                 Ok(Value::Null)
             }
-            "share_ready" => Ok(json!({"ready": self.share.places().ready(), "size": runtime::download_size(), "needs_runtime": runtime::needs_microsoft_runtime(), "live": self.share.is_live().await,
+            "share_ready" => Ok(json!({"ready": self.share.places().ready(), "recording_ready": self.share.places().complete(), "size": runtime::download_size(&self.share.places().data, true),
+                                      "more": runtime::download_size(&self.share.places().data, false), "needs_runtime": runtime::needs_microsoft_runtime(), "live": self.share.is_live().await,
                                       "version": runtime::version(), "outdated": runtime::outdated(&self.share.places().data), "busy": self.fetching.try_lock().is_err()})),
             // `again` is for one that is here already, and has something wrong with it.
             "share_setup" => {
@@ -174,10 +207,15 @@ impl App {
                 if again && self.share.is_live().await {
                     return Err(Error::new("obs", "You're sharing your screen. Stop that first."));
                 }
-                if again || !self.share.places().ready() {
+                if again && self.capture.is_live() {
+                    return Err(Error::new("obs", "Something is being recorded. Stop that first."));
+                }
+                // Recording needs a few files more than sharing did before it.
+                if again || !self.share.places().complete() {
                     self.share.close_picker().await;
-                    let (emit, size) = (self.emit.clone(), runtime::download_size());
-                    self.share.places().set_up(move |have| emit("share_setup", json!({"have": have, "size": size}))).await?;
+                    let (emit, size) = (self.emit.clone(), runtime::download_size(&self.share.places().data, again));
+                    self.share.places().set_up(again, move |have| emit("share_setup", json!({"have": have, "size": size}))).await?;
+                    (self.emit)("capture", json!({"is": "state", "about": self.capture.state()}));
                 }
                 Ok(Value::Null)
             }
@@ -193,7 +231,14 @@ impl App {
                 Ok(Value::Null)
             }
             "settings" => Ok(self.settings.lock().unwrap().clone()),
-            "settings_save" => self.save_settings(a),
+            "settings_save" => {
+                let home = a.get("home_server").is_some();
+                let saved = self.save_settings(a)?;
+                if home {
+                    self.home_changed();
+                }
+                Ok(saved)
+            }
             "link_card" => {
                 let known: Vec<_> = self.servers.list().into_iter().map(|s| s.address).collect();
                 Ok(json!(self.cards.get(a["link"].as_str().unwrap_or_default(), &known).await?))
@@ -208,6 +253,9 @@ impl App {
     }
 
     async fn install_update(&self) -> Result<()> {
+        if self.capture.is_live() {
+            return Err(Error::new("update", "Something is being recorded. Stop that first."));
+        }
         if self.share.is_live().await {
             return Err(Error::new("update", "You're sharing your screen. Stop that first."));
         }
@@ -236,11 +284,6 @@ impl App {
             }
             tokio::time::sleep(update::EVERY).await;
         }
-    }
-
-    /// Looks for updates, for as long as the app runs.
-    pub async fn run(self: Arc<Self>) {
-        self.keep_looking().await;
     }
 
     fn about(&self, s: &Server) -> Value {
@@ -312,13 +355,13 @@ impl App {
         Ok(api)
     }
 
-    fn known(&self, id: &str) -> Result<(Api, String)> {
+    pub(crate) fn known(&self, id: &str) -> Result<(Api, String)> {
         Ok((self.api(id)?, self.servers.token(id)?))
     }
 
     /// Passes a result on, having seen to it when it says this device was signed out. By then
     /// there may be a new sign-in, which the old one's end is nothing to.
-    fn watched<T>(&self, id: &str, token: &str, result: Result<T>) -> Result<T> {
+    pub(crate) fn watched<T>(&self, id: &str, token: &str, result: Result<T>) -> Result<T> {
         if result.as_ref().is_err_and(|e| e.code == "signed_out") {
             self.over(id, token);
         }
@@ -350,6 +393,11 @@ impl App {
         });
         self.rooms.lock().unwrap().insert(id.into(), connection);
         Ok(())
+    }
+
+    /// Game capture's own work and the look for updates, for as long as the app runs.
+    pub async fn run(self: Arc<Self>) {
+        tokio::join!(self.capture.clone().run(), crate::capture::queue::run(self.clone()), crate::capture::kept::run(self.clone()), self.keep_looking());
     }
 
     /// Files chosen in the window's dialog or dropped on it.
@@ -407,6 +455,9 @@ impl App {
             let result = upload::send(&api, &token, &path, &a.details, progress).await;
             let said = match app.watched(&a.server, &token, result) {
                 Ok(()) => {
+                    if !a.details.chat_only {
+                        app.capture.sent(&path, &a.server);
+                    }
                     if path.starts_with(pasted(app.share.places())) {
                         let _ = std::fs::remove_file(&path);
                     }
@@ -432,7 +483,7 @@ impl App {
         let leave = self.watched(&a.server, &token, api.share(&token, a.room).await)?;
         let pass = leave["token"].as_str().ok_or_else(|| Error::new("server", "The server gave no leave to share."))?;
         let most = |key: &str, default: u64| leave["limits"][key].as_u64().unwrap_or(default) as u32;
-        let height = a.height.min(most("height", 1080)).clamp(240, 1440);
+        let height = lines(a.height, &leave["limits"]);
         let fps = a.fps.min(most("fps", 60)).clamp(15, 60);
         let kbps = bitrate(height, fps).min(most("mbps", 8).clamp(1, 50) * 1000);
         let start = Start {
@@ -490,6 +541,9 @@ impl App {
     /// `where_` is "/<server>/<path on it>?<query>".
     pub async fn media(self: &Arc<Self>, where_: &str, range: Option<&str>) -> Result<media::Media> {
         let (id, path) = where_.trim_start_matches('/').split_once('/').ok_or_else(|| Error::new("path", "Which server?"))?;
+        if id == "local" {
+            return self.capture.media(path, range).await;
+        }
         if id == "link" {
             return self.cards.picture(path).await;
         }
@@ -533,10 +587,14 @@ impl App {
     }
 }
 
-/// Kilobits a second for a picture of games: about 6 Mbps at 1080p30 and 9 at 60.
-fn bitrate(height: u32, fps: u32) -> u32 {
-    let base = match height { 0..=720 => 3000, 721..=1080 => 6000, _ => 10000 };
-    if fps > 30 { base * 3 / 2 } else { base }
+/// The most lines to send: what was chosen, within what the server allows. Null is as large as
+/// the source is, for either.
+fn lines(chosen: Option<u32>, limits: &Value) -> u32 {
+    let most = match limits.get("height") {
+        Some(Value::Null) => ANY_HEIGHT,
+        said => said.and_then(Value::as_u64).map_or(1080, |h| h.min(ANY_HEIGHT as u64) as u32),
+    };
+    chosen.unwrap_or(ANY_HEIGHT).min(most).clamp(240, ANY_HEIGHT)
 }
 
 #[cfg(test)]
@@ -602,6 +660,17 @@ mod tests {
         app.call("sign_out", json!({"server": id})).await.unwrap();
         assert!(!data.join("pictures").join(&id).exists());
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_share_is_no_larger_than_the_server_allows() {
+        for (chosen, limits, height) in [
+            (Some(1080), json!({"height": 720}), 720), (Some(720), json!({"height": 1440}), 720),
+            (None, json!({"height": 1440}), 1440), (Some(2160), json!({"height": null}), 2160), (None, json!({"height": null}), ANY_HEIGHT),
+            (None, json!({}), 1080), (None, json!({"height": "all"}), 1080), (None, json!({"height": 99999999999u64}), ANY_HEIGHT),
+        ] {
+            assert_eq!(lines(chosen, &limits), height, "{chosen:?} {limits}");
+        }
     }
 
     #[test]

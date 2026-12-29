@@ -1,7 +1,7 @@
-//! One share, from OBS starting to it stopping.
+//! Setting OBS up, and one share, from OBS starting to it stopping. `record` is a recording.
 use crate::obs::{self, Data, Layout, Obs, c};
 use crate::sources;
-use fireshare_share::protocol::{Event, Start, Stopped, fit};
+use fireshare_share::protocol::{Event, Request, Source, Start, Stopped, Stream, fit_shared, shared_bitrate, ANY_HEIGHT};
 use std::collections::HashMap;
 use std::ffi::{c_int, c_void};
 use std::path::Path;
@@ -9,16 +9,52 @@ use std::ptr::null_mut;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
-type P = *mut c_void;
+pub type P = *mut c_void;
 
 pub enum Command {
     Bitrate(u32),
     Stop,
+    Keep(Option<String>),
+    SaveReplay,
+    Mark,
+    Hear(Vec<Stream>),
+    Watch(bool),
 }
 
-enum Signal {
+impl Command {
+    pub fn from(request: Request) -> Option<Command> {
+        Some(match request {
+            Request::SetBitrate { kbps } => Command::Bitrate(kbps),
+            Request::Stop => Command::Stop,
+            Request::Keep { file } => Command::Keep(file),
+            Request::SaveReplay => Command::SaveReplay,
+            Request::Mark => Command::Mark,
+            Request::Hear { streams } => Command::Hear(streams),
+            Request::Watch { on } => Command::Watch(on),
+            _ => return None,
+        })
+    }
+}
+
+pub enum Signal {
     Started,
     Stopped(c_int),
+    Saved,
+}
+/// Where OBS tells of an output, from threads of its own. Kept until the output is gone.
+pub type Listener = Box<(Sender<Signal>, &'static Obs)>;
+
+/// Has an output's start and end told to `to`.
+pub fn listen(obs: &'static Obs, output: P, to: &Listener, replay: bool) {
+    let data = (&raw const **to).cast_mut().cast();
+    unsafe {
+        let handler = (obs.obs_output_get_signal_handler)(output);
+        (obs.signal_handler_connect)(handler, c"start".as_ptr(), on_start, data);
+        (obs.signal_handler_connect)(handler, c"stop".as_ptr(), on_stop, data);
+        if replay {
+            (obs.signal_handler_connect)(handler, c"saved".as_ptr(), on_saved, data);
+        }
+    }
 }
 
 /// Ends of the encoders' names, best first: the graphics cards', then the processor.
@@ -53,6 +89,10 @@ unsafe extern "C" fn on_start(data: P, _call: P) {
     let _ = unsafe { &*(data as *const (Sender<Signal>, &'static Obs)) }.0.send(Signal::Started);
 }
 
+unsafe extern "C" fn on_saved(data: P, _call: P) {
+    let _ = unsafe { &*(data as *const (Sender<Signal>, &'static Obs)) }.0.send(Signal::Saved);
+}
+
 unsafe extern "C" fn on_stop(data: P, call: P) {
     let (tx, obs) = unsafe { &*(data as *const (Sender<Signal>, &'static Obs)) };
     let mut code: i64 = 0;
@@ -62,12 +102,12 @@ unsafe extern "C" fn on_stop(data: P, call: P) {
 
 /// How bright plain white is on an HDR screen, and the brightest there is, in nits: what OBS
 /// takes when nobody says.
-const HDR_WHITE: f32 = 300.0;
-const HDR_PEAK: f32 = 1000.0;
+pub const HDR_WHITE: f32 = 300.0;
+pub const HDR_PEAK: f32 = 1000.0;
 
-struct Failure(Stopped, String);
+pub struct Failure(pub Stopped, pub String);
 
-fn failed(text: impl Into<String>) -> Failure {
+pub fn failed(text: impl Into<String>) -> Failure {
     Failure(Stopped::Failed, text.into())
 }
 
@@ -82,13 +122,10 @@ pub fn run(root: &Path, start: Start, commands: Receiver<Command>, say: impl Fn(
     say(&Event::Stopped { reason, text });
 }
 
-fn share(root: &Path, start: &Start, commands: Receiver<Command>, say: &impl Fn(&Event)) -> Result<Stopped, Failure> {
-    let size = sources::size(&start.source).ok_or(Failure(Stopped::SourceClosed, "That isn't there any more.".into()))?;
+/// OBS, ready for a picture of this size from there.
+pub fn set_up(root: &Path, size: (u32, u32), fps: u32, source: Option<&Source>, hdr: bool, modules: &[&str], say: &impl Fn(&Event)) -> Result<&'static Obs, Failure> {
     let layout = Layout::new(root);
     let obs = obs::open(&layout).map_err(failed)?;
-    let fps = start.fps.clamp(5, 60);
-    let kbps = start.kbps.clamp(300, 50_000);
-    let (width, height) = fit(size, start.height.clamp(240, 1440));
     unsafe {
         // Nowhere to keep settings, by a name no folder can have. A plugin that finds a place
         // to keep some asks OBS's website for updates to it, and nobody asked for that.
@@ -98,30 +135,48 @@ fn share(root: &Path, start: &Start, commands: Receiver<Command>, say: &impl Fn(
         // OBS would otherwise watch the keyboard for its hotkeys. There are none here.
         (obs.obs_hotkey_enable_background_press)(false);
         (obs.obs_add_data_path)(c(&format!("{}/", obs::slashes(&layout.data))).as_ptr());
-        let graphics = c(&obs::slashes(&layout.graphics));
-        let mut video = obs::VideoInfo {
-            graphics_module: graphics.as_ptr(), fps_num: fps, fps_den: 1, base_width: width, base_height: height,
-            output_width: width, output_height: height, output_format: obs::FORMAT_NV12, adapter: sources::adapter(&start.source),
-            gpu_conversion: true, colorspace: obs::COLORSPACE_709, range: obs::RANGE_PARTIAL, scale_type: obs::SCALE_BICUBIC,
-        };
         if !(obs.obs_reset_audio)(&obs::AudioInfo { samples_per_sec: 48_000, speakers: 2 }) {
             return Err(failed("OBS could not set up sound."));
         }
-        let code = (obs.obs_reset_video)(&mut video);
-        if code != 0 {
-            return Err(failed(format!("OBS could not use the graphics card (code {code}).")));
-        }
+    }
+    set_up_video(obs, root, size, fps, source, hdr)?;
+    unsafe {
         // OBS leaves both at zero and divides by the first to show an HDR screen, which comes
         // out black. Its own window sets them here too.
-        let white = sources::white(&start.source).unwrap_or(HDR_WHITE).clamp(80.0, 1000.0);
+        let white = source.and_then(sources::white).unwrap_or(HDR_WHITE).clamp(80.0, 1000.0);
         (obs.obs_set_video_levels)(white, HDR_PEAK);
     }
-    let loaded = obs.load_modules(&layout, MODULES);
-    for (name, ok) in MODULES.iter().zip(&loaded) {
+    let loaded = obs.load_modules(&layout, modules);
+    for (name, ok) in modules.iter().zip(&loaded) {
         if !ok {
             say(&Event::Log { text: format!("{name} is not available") });
         }
     }
+    Ok(obs)
+}
+
+/// The size, speed and colours of what is made. Can be done again while nothing is encoded.
+pub fn set_up_video(obs: &Obs, root: &Path, (width, height): (u32, u32), fps: u32, source: Option<&Source>, hdr: bool) -> Result<(), Failure> {
+    let graphics = c(&obs::slashes(&Layout::new(root).graphics));
+    let (output_format, colorspace) = if hdr { (obs::FORMAT_P010, obs::COLORSPACE_2100_PQ) } else { (obs::FORMAT_NV12, obs::COLORSPACE_709) };
+    let mut video = obs::VideoInfo {
+        graphics_module: graphics.as_ptr(), fps_num: fps, fps_den: 1, base_width: width, base_height: height,
+        output_width: width, output_height: height, output_format, adapter: source.map_or(0, sources::adapter),
+        gpu_conversion: true, colorspace, range: obs::RANGE_PARTIAL, scale_type: obs::SCALE_BICUBIC,
+    };
+    match unsafe { (obs.obs_reset_video)(&mut video) } {
+        0 => Ok(()),
+        code => Err(failed(format!("OBS could not use the graphics card (code {code})."))),
+    }
+}
+
+fn share(root: &Path, start: &Start, commands: Receiver<Command>, say: &impl Fn(&Event)) -> Result<Stopped, Failure> {
+    let size = sources::size(&start.source).ok_or(Failure(Stopped::SourceClosed, "That isn't there any more.".into()))?;
+    let fps = start.fps.clamp(5, 60);
+    let most = start.height.clamp(240, ANY_HEIGHT);
+    let (width, height) = fit_shared(size, most);
+    let kbps = shared_bitrate(start.kbps.clamp(300, 50_000), (width, height), most, fps);
+    let obs = set_up(root, (width, height), fps, Some(&start.source), false, MODULES, say)?;
 
     let scene = Scene::new(obs, (width, height));
     let picture = sources::picture(obs, start).ok_or_else(|| failed("OBS can't capture that."))?;
@@ -151,14 +206,14 @@ fn share(root: &Path, start: &Start, commands: Receiver<Command>, say: &impl Fn(
     Err(last)
 }
 
-struct Scene {
-    obs: &'static Obs,
+pub struct Scene {
+    pub obs: &'static Obs,
     scene: P,
     size: (u32, u32),
 }
 
 impl Scene {
-    fn new(obs: &'static Obs, size: (u32, u32)) -> Scene {
+    pub fn new(obs: &'static Obs, size: (u32, u32)) -> Scene {
         unsafe {
             let scene = (obs.obs_scene_create)(c"share".as_ptr());
             (obs.obs_set_output_source)(0, (obs.obs_scene_get_source)(scene));
@@ -167,7 +222,7 @@ impl Scene {
     }
 
     /// Puts it in, and hands our hold on it over to the scene.
-    fn add(&self, source: P, picture: bool) -> P {
+    pub fn add(&self, source: P, picture: bool) -> P {
         unsafe {
             let item = (self.obs.obs_scene_add)(self.scene, source);
             if picture {
@@ -222,7 +277,7 @@ struct Sending {
     output: P,
     signals: Receiver<Signal>,
     // OBS calls into this from threads of its own, until the output is gone.
-    _hold: Box<(Sender<Signal>, &'static Obs)>,
+    _hold: Listener,
 }
 
 impl Sending {
@@ -248,10 +303,7 @@ impl Sending {
             (obs.obs_output_set_service)(output, service);
             // The token lets one share start, soon: the app asks for another to try again.
             (obs.obs_output_set_reconnect_settings)(output, 0, 0);
-            let handler = (obs.obs_output_get_signal_handler)(output);
-            let data = (&raw const *sending._hold).cast_mut().cast();
-            (obs.signal_handler_connect)(handler, c"start".as_ptr(), on_start, data);
-            (obs.signal_handler_connect)(handler, c"stop".as_ptr(), on_stop, data);
+            listen(obs, output, &sending._hold, false);
             Ok(sending)
         }
     }
@@ -281,10 +333,11 @@ impl Sending {
                     let settings = encoder_settings(obs, &self.id, kbps.clamp(300, 50_000), self.fps);
                     unsafe { (obs.obs_encoder_update)(self.video, settings.ptr()) };
                 }
-                Err(RecvTimeoutError::Timeout) => {}
+                Ok(_) | Err(RecvTimeoutError::Timeout) => {}
             }
             while let Ok(signal) = self.signals.try_recv() {
                 match signal {
+                    Signal::Saved => {}
                     Signal::Started => {
                         is_live = true;
                         (counted, bytes) = (Instant::now(), 0);

@@ -13,6 +13,7 @@ export type Sound = { mic?: string; speaker?: string; echo: boolean; noise: bool
 export type Chime =
   | 'message' | 'connected' | 'disconnected' | 'lost' | 'joined' | 'left' | 'muted' | 'unmuted' | 'deafened' | 'undeafened' | 'talk_on' | 'talk_off'
   | 'live' | 'ended' | 'someone_live' | 'someone_ended' | 'watched' | 'unwatched' | 'uploaded' | 'upload_failed'
+  | 'record_on' | 'record_off' | 'clipped' | 'record_failed'
 
 export type ToVoice =
   | { do: 'join'; url: string; token: string; sound: Sound; muted: boolean; deaf: boolean; volumes: Record<number, number> }
