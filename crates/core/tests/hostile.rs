@@ -1,6 +1,7 @@
 //! A server that means harm, or is broken: what it can get the app to do.
 use fireshare_core::address::Address;
 use fireshare_core::api::Api;
+use fireshare_core::cards::Cards;
 use fireshare_core::rooms::{Event, Rooms};
 use fireshare_core::{media, net};
 use std::sync::{Arc, Mutex};
@@ -97,7 +98,7 @@ async fn a_public_server_cannot_point_the_app_into_the_home() {
     let public = Address::parse("https://93.184.215.14").unwrap();
     for to in ["https://192.168.1.1/", "https://127.0.0.1/", "https://[::1]/", "https://[::ffff:10.0.0.1]/", "https://localhost/", "https://169.254.169.254/",
                "https://router.local/", "http://example.com/", "file:///etc/passwd", "https://a@example.com/"] {
-        assert!(net::elsewhere(&public, &to.parse().unwrap()).await.is_err(), "{to}");
+        assert!(net::elsewhere(&public, &to.parse().unwrap(), false).await.is_err(), "{to}");
     }
     // A public name that leads to a private address is found out when it is looked up.
     assert!(net::resolve("localhost", 80, net::Leads::PublicOnly).await.is_err());
@@ -123,6 +124,31 @@ async fn only_media_comes_through_as_media() {
         assert!(media::get(&api, "fsd_t", path, None).await.is_err(), "{path}");
     }
     assert_eq!(seen.lock().unwrap().len(), before);
+}
+
+#[tokio::test]
+async fn a_link_in_a_room_cannot_send_the_app_home() {
+    const PAGE: &str = r#"<meta property="og:type" content="video"><meta property="og:title" content="Ace"><meta property="og:image" content="https://x.example/_content/derived/abcdef123/poster.jpg">"#;
+    let (a, seen) = server(|asked| if asked.starts_with("GET /w/") { answer("200 OK", "content-type: text/html; charset=utf-8\r\n", PAGE) } else { answer("200 OK", "content-type: image/png\r\n", "png") }).await;
+    let link = format!("{}/watch/abcdef123?t=4", a.origin());
+    // Not when only the link says so, and not under another name for the same.
+    let cards = Cards::new();
+    for link in [link.as_str(), "https://127.0.0.1/w/abcdef123", "https://[::1]/w/abcdef123", "https://192.168.1.1/w/abcdef123", "https://8.8.8.8/w/abcdef123", "https://nas.local/w/abcdef123", "https://localhost/w/abcdef123"] {
+        assert!(cards.get(link, &[]).await.is_err(), "{link}");
+    }
+    assert!(seen.lock().unwrap().is_empty());
+    // A server someone signed in to may be at home. It gets no token along all the same.
+    let card = cards.get(&link, std::slice::from_ref(&a)).await.unwrap();
+    assert_eq!((card.kind, card.title.as_str()), ("video", "Ace"));
+    assert_eq!(cards.picture(&card.picture).await.unwrap().body, b"png");
+    assert_eq!(cards.picture("nothing").await.err().unwrap().code, "gone");
+    cards.get(&link, std::slice::from_ref(&a)).await.unwrap();
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(seen.iter().map(|s| s.split(' ').nth(1).unwrap()).collect::<Vec<_>>(), ["/w/abcdef123", "/_content/derived/abcdef123/poster.jpg"]);
+    assert!(!seen.iter().any(|s| s.to_lowercase().contains("authorization") || s.to_lowercase().contains("cookie")));
+    // Nor where a stranger's page would have it go on to, though its own name leads home as well.
+    let to = "https://192.168.1.1/".parse().unwrap();
+    assert!(net::elsewhere(&a, &to, false).await.is_ok() && net::elsewhere(&a, &to, true).await.is_err());
 }
 
 #[tokio::test]

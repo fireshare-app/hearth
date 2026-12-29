@@ -6,6 +6,7 @@
 pub mod address;
 pub mod api;
 pub mod app;
+pub mod cards;
 pub mod media;
 pub mod net;
 pub mod pictures;

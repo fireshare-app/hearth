@@ -42,7 +42,8 @@ export type Sending = {
 
 export type Settings = {
   last_server?: string
-  sound?: { mic?: string; speaker?: string; echo: boolean; noise: boolean; gain: boolean }
+  /** `by_hand`: whether `least` says how loud the microphone has to be, in decibels, and not the app. */
+  sound?: { mic?: string; speaker?: string; echo: boolean; noise: boolean; gain: boolean; by_hand?: boolean; least?: number }
   push_to_talk?: boolean; push_to_talk_key?: number; push_to_talk_name?: string
   /** From before each sound had a switch: what they said holds until that one is touched. */
   message_sounds?: boolean; voice_sounds?: boolean

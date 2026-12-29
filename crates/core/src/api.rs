@@ -39,6 +39,8 @@ pub struct Api {
     /// For its bucket, at home and on the internet. A video comes in many parts, and a
     /// connection made again for each would have it stop and start.
     buckets: Arc<[OnceLock<reqwest::Client>; 2]>,
+    /// Someone else's link led here, so nothing it says may lead into the network the app is in.
+    pub(crate) stranger: bool,
 }
 
 /// How a sign-in went. The token is for the store, and never for the interface.
@@ -49,7 +51,15 @@ pub enum SignIn {
 
 impl Api {
     pub fn new(address: Address) -> Result<Api> {
-        Ok(Api { http: net::client(Leads::to(&address), true)?, address, buckets: Default::default() })
+        Ok(Api { http: net::client(Leads::to(&address), true)?, address, buckets: Default::default(), stranger: false })
+    }
+
+    /// For a server nobody signed in to: on the internet, and with HTTPS.
+    pub fn stranger(address: Address) -> Result<Api> {
+        if address.is_private() || address.is_number() || !address.is_encrypted() {
+            return Err(Error::new("address", "The app doesn't look there by itself."));
+        }
+        Ok(Api { http: net::client(Leads::PublicOnly, false)?, address, buckets: Default::default(), stranger: true })
     }
 
     /// A client without this server's token and cookies, for where `net::elsewhere` allowed.

@@ -60,6 +60,11 @@ impl Address {
         self.0.host().is_some_and(|h| is_private(&h))
     }
 
+    /// An address in numbers, which is not looked up and so not judged by what it leads to.
+    pub fn is_number(&self) -> bool {
+        !matches!(self.0.host(), Some(Host::Domain(_)))
+    }
+
     /// As shown to people: the real name in ASCII, so a lookalike letter shows as xn--….
     pub fn shown(&self) -> String {
         let host = self.0.host_str().unwrap_or_default();

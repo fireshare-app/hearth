@@ -203,5 +203,21 @@ export function useLoad<T>(load: () => Promise<T>, keys: unknown[], as?: string)
   return { ...got, reload: () => setTurn((t) => t + 1), setData: (data) => setGot({ data, error: null }) }
 }
 
+const STEP = 48
+
+/** Shows a long list a stretch at a time, as it is scrolled. */
+export function useStretch(length: number, keys: unknown[]) {
+  const [count, setCount] = useState(STEP)
+  const end = useRef<HTMLDivElement>(null)
+  useEffect(() => setCount(STEP), keys)
+  useEffect(() => {
+    if (!end.current || count >= length) return
+    const o = new IntersectionObserver((e) => { if (e[0].isIntersecting) setCount((c) => c + STEP) }, { rootMargin: '600px' })
+    o.observe(end.current)
+    return () => o.disconnect()
+  }, [count, length, ...keys])
+  return { count, end: <div ref={end} /> }
+}
+
 export const Loading = ({ error, retry }: { error?: string | null; retry?: () => void }) =>
   error ? <div className="empty"><Icon name="warn" size={34} /><h2>{error}</h2>{retry && <Button onClick={retry}>Try again</Button>}</div> : <div className="loading" role="status" aria-label="Loading" />

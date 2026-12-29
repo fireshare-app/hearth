@@ -1,8 +1,7 @@
 // What is pinned in a room, and finding it back in the chat.
 import { useState } from 'react'
-import { MediaCard } from './MediaCard'
+import { Said } from './LinkCards'
 import { ask, can, complain, has, note, reach, tellOr, useLive } from './store'
-import { Words } from './TextRoom'
 import type { Message } from './types'
 import { Avatar, Button, clock, day, Empty, IconButton, Loading, Modal, useLoad } from './ui'
 
@@ -41,8 +40,7 @@ function Pins({ server, room, name, onShow, onClose }: { server: string; room: n
               <Avatar server={server} who={{ name: m.name ?? '', username: m.username, avatar_url: m.avatar_url }} size={34} />
               <div className="said">
                 <p className="by"><b>{m.name}</b> <time>{day(m.at)}, {clock(m.at)}</time></p>
-                {m.text && <p className="text selectable"><Words text={m.text} /></p>}
-                {m.media && <MediaCard server={server} media={m.media} />}
+                <Said server={server} m={m} />
                 <div className="row"><Button className="small" onClick={() => onShow(m.id)}>Show in chat</Button>{mayPin && <Button className="small" look="quiet" onClick={() => void tellOr(server, { type: 'pin', id: m.id, on: false })}>Unpin</Button>}</div>
               </div>
             </article>

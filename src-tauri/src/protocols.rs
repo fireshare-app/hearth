@@ -46,12 +46,13 @@ fn plain(status: StatusCode) -> Response<Vec<u8>> {
 const VOICE_CSP: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src https: wss: ws:; media-src blob: mediastream:; \
                          base-uri 'none'; form-action 'none'; frame-ancestors tauri://localhost http://tauri.localhost";
 
-/// fsvoice: the voice frame's four files, from inside the app.
+/// fsvoice: the voice frame's five files, from inside the app.
 pub fn voice(request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let (kind, body): (&str, &[u8]) = match request.uri().path() {
         "/" | "/index.html" => ("text/html; charset=utf-8", include_bytes!("../../ui/dist/voice/index.html")),
         "/voice.js" => ("text/javascript; charset=utf-8", include_bytes!("../../ui/dist/voice/voice.js")),
         "/noise.js" => ("text/javascript; charset=utf-8", include_bytes!("../../ui/dist/voice/noise.js")),
+        "/gate.js" => ("text/javascript; charset=utf-8", include_bytes!("../../ui/dist/voice/gate.js")),
         "/voice.css" => ("text/css; charset=utf-8", include_bytes!("../../ui/dist/voice/voice.css")),
         _ => return plain(StatusCode::NOT_FOUND),
     };

@@ -1,10 +1,13 @@
-// Takes everything that isn't a voice out of the microphone's sound: RNNoise, a small neural
-// network that runs here, on this PC. The browser's own only takes out what is steady, a fan
-// say, and leaves keys and clicks in.
+// What the microphone's sound goes through before it is sent. RNNoise, a small neural network
+// that runs here, on this PC, takes out everything that isn't a voice. The browser's own only
+// takes out what is steady, a fan say, and leaves keys and clicks in. Then the gate (gate.js)
+// holds back what is too quiet to be the one who talks.
 import { RnnoiseWorkletNode } from '@sapphi-red/web-noise-suppressor'
 import worklet from '@sapphi-red/web-noise-suppressor/rnnoiseWorklet.js?url'
 import wasm from '@sapphi-red/web-noise-suppressor/rnnoise_simd.wasm?url&inline'
 import type { AudioProcessorOptions, Track, TrackProcessor } from 'livekit-client'
+import gate from './gate.js?url'
+import type { Hold } from './messages'
 
 /** What RNNoise was made for, and all it takes. */
 const RATE = 48_000
@@ -17,18 +20,32 @@ const load = () => (program ??= (async () => {
   return data
 })())
 
-export type Cleaner = { context: AudioContext; out: AudioNode; stop: () => void }
+export type Chain = {
+  context: AudioContext
+  /** The sound before anything of it is held back, and what is sent of it. */
+  heard: AudioNode; out: AudioNode
+  hold: (h: Hold) => void
+  stop: () => void
+}
 
-/** Rejects where it can't run, for the browser's own to be used. */
-export async function clean(track: MediaStreamTrack): Promise<Cleaner> {
-  const wasmBinary = await load()
+/** What a microphone goes through: noise taken out, if it is to be, and then the gate.
+ *  Rejects where that can't run. `onOpen` hears whether the sound gets by. */
+export async function chain(track: MediaStreamTrack, cleans: boolean, hold: Hold, onOpen?: (open: boolean) => void): Promise<Chain> {
+  const wasmBinary = cleans ? await load() : null
   const context = new AudioContext({ sampleRate: RATE, latencyHint: 'interactive' })
   try {
-    await context.audioWorklet.addModule(worklet)
+    await Promise.all([context.audioWorklet.addModule(gate), wasmBinary && context.audioWorklet.addModule(worklet)])
     const source = context.createMediaStreamSource(new MediaStream([track]))
-    const out = new RnnoiseWorkletNode(context, { maxChannels: 1, wasmBinary })
-    source.connect(out)
-    return { context, out, stop: () => { source.disconnect(); out.disconnect(); out.destroy(); void context.close() } }
+    const cleaner = wasmBinary && new RnnoiseWorkletNode(context, { maxChannels: 1, wasmBinary })
+    const out = new AudioWorkletNode(context, 'gate', { channelCount: 1, channelCountMode: 'explicit', outputChannelCount: [1], processorOptions: { hold } })
+    out.port.onmessage = (e: MessageEvent<{ open: boolean }>) => onOpen?.(e.data.open)
+    const heard = cleaner ? source.connect(cleaner) : source
+    heard.connect(out)
+    return {
+      context, heard, out,
+      hold: (h) => out.port.postMessage({ hold: h }),
+      stop: () => { source.disconnect(); cleaner?.disconnect(); cleaner?.destroy(); out.port.postMessage({ stop: true }); out.disconnect(); void context.close() },
+    }
   } catch (e) {
     void context.close()
     throw e
@@ -36,12 +53,13 @@ export async function clean(track: MediaStreamTrack): Promise<Cleaner> {
 }
 
 /** The same, the way LiveKit takes it: it asks again when the microphone is another. */
-export class Clean implements TrackProcessor<Track.Kind.Audio, AudioProcessorOptions> {
-  name = 'rnnoise'
+export class Filter implements TrackProcessor<Track.Kind.Audio, AudioProcessorOptions> {
+  name = 'fireshare'
   processedTrack?: MediaStreamTrack
-  private now?: Cleaner
+  private now?: Chain
+  constructor(readonly cleans: boolean, private level: Hold) {}
   async init({ track }: AudioProcessorOptions) {
-    this.now = await clean(track)
+    this.now = await chain(track, this.cleans, this.level)
     const to = this.now.context.createMediaStreamDestination()
     to.channelCount = 1
     this.now.out.connect(to)
@@ -56,5 +74,9 @@ export class Clean implements TrackProcessor<Track.Kind.Audio, AudioProcessorOpt
     this.now?.stop()
     this.now = undefined
     this.processedTrack = undefined
+  }
+  hold(h: Hold) {
+    this.level = h
+    this.now?.hold(h)
   }
 }

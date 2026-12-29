@@ -7,8 +7,8 @@ import {
   type RemoteTrackPublication, Room, RoomEvent, Track,
 } from 'livekit-client'
 import './voice.css'
-import type { Device, Ended, FromVoice, Sound, ToVoice } from './messages'
-import { Clean, clean, type Cleaner } from './noise'
+import { type Device, type Ended, type FromVoice, type Hold, LOUDEST, QUIETEST, type Sound, type ToVoice } from './messages'
+import { type Chain, chain, Filter } from './noise'
 import { play, setOwn } from './sounds'
 
 const APP = ['http://tauri.localhost', 'tauri://localhost', ...(import.meta.env.DEV || import.meta.env.MODE === 'bridge' ? ['http://127.0.0.1:5173'] : [])]
@@ -23,7 +23,7 @@ const uid = (p: Participant, shape = VOICE) => Number(shape.exec(p.identity)?.[1
 
 let voice: Room | null = null
 let watching: { room: Room; user: number } | null = null
-let sound: Sound = { echo: true, noise: true, gain: true }
+let sound: Sound = { echo: true, noise: true, gain: true, hold: 'auto' }
 let muted = false
 let deaf = false
 let volumes: Record<number, number> = {}
@@ -69,19 +69,25 @@ function hear(room: Room) {
   for (const p of room.remoteParticipants.values()) for (const pub of p.trackPublications.values()) take(pub as RemoteTrackPublication, p)
 }
 
-/** Puts RNNoise on the microphone, or takes it off, as the settings say. */
-async function filter(mic: LocalAudioTrack) {
+/** Puts the microphone through RNNoise, or not, and the gate, as the settings say. */
+async function filter(mic: LocalAudioTrack): Promise<void> {
   const on = sound.noise && cleans
-  if (on === !!mic.getProcessor()) return
-  if (!on) return mic.stopProcessor()
-  try {
-    await mic.setProcessor(new Clean())
-  } catch (e) {
-    console.warn('voice: the browser takes the noise out, as RNNoise can\'t:', e)
-    cleans = false
-    await mic.restartTrack(capture())
+  if ((mic.getProcessor() as Filter | undefined)?.cleans !== on) {
+    try {
+      await mic.setProcessor(new Filter(on, sound.hold))
+    } catch (e) {
+      if (!on) return console.warn('voice: nothing is held back, as the gate can\'t run:', e)
+      console.warn('voice: the browser takes the noise out, as RNNoise can\'t:', e)
+      cleans = false
+      await mic.restartTrack(capture())
+      return filter(mic)
+    }
   }
+  // Which may have changed meanwhile.
+  hold(mic, sound.hold)
 }
+
+const hold = (mic: LocalAudioTrack | undefined, h: Hold) => (mic?.getProcessor() as Filter | undefined)?.hold(h)
 
 async function openMic(room: Room) {
   try {
@@ -285,7 +291,9 @@ setInterval(line, 3000)
 
 // ---- devices --------------------------------------------------------------------------------
 
-let test: { stream: MediaStream; context: AudioContext; timer: number; cleaner: Cleaner | null } | null = null
+let test: { stream: MediaStream; context: AudioContext; timer: number; through: Chain | null } | null = null
+/** Which test is the latest: one that was stopped while the microphone opened doesn't start. */
+let testing = 0
 
 async function devices() {
   const all = await navigator.mediaDevices.enumerateDevices().catch(() => [])
@@ -297,19 +305,27 @@ async function devices() {
 
 async function startTest(s?: Sound) {
   stopTest()
+  const turn = testing
   if (s) sound = s
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { ...capture(), deviceId: sound.mic ? { ideal: sound.mic } : undefined } })
-    // What is measured is what the others would hear.
-    const cleaner = sound.noise && cleans ? await clean(stream.getAudioTracks()[0]).catch(() => null) : null
-    const context = cleaner?.context ?? new AudioContext()
-    const { meter, source } = meterOf(context, stream)
-    if (cleaner) {
-      source.disconnect()
-      cleaner.out.connect(meter)
+    let open = true
+    const run = (cleans: boolean) => chain(stream.getAudioTracks()[0], cleans, sound.hold, (is) => { open = is }).catch(() => null)
+    const through = (sound.noise && cleans ? await run(true) : null) ?? await run(false)
+    if (turn !== testing) {
+      stream.getTracks().forEach((t) => t.stop())
+      return through?.stop()
     }
-    const timer = window.setInterval(() => say({ is: 'level', value: Math.min(1, Math.max(0, (loudness(meter) + 60) / 50)) }), 33)
-    test = { stream, context, timer, cleaner }
+    const context = through?.context ?? new AudioContext()
+    const { meter, source } = meterOf(context, stream)
+    // Measured without the noise, as the gate does, and before it holds anything back.
+    if (through) {
+      source.disconnect()
+      through.heard.connect(meter)
+      through.hold(sound.hold)
+    }
+    const timer = window.setInterval(() => say({ is: 'level', value: Math.min(1, Math.max(0, (loudness(meter) - QUIETEST) / (LOUDEST - QUIETEST))), open }), 33)
+    test = { stream, context, timer, through }
     // Names of devices are only given to a page that was let at one.
     await devices()
   } catch (e) {
@@ -318,10 +334,11 @@ async function startTest(s?: Sound) {
 }
 
 function stopTest() {
+  testing++
   if (!test) return
   clearInterval(test.timer)
   test.stream.getTracks().forEach((t) => t.stop())
-  if (test.cleaner) test.cleaner.stop()
+  if (test.through) test.through.stop()
   else void test.context.close()
   test = null
 }
@@ -329,13 +346,15 @@ function stopTest() {
 async function setSound(s: Sound) {
   const before = sound
   sound = s
+  test?.through?.hold(s.hold)
   if (!voice) return
+  const mic = voice.localParticipant.getTrackPublication(Track.Source.Microphone)?.track as LocalAudioTrack | undefined
+  hold(mic, s.hold)
   if (before.speaker !== s.speaker) {
     await voice.switchActiveDevice('audiooutput', s.speaker || 'default').catch(() => {})
     await watching?.room.switchActiveDevice('audiooutput', s.speaker || 'default').catch(() => {})
   }
   if (before.mic !== s.mic || before.echo !== s.echo || before.noise !== s.noise || before.gain !== s.gain) {
-    const mic = voice.localParticipant.getTrackPublication(Track.Source.Microphone)?.track as LocalAudioTrack | undefined
     if (!mic) return openMic(voice)
     try {
       await mic.restartTrack(capture())

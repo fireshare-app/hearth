@@ -99,7 +99,16 @@ fn part_of(range: &str) -> Option<(u64, u64)> {
 }
 
 pub async fn get(api: &Api, token: &str, path_and_query: &str, range: Option<&str>) -> Result<Media> {
-    match fetch(api, token, path_and_query, range, None).await? {
+    whole(fetch(api, Some(token), path_and_query, range, None).await?)
+}
+
+/// What a server shows anyone, asked for without a token.
+pub(crate) async fn open_to_all(api: &Api, path_and_query: &str) -> Result<Media> {
+    whole(fetch(api, None, path_and_query, None, None).await?)
+}
+
+fn whole(got: Again) -> Result<Media> {
+    match got {
         Again::New(m) => Ok(m),
         Again::Same(_) => Err(Error::new("server", "The server had a problem.")),
     }
@@ -107,10 +116,10 @@ pub async fn get(api: &Api, token: &str, path_and_query: &str, range: Option<&st
 
 /// A picture that was kept, by the mark the server gave it.
 pub async fn again(api: &Api, token: &str, path_and_query: &str, etag: Option<&str>) -> Result<Again> {
-    fetch(api, token, path_and_query, None, etag).await
+    fetch(api, Some(token), path_and_query, None, etag).await
 }
 
-async fn fetch(api: &Api, token: &str, path_and_query: &str, range: Option<&str>, etag: Option<&str>) -> Result<Again> {
+async fn fetch(api: &Api, token: Option<&str>, path_and_query: &str, range: Option<&str>, etag: Option<&str>) -> Result<Again> {
     let (path, query) = path_and_query.split_once('?').unwrap_or((path_and_query, ""));
     if !PLACES.iter().any(|p| path.starts_with(p)) || query.contains('#') || query.len() > 1000 {
         return Err(Error::new("path", "That isn't a picture or a video."));
@@ -122,7 +131,7 @@ async fn fetch(api: &Api, token: &str, path_and_query: &str, range: Option<&str>
     };
     let range_header = range.map(|(a, b)| format!("bytes={a}-{b}"));
     let pairs: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes()).into_owned().collect();
-    let mut request = api.request(Method::GET, path, Some(token))?.query(&pairs).timeout(Duration::from_secs(120));
+    let mut request = api.request(Method::GET, path, token)?.query(&pairs).timeout(Duration::from_secs(120));
     if let Some(r) = &range_header {
         request = request.header(header::RANGE, r);
     }
@@ -174,7 +183,7 @@ async fn follow(api: &Api, response: &Response, range: Option<&str>) -> Result<R
     if api.address.is_same_place(&to) && to.path() == response.url().path() {
         return Err(circle());
     }
-    let leads = net::elsewhere(&api.address, &to).await?;
+    let leads = net::elsewhere(&api.address, &to, api.stranger).await?;
     let mut request = api.bucket(leads)?.get(to).timeout(Duration::from_secs(120));
     if let Some(r) = range {
         request = request.header(header::RANGE, r);
