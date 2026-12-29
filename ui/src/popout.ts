@@ -20,7 +20,8 @@ if (video) {
   place.append(v)
 } else {
   const i = new Image()
-  i.addEventListener('error', failed)
+  let way = 0
+  i.addEventListener('error', () => { if (++way < ways.length) i.src = ways[way]; else failed() })
   Object.assign(i, { alt: title, draggable: false, src: ways[0] })
   i.addEventListener('dblclick', () => void (document.fullscreenElement ? document.exitFullscreen() : place.requestFullscreen()))
   place.append(i)

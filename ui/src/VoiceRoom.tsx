@@ -1,6 +1,7 @@
 import { type PointerEvent, useEffect, useState } from 'react'
 import { Icon } from './icons'
 import { usePersonMenu } from './PersonMenu'
+import { PinsButton, useShown } from './Pins'
 import { RoomDialog } from './Sidebar'
 import { SharePicker } from './SharePicker'
 import { toggleFull } from './Stage'
@@ -51,11 +52,12 @@ function Edge({ width, onWidth, onDone }: { width: number; onWidth: (w: number) 
 
 function SideChat({ server, room, name }: { server: string; room: number; name: string }) {
   const [width, setWidth] = useState(get().settings.chat_width ?? 300)
+  const [shown, show] = useShown(server, room)
   return (
     <aside className="side-chat" style={{ width }}>
       <Edge width={width} onWidth={setWidth} onDone={(chat_width) => void saveSettings({ chat_width })} />
-      <header><h2>Room chat</h2></header>
-      <MessageList server={server} room={room} small />
+      <header><h2>Room chat</h2><PinsButton server={server} room={room} name={name} onShow={show} /></header>
+      <MessageList server={server} room={room} small shown={shown} />
       <Composer server={server} room={room} name={name} />
     </aside>
   )

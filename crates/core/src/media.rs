@@ -21,6 +21,22 @@ pub(crate) fn allowed(kind: &str) -> Option<&'static str> {
         .into_iter().find(|k| *k == kind)
 }
 
+/// The type of a file in a bucket, which may say no more than that it is one, by its name.
+fn named(path: &str) -> Option<&'static str> {
+    Some(match path.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
+        "mp4" => "video/mp4",
+        "m4v" => "video/x-m4v",
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "avif" => "image/avif",
+        _ => return None,
+    })
+}
+
 pub struct Media {
     pub status: u16,
     pub headers: HeaderMap,
@@ -118,7 +134,8 @@ async fn fetch(api: &Api, token: &str, path_and_query: &str, range: Option<&str>
     if etag.is_some() && response.status() == StatusCode::NOT_MODIFIED {
         return Ok(Again::Same(keep));
     }
-    if response.status().is_redirection() {
+    let moved = response.status().is_redirection();
+    if moved {
         response = follow(api, &response, range_header.as_deref()).await?;
     }
     if !response.status().is_success() {
@@ -127,7 +144,9 @@ async fn fetch(api: &Api, token: &str, path_and_query: &str, range: Option<&str>
             Ok(_) => Error::new("server", "The server had a problem."),
         });
     }
-    let kind = response.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).and_then(allowed)
+    let said = response.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let vague = moved && ["", "application/octet-stream", "binary/octet-stream"].contains(&said);
+    let kind = if vague { named(response.url().path()) } else { allowed(said) }
         .ok_or_else(|| Error::new("type", "That isn't a picture or a video."))?;
     let status = response.status().as_u16();
     let mut headers = safe(kind);
@@ -151,15 +170,22 @@ async fn follow(api: &Api, response: &Response, range: Option<&str>) -> Result<R
     let circle = || Error::new("redirect", "The server sent the app in a circle.");
     let to = response.headers().get(header::LOCATION).and_then(|v| v.to_str().ok())
         .and_then(|l| response.url().join(l).ok()).ok_or_else(circle)?;
-    if api.address.is_same_place(&to) {
+    // A bucket can be behind the same name as the server, at a path of its own.
+    if api.address.is_same_place(&to) && to.path() == response.url().path() {
         return Err(circle());
     }
-    let mut request = net::elsewhere(&api.address, &to).await?.get(to).timeout(Duration::from_secs(120));
+    let leads = net::elsewhere(&api.address, &to).await?;
+    let mut request = api.bucket(leads)?.get(to).timeout(Duration::from_secs(120));
     if let Some(r) = range {
         request = request.header(header::RANGE, r);
     }
     let response = request.send().await.map_err(net::failed)?;
-    if response.status().is_redirection() { Err(circle()) } else { Ok(response) }
+    match response.status() {
+        s if s.is_success() => Ok(response),
+        s if s.is_redirection() => Err(circle()),
+        // Not the server's own words, and nothing to do with this sign-in.
+        _ => Err(Error::new("bucket", "The place this server keeps its files didn't give this one. Try again in a minute.")),
+    }
 }
 
 #[cfg(test)]
@@ -188,6 +214,14 @@ mod tests {
         assert_eq!(said("public, max-age=31536000, immutable"), Some(604_800));
         assert_eq!((said("Private, no-cache"), said("no-store"), said("private, max-age=3600")), (None, None, None));
         assert_eq!(may_keep(&HeaderMap::new()), Some(Duration::ZERO));
+    }
+
+    #[test]
+    fn a_name_says_the_type() {
+        assert_eq!(named("/bucket/videos/a1/original.MP4"), Some("video/mp4"));
+        for path in ["/bucket/original.html", "/bucket/original.svg", "/bucket/original", "/"] {
+            assert_eq!(named(path), None, "{path}");
+        }
     }
 
     #[test]

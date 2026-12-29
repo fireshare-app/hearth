@@ -6,6 +6,7 @@ use futures_util::StreamExt;
 use reqwest::{Method, Response, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 /// The newest version of the server's app API this app knows.
@@ -35,6 +36,9 @@ fn is_picture(text: &str) -> bool {
 pub struct Api {
     pub address: Address,
     http: reqwest::Client,
+    /// For its bucket, at home and on the internet. A video comes in many parts, and a
+    /// connection made again for each would have it stop and start.
+    buckets: Arc<[OnceLock<reqwest::Client>; 2]>,
 }
 
 /// How a sign-in went. The token is for the store, and never for the interface.
@@ -45,7 +49,17 @@ pub enum SignIn {
 
 impl Api {
     pub fn new(address: Address) -> Result<Api> {
-        Ok(Api { http: net::client(Leads::to(&address), true)?, address })
+        Ok(Api { http: net::client(Leads::to(&address), true)?, address, buckets: Default::default() })
+    }
+
+    /// A client without this server's token and cookies, for where `net::elsewhere` allowed.
+    pub fn bucket(&self, leads: Leads) -> Result<reqwest::Client> {
+        let kept = &self.buckets[usize::from(leads == Leads::PublicOnly)];
+        if let Some(client) = kept.get() {
+            return Ok(client.clone());
+        }
+        let new = net::client(leads, false)?;
+        Ok(kept.get_or_init(|| new).clone())
     }
 
     pub fn request(&self, method: Method, path: &str, token: Option<&str>) -> Result<reqwest::RequestBuilder> {

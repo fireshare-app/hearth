@@ -1,16 +1,20 @@
 // A clip or a picture from the library, inside a message, and choosing one to post.
 import { useState } from 'react'
-import { thumb } from './bridge'
+import { media, thumb } from './bridge'
 import { Icon } from './icons'
+import { isGif, Picture, picturesOf } from './Picture'
 import { ask, set } from './store'
 import type { Attached, Image, Video } from './types'
 import { Button, duration, IconButton, Loading, Modal, Tabs, useLoad } from './ui'
 import { isLocked, popOut } from './Viewer'
 
 export function MediaCard({ server, media: m }: { server: string; media: Attached }) {
-  const { data, error } = useLoad<Video | Image>(() => ask(server, `/api/${m.type}/details/${m.id}`), [server, m.id])
-  if (error) return <div className="media-card gone"><Icon name="lock" size={18} />This {m.type === 'video' ? 'clip' : 'image'} is gone, or you can't see it.</div>
+  const { data, error, reload } = useLoad<Video | Image | { not: string }>(() => ask<Video | Image>(server, `/api/${m.type}/details/${m.id}`)
+    .catch((e) => { if (['gone', 'refused'].includes(e?.code)) return { not: e.code }; throw e }), [server, m.id])
+  const what = m.type === 'video' ? 'Video' : 'Image'
+  if (error && !data) return <button type="button" className="media-gone" title="Try again" onClick={reload}><Icon name="warn" size={18} />{what} didn't load</button>
   if (!data) return <div className="media-card" />
+  if ('not' in data) return <div className="media-gone">{data.not === 'gone' ? <><Icon name="trash" size={18} />{what} deleted</> : <><Icon name="lock" size={18} />{what} is private</>}</div>
   const view = (full = false) => set({ viewing: { server, media: m, full } })
   const over = (
     <span className="buttons">
@@ -19,7 +23,7 @@ export function MediaCard({ server, media: m }: { server: string; media: Attache
     </span>
   )
   if ('image_id' in data) {
-    return <div className="media"><button type="button" className="media-image" aria-label={data.info.title} onClick={() => view()}><img src={thumb(server, m)} alt={data.info.title} loading="lazy" /></button>{over}</div>
+    return <div className="media"><button type="button" className="media-image" aria-label={data.info.title} onClick={() => view()}><Picture ways={isGif(data) ? [...picturesOf(data).map((w) => media(server, w)), thumb(server, m)] : [thumb(server, m), media(server, `/api/image/thumbnail?id=${m.id}`)]} alt={data.info.title} loading="lazy" /></button>{over}</div>
   }
   return (
     <div className="media wide">

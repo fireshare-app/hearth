@@ -142,6 +142,18 @@ impl App {
                 Ok(self.rooms.lock().unwrap().get(&a.server).is_some_and(|r| r.send(a.message)).into())
             }
             "upload" => self.upload(args(a)?),
+            // Whether the server has a file already, so that one can be posted and not sent again.
+            "upload_known" => {
+                let a: Upload = args(a)?;
+                let path = self.file(a.file)?;
+                let (api, token) = self.known(&a.server)?;
+                let result = upload::known(&api, &token, &path, a.details.chat_only).await;
+                let found = self.watched(&a.server, &token, result)?;
+                if found.is_some() && path.starts_with(pasted(self.share.places())) {
+                    let _ = std::fs::remove_file(&path);
+                }
+                Ok(found.into())
+            }
             "upload_stop" => {
                 if let Some(task) = a["id"].as_u64().and_then(|id| self.uploads.lock().unwrap().remove(&id)) {
                     task.abort();
@@ -319,8 +331,12 @@ impl App {
         Ok(self.add_files([file]))
     }
 
+    fn file(&self, number: u64) -> Result<PathBuf> {
+        self.files.lock().unwrap().get(&number).cloned().ok_or_else(|| Error::new("file", "Choose that file again."))
+    }
+
     fn upload(self: &Arc<Self>, a: Upload) -> Result<Value> {
-        let path = self.files.lock().unwrap().get(&a.file).cloned().ok_or_else(|| Error::new("file", "Choose that file again."))?;
+        let path = self.file(a.file)?;
         let (api, token) = self.known(&a.server)?;
         let id = self.count.fetch_add(1, Ordering::Relaxed);
         let app = self.clone();

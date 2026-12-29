@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { failure, host, media, thumb } from './bridge'
 import { Icon } from './icons'
+import { Picture, picturesOf } from './Picture'
 import { ask, back, can, complain, go, note, sendMessage, useLive, useStore } from './store'
 import type { Game, Image, Tag, Uploader, Video } from './types'
 import { Avatar, Button, Confirm, cx, day, duration, Empty, Field, IconButton, Loading, Modal, pathOf, Select, Tabs, TextField, useLoad } from './ui'
@@ -374,7 +375,7 @@ export function ImageDetails({ server, id }: { server: string; id: string }) {
     <>
       <main className="page">
         <header className="page-head"><IconButton icon="back" label="Back" onClick={back} /><h1>{i.info.title}</h1><p /><Actions server={server} kind="image" id={id} /></header>
-        <div className={cx('scroll', 'picture-page')}><img src={media(server, `/_content/derived/${id}/image.webp`)} alt={i.info.title} /></div>
+        <div className={cx('scroll', 'picture-page')}><Picture ways={picturesOf(i).map((w) => media(server, w))} alt={i.info.title} /></div>
       </main>
       <Details key={`${id}/${turn}`} server={server} mayEdit={mineOr(me, i.uploader, 'edit_any', 'edit_own')} mayDelete={mineOr(me, i.uploader, 'delete_any', 'delete_own')} onSaved={() => { reload(); setTimeout(() => setTurn((t) => t + 1), 600) }}
         item={{ kind: 'image', id, title: i.info.title ?? '', description: i.info.description ?? '', hidden: i.info.private, tags: i.tags, game: i.gameId, uploader: i.uploader }} />

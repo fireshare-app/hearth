@@ -69,9 +69,9 @@ pub fn client(leads: Leads, cookies: bool) -> Result<reqwest::Client> {
         .map_err(|_| Error::new("start", "The app could not set up its connections."))
 }
 
-/// The client for a place a server's media was moved to (an S3 bucket). It never carries the
-/// token, and a server on the internet can't have it look inside the network it runs in.
-pub async fn elsewhere(from: &Address, to: &Url) -> Result<reqwest::Client> {
+/// Which addresses a place a server's media was moved to (an S3 bucket) may lead to: a server
+/// on the internet can't have the app look inside the network it runs in.
+pub async fn elsewhere(from: &Address, to: &Url) -> Result<Leads> {
     let refused = || Error::new("redirect", "The server sent the app somewhere it won't go.");
     let host = to.host().ok_or_else(refused)?;
     let leads = if leads_home(from).await { Leads::Anywhere } else { Leads::PublicOnly };
@@ -86,7 +86,7 @@ pub async fn elsewhere(from: &Address, to: &Url) -> Result<reqwest::Client> {
     if !ok || !encrypted || !to.username().is_empty() {
         return Err(refused());
     }
-    client(leads, false)
+    Ok(leads)
 }
 
 /// Whether the server itself is on a private network, also behind a public name.

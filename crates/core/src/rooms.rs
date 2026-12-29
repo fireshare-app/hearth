@@ -42,7 +42,7 @@ enum Ended {
 
 /// Only what the interface has a use for sending goes to the server.
 fn may_send(v: &Value) -> bool {
-    matches!(v["type"].as_str(), Some("send" | "edit" | "delete" | "read" | "typing" | "mod"))
+    matches!(v["type"].as_str(), Some("send" | "edit" | "delete" | "react" | "pin" | "read" | "typing" | "status" | "mod"))
 }
 
 pub struct Rooms {

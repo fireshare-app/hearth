@@ -83,7 +83,7 @@ export function Modal({ title, about, onClose, children, wide }: { title: string
 }
 
 /** What can be done with something that was right-clicked, beside where that was. */
-export function ContextMenu({ at, label, onClose, children }: { at: { x: number; y: number; above?: boolean }; label: string; onClose: () => void; children: ReactNode }) {
+export function ContextMenu({ at, label, className, onClose, children }: { at: { x: number; y: number; above?: boolean }; label: string; className?: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const menu = ref.current!
@@ -96,7 +96,7 @@ export function ContextMenu({ at, label, onClose, children }: { at: { x: number;
   // A click in the voice frame, or in another program, isn't seen here otherwise.
   useEffect(() => { window.addEventListener('blur', onClose); return () => window.removeEventListener('blur', onClose) }, [onClose])
   return (
-    <div ref={ref} popover="auto" role="menu" tabIndex={-1} aria-label={label} className="context-menu" onContextMenu={(e) => { e.preventDefault(); e.stopPropagation() }}
+    <div ref={ref} popover="auto" role="menu" tabIndex={-1} aria-label={label} className={cx('context-menu', className)} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation() }}
       onToggle={(e) => { if (e.newState === 'closed') onClose() }}
       onKeyDown={(e) => {
         if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return

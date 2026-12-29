@@ -40,6 +40,12 @@ const shapes: Record<string, ReactNode> = {
   popout: <><path d="M20 11V6.500A1.500 1.500 0 0 0 18.500 5h-13A1.500 1.500 0 0 0 4 6.500v10A1.500 1.500 0 0 0 5.500 18H9" /><rect x="12" y="14" width="9" height="6.500" rx="1.500" /></>,
   check: <path d="m5 12.500 4.500 4.500L19 7.500" />,
   pencil: <path d="M4 20l1-4.500L16 4.500 19.500 8 8.500 19zM13.500 7l3.500 3.500" />,
+  smile: <><circle cx="12" cy="12" r="9" /><path d="M8 14c1 1.700 2.300 2.500 4 2.500s3-.8 4-2.500M9 9.500v.1M15 9.500v.1" /></>,
+  pin: <path d="M9 4h6M10 4v6l-3 3.500h10L14 10V4M12 13.500V20" />,
+  unpin: <path d="M9 4h6M10 4v6l-3 3.500h10L14 10V4M12 13.500V20M4 4l16 16" />,
+  copy: <><rect x="8.500" y="8.500" width="11.500" height="11.500" rx="2.500" /><path d="M15.500 8.500V6A2 2 0 0 0 13.500 4H6a2 2 0 0 0-2 2v7.500a2 2 0 0 0 2 2h2.500" /></>,
+  more: <path d="M6 12v.1M12 12v.1M18 12v.1" strokeWidth="2.6" />,
+  library: <><rect x="4" y="4" width="7" height="7" rx="1.500" /><rect x="13" y="4" width="7" height="7" rx="1.500" /><rect x="4" y="13" width="7" height="7" rx="1.500" /><rect x="13" y="13" width="7" height="7" rx="1.500" /></>,
   warn: <path d="M12 4 2.500 20h19zM12 10v4.500M12 17v.1" />,
 }
 
