@@ -1,7 +1,7 @@
 // Being in voice: what the interface knows of it, and its side of the talk with the voice
 // frame (voice/voice.ts), which does the actual talking.
 import { useSyncExternalStore } from 'react'
-import type { Chime, Device, Ended, FromVoice, Sound, ToVoice } from '../voice/messages'
+import { type Chime, type Device, type Ended, type FromVoice, type Hold, QUIETEST, type Sound, type ToVoice } from '../voice/messages'
 import { call, failure, host, listen, VOICE } from './bridge'
 import type { InVoice, Message } from './types'
 import { fileOf, isOn, keepFile, loudOf, MOST } from './sounds'
@@ -19,11 +19,13 @@ export type Voice = {
   watching: Watching | null; watchVolume: number
   sharing: Sharing | null
   mics: Device[]; speakers: Device[]; level: number | null
+  /** While the microphone is tested: whether it's loud enough to be sent. */
+  open: boolean
 }
 
 let v: Voice = {
   server: null, room: null, state: 'off', muted: false, deaf: false, talking: false, speaking: [], ms: null, over: null, mic: 'ok',
-  watching: null, watchVolume: 1, sharing: null, mics: [], speakers: [], level: null,
+  watching: null, watchVolume: 1, sharing: null, mics: [], speakers: [], level: null, open: true,
 }
 const watchers = new Set<() => void>()
 function set(change: Partial<Voice>) {
@@ -44,8 +46,11 @@ function say(m: ToVoice) {
   frame?.contentWindow?.postMessage(m, VOICE)
 }
 
-export const soundOf = (): Sound => ({ echo: true, noise: true, gain: true, ...get().settings.sound })
+export const soundOf = () => ({ echo: true, noise: true, gain: true, by_hand: false, least: -45, ...get().settings.sound })
 const usesKey = () => !!get().settings.push_to_talk && !!get().settings.push_to_talk_key
+/** With a key to hold, that alone says what is sent. At the slider's quiet end, everything is. */
+const holdOf = ({ by_hand, least }: ReturnType<typeof soundOf>): Hold => (usesKey() ? null : !by_hand ? 'auto' : least <= QUIETEST ? null : least)
+const toSend = (): Sound => { const { by_hand: _, least: __, ...sound } = soundOf(); return { ...sound, hold: holdOf(soundOf()) } }
 /** Whether nothing of the microphone goes out now. */
 const silent = () => v.muted || v.deaf || (usesKey() && !v.talking)
 const volumesHere = () => (v.server && get().settings.volumes?.[v.server]) || {}
@@ -103,7 +108,7 @@ async function enter() {
   try {
     const pass = await ask<{ token: string }>(server, `/api/rooms/${room}/voice`, { method: 'POST' })
     if (!still()) return
-    say({ do: 'join', url: socket(server), token: pass.token, sound: soundOf(), muted: silent(), deaf: v.deaf, volumes: { ...volumesHere() } })
+    say({ do: 'join', url: socket(server), token: pass.token, sound: toSend(), muted: silent(), deaf: v.deaf, volumes: { ...volumesHere() } })
   } catch (e) {
     if (!still()) return
     // A server that restarts is given a little time; one that says no isn't asked again.
@@ -164,12 +169,12 @@ export const volumeOf = (user: number) => volumesHere()[user] ?? 1
 
 /** After a change in the settings of sound or of push to talk. */
 export function soundChanged() {
-  say({ do: 'sound', sound: soundOf() })
+  say({ do: 'sound', sound: toSend() })
   apply()
 }
 export const testMic = (on: boolean) => {
   if (!on) set({ level: null })
-  say({ do: 'test', on, sound: soundOf() })
+  say({ do: 'test', on, sound: toSend() })
 }
 export const askDevices = () => say({ do: 'devices' })
 
@@ -362,7 +367,7 @@ export function begin() {
         if (m.why !== 'removed' && !(m.why === 'over' && isMe(m.user))) note(m.why === 'over' ? 'They stopped sharing.' : 'The shared screen was cut off.', m.why !== 'over')
         return
       case 'devices': return set({ mics: m.mics, speakers: m.speakers })
-      case 'level': return set({ level: m.value })
+      case 'level': return set({ level: m.value, open: m.open })
       case 'own_sound': return taking.get(m.chime)?.(m.wrong)
     }
   })

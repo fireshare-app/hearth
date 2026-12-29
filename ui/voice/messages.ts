@@ -1,6 +1,13 @@
 // What the interface and the voice frame say to each other.
 
-export type Sound = { mic?: string; speaker?: string; echo: boolean; noise: boolean; gain: boolean }
+/** How loud the microphone has to be for it to be sent, in decibels. 'auto' goes by how loud it
+ *  is around, and null sends everything. */
+export type Hold = number | 'auto' | null
+/** Where a level is between the ends of the slider for that, and of the meter. */
+export const QUIETEST = -70
+export const LOUDEST = -10
+
+export type Sound = { mic?: string; speaker?: string; echo: boolean; noise: boolean; gain: boolean; hold: Hold }
 
 /** What the app has a sound for. ui/src/sounds.ts says when each plays. */
 export type Chime =
@@ -39,7 +46,8 @@ export type FromVoice =
   | { is: 'watch'; state: 'waiting' | 'playing' | 'reconnecting'; user: number; width?: number; height?: number }
   | { is: 'watch'; state: 'ended'; user: number; why: Ended | 'over' }
   | { is: 'devices'; mics: Device[]; speakers: Device[] }
-  | { is: 'level'; value: number }
+  /** How loud the microphone is, from 0 to 1, and whether that is sent. */
+  | { is: 'level'; value: number; open: boolean }
   | { is: 'own_sound'; chime: Chime; wrong: 'bad' | 'long' | null }
 
 export type Device = { id: string; name: string }

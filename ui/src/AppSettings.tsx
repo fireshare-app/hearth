@@ -1,6 +1,6 @@
 // The settings of the app itself, whichever server is open, or none.
-import { useEffect, useRef, useState } from 'react'
-import type { Chime } from '../voice/messages'
+import { type CSSProperties, useEffect, useRef, useState } from 'react'
+import { type Chime, LOUDEST, QUIETEST } from '../voice/messages'
 import { call } from './bridge'
 import { Icon } from './icons'
 import { type Obs, useObsDownload } from './SharePicker'
@@ -143,6 +143,9 @@ function VoiceTab() {
     soundChanged()
     if (testing) testMic(true)
   }
+  /** Heard at once, also by a test that runs. */
+  const hold = async (change: { by_hand?: boolean; least?: number }) => { await saveSettings({ sound: { ...sound, ...change } }); soundChanged() }
+  const open = !settings.push_to_talk || !settings.push_to_talk_key
   const talk = async (change: Parameters<typeof saveSettings>[0]) => { await saveSettings(change); soundChanged() }
   const list = (all: { id: string; name: string }[]) => [{ value: '', name: 'Windows\' default' }, ...all.map((d) => ({ value: d.id, name: d.name }))]
   return (
@@ -152,7 +155,7 @@ function VoiceTab() {
         <Field label="Microphone">{(id) => <Select id={id} value={sound.mic ?? ''} options={list(v.mics)} onChange={(mic) => void put({ mic: mic || undefined })} />}</Field>
         <Field label="Speakers">{(id) => <Select id={id} value={sound.speaker ?? ''} options={list(v.speakers)} onChange={(speaker) => void put({ speaker: speaker || undefined })} />}</Field>
       </div>
-      <div className="row"><Button onClick={() => testMic(!testing)}>{testing ? 'Stop the test' : 'Test microphone'}</Button><meter min={0} max={1} value={v.level ?? 0} aria-label="How loud you are" /></div>
+      <div className="row"><Button onClick={() => testMic(!testing)}>{testing ? 'Stop the test' : 'Test microphone'}</Button><meter className={cx(!v.open && 'held')} min={0} max={1} value={v.level ?? 0} aria-label="How loud you are" />{testing && open && <span className="sent">{v.open ? 'Sent' : 'Held back'}</span>}</div>
       <h3>When to send your voice</h3>
       <div className="choices" role="radiogroup" aria-label="When to send your voice">
         <button type="button" role="radio" aria-checked={!settings.push_to_talk} onClick={() => void talk({ push_to_talk: false })}><b>When I talk</b><small>Your microphone is open, and silence isn't sent</small></button>
@@ -160,12 +163,33 @@ function VoiceTab() {
       </div>
       {settings.push_to_talk && <KeyPicker value={settings.push_to_talk_name} onPick={(push_to_talk_key, push_to_talk_name) => void talk({ push_to_talk_key, push_to_talk_name })} />}
       {settings.push_to_talk && !settings.push_to_talk_key && <p className="hint">Until you choose a key, your microphone stays open.</p>}
+      {open && (
+        <div className="card list">
+          <Check title="Adjust sensitivity automatically" hint="Holds back what's quieter than you, so the others don't hear everything around you" on={!sound.by_hand}
+            onChange={(auto) => { void hold({ by_hand: !auto }); if (!auto && !testing) testMic(true) }} />
+          {sound.by_hand && <Sensitivity value={sound.least} level={v.level} onChange={(least) => void hold({ least })} />}
+        </div>
+      )}
       <div className="card list">
         <Check title="Remove background noise" hint="Silences fans, and turns keyboards and clicks down" on={sound.noise} onChange={(noise) => void put({ noise })} />
         <Check title="Cancel echo" hint="For when you use speakers instead of a headset" on={sound.echo} onChange={(echo) => void put({ echo })} />
         <Check title="Even out your volume" hint="Brings you up when you're quiet and down when you shout" on={sound.gain} onChange={(gain) => void put({ gain })} />
       </div>
     </>
+  )
+}
+
+/** How loud the microphone has to be. While it's tested, the bar fills up to how loud it is. */
+function Sensitivity({ value, level, onChange }: { value: number; level: number | null; onChange: (v: number) => void }) {
+  const all = value <= QUIETEST
+  return (
+    <div className="sensitivity">
+      <div className={cx('scale', level !== null && 'measured')} style={{ '--at': (value - QUIETEST) / (LOUDEST - QUIETEST), '--now': level ?? 1 } as CSSProperties}>
+        <i /><i />
+        <input type="range" min={QUIETEST} max={LOUDEST} step={1} value={value} aria-label="Sensitivity" aria-valuetext={all ? 'Everything is sent' : `Sent from ${value} decibels`} onChange={(e) => onChange(+e.target.value)} />
+      </div>
+      <small>{all ? 'Everything is sent.' : level === null ? 'Only sounds in the green part are sent. Test your microphone to see where your voice is.' : 'Talk as you do in a game. Put the slider just under where your voice gets to, and over the sounds around you.'}</small>
+    </div>
   )
 }
 

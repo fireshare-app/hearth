@@ -2,6 +2,7 @@
 //! (src-tauri) passes these on; tests and the development bridge do too.
 use crate::address::{self, Address};
 use crate::api::{Api, SignIn};
+use crate::cards::Cards;
 use crate::pictures::Pictures;
 use crate::rooms::{self, Rooms};
 use crate::share::{Places, Share};
@@ -38,6 +39,7 @@ pub struct App {
     pictures: Pictures,
     share: Arc<Share>,
     pub updates: Updates,
+    cards: Cards,
     fetching: tokio::sync::Mutex<()>,
     settings: Mutex<Value>,
     count: AtomicU64,
@@ -80,7 +82,7 @@ impl App {
         let (folder, known) = (pictures.clone(), servers.list().into_iter().map(|s| s.id).collect::<Vec<_>>());
         std::thread::spawn(move || Pictures::tidy(&folder, &known));
         Arc::new(App {
-            updates: Updates::new(&places.data, emit.clone()),
+            updates: Updates::new(&places.data, emit.clone()), cards: Cards::new(),
             data: data.into(), device: device.into(), servers, pictures: Pictures::open(pictures),
             apis: Default::default(), rooms: Default::default(), files: Default::default(), uploads: Default::default(),
             turn: Arc::new(tokio::sync::Semaphore::new(1)), share: Arc::new(Share::new(places)), fetching: Default::default(),
@@ -192,6 +194,10 @@ impl App {
             }
             "settings" => Ok(self.settings.lock().unwrap().clone()),
             "settings_save" => self.save_settings(a),
+            "link_card" => {
+                let known: Vec<_> = self.servers.list().into_iter().map(|s| s.address).collect();
+                Ok(json!(self.cards.get(a["link"].as_str().unwrap_or_default(), &known).await?))
+            }
             "update_state" => Ok(self.updates.state()),
             "update_look" => self.updates.look().await.map(|()| Value::Null),
             "update_fetch" => self.updates.fetch().await.map(|()| Value::Null),
@@ -484,6 +490,9 @@ impl App {
     /// `where_` is "/<server>/<path on it>?<query>".
     pub async fn media(self: &Arc<Self>, where_: &str, range: Option<&str>) -> Result<media::Media> {
         let (id, path) = where_.trim_start_matches('/').split_once('/').ok_or_else(|| Error::new("path", "Which server?"))?;
+        if id == "link" {
+            return self.cards.picture(path).await;
+        }
         let (api, token) = self.known(id)?;
         let path = format!("/{path}");
         // A player asks for a part, and what it plays isn't kept.

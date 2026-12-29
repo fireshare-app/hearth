@@ -3,12 +3,12 @@ import { QUICK } from './emoji'
 import { Icon } from './icons'
 import { host } from './bridge'
 import { ask, complain, go, note, set, tellOr, useStore } from './store'
-import type { Image, Message, Video } from './types'
+import type { Attached, Image, Message, Video } from './types'
 import { ContextMenu, cx } from './ui'
 import { isLocked, popOut } from './Viewer'
 
-/** `media` when its clip or picture is there to be opened, `link` the one clicked on, and `picked` the words that were selected. */
-export type MenuAt = { x: number; y: number; key: number; media: boolean; link: string | null; picked: string }
+/** `media` is the clip or picture in it that can be opened, `link` the one clicked on, and `picked` the words that were selected. */
+export type MenuAt = { x: number; y: number; key: number; media: Attached | null; link: string | null; picked: string }
 
 const copy = (text: string, done: string) => navigator.clipboard.writeText(text).then(() => note(done), () => note('That couldn\'t be copied.', true))
 
@@ -21,7 +21,7 @@ export function MessageMenu({ server, m, at, mayPin, onReact, onReply, onEdit, o
   const item = (icon: string, name: string, act: () => void, bad = false) => (
     <button type="button" role="menuitem" className={cx(bad && 'bad')} onClick={() => { onClose(); act() }}><Icon name={icon} size={17} />{name}</button>
   )
-  const media = at.media ? m.media : null
+  const { media } = at
   const what = media?.type === 'video' ? 'clip' : 'image'
   const page = media && `${origin}/${media.type === 'video' ? 'w' : 'i'}/${media.id}`
   const out = async () => {

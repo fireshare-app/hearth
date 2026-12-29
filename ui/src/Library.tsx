@@ -1,27 +1,11 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useRef, useState } from 'react'
 import { failure, host, media, thumb } from './bridge'
 import { Icon } from './icons'
 import { Picture, picturesOf } from './Picture'
 import { ask, back, can, complain, go, note, sendMessage, useLive, useStore } from './store'
 import type { Game, Image, Tag, Uploader, Video } from './types'
-import { Avatar, Button, Confirm, cx, day, duration, Empty, Field, IconButton, Loading, Modal, pathOf, Select, Tabs, TextField, useLoad } from './ui'
+import { Avatar, Button, Confirm, cx, day, duration, Empty, Field, IconButton, Loading, Modal, pathOf, Select, Tabs, TextField, useLoad, useStretch } from './ui'
 import { Words } from './TextRoom'
-
-const STEP = 48
-
-/** Shows a long list a stretch at a time, as it is scrolled. */
-function useStretch(length: number, keys: unknown[]) {
-  const [count, setCount] = useState(STEP)
-  const end = useRef<HTMLDivElement>(null)
-  useEffect(() => setCount(STEP), keys)
-  useEffect(() => {
-    if (!end.current || count >= length) return
-    const o = new IntersectionObserver((e) => { if (e[0].isIntersecting) setCount((c) => c + STEP) }, { rootMargin: '600px' })
-    o.observe(end.current)
-    return () => o.disconnect()
-  }, [count, length])
-  return { count, end: <div ref={end} /> }
-}
 
 const GameIcon = ({ server, game, size = 34 }: { server: string; game?: Game | null; size?: number }) =>
   game?.icon_url ? <img className="game-icon" src={media(server, pathOf(game.icon_url))} alt="" width={size} height={size} loading="lazy" /> : null
@@ -213,8 +197,7 @@ function Details({ server, item, mayEdit, mayDelete, onSaved }: { server: string
     } catch (e) { complain(e) } finally { setBusy(false); onSaved() }
   }
   return (
-    <aside className="details">
-      <h2>Details</h2>
+    <>
       <div className="scroll stack">
         <TextField label="Title" value={title} disabled={!mayEdit} maxLength={200} onChange={(e) => setTitle(e.target.value)} />
         <Field label="Description">{(id) => <textarea id={id} rows={3} disabled={!mayEdit} placeholder={mayEdit ? 'What happened here?' : ''} value={about} onChange={(e) => setAbout(e.target.value)} />}</Field>
@@ -237,7 +220,7 @@ function Details({ server, item, mayEdit, mayDelete, onSaved }: { server: string
       )}
       {deleting && <Confirm title={`Delete ${item.title}?`} text="It's removed from the server for everyone." yes="Delete" onClose={() => setDeleting(false)}
         onYes={() => ask(server, `/api/${item.kind}/delete/${item.id}`, { method: 'DELETE' }).then(() => { note('Deleted.'); back() }).catch(complain)} />}
-    </aside>
+    </>
   )
 }
 
@@ -248,20 +231,27 @@ function Actions({ server, kind, id }: { server: string; kind: 'video' | 'image'
   const copy = () => navigator.clipboard.writeText(`${origin}/${kind === 'video' ? 'w' : 'i'}/${id}`).then(() => note('Link copied.'), () => note('The link couldn\'t be copied.', true))
   return (
     <>
-      {live.status === 'online' && live.rooms.some((r) => r.kind === 'text') && <Button icon="hash" onClick={() => setPosting(true)}>Post to a room</Button>}
-      <Button icon="link" onClick={copy}>Copy link</Button>
+      {live.status === 'online' && live.rooms.some((r) => r.kind === 'text') && <Button icon="hash" className="shrinks" title="Post to a room" onClick={() => setPosting(true)}><span>Post to a room</span></Button>}
+      <Button icon="link" className="shrinks" title="Copy link" onClick={copy}><span>Copy link</span></Button>
       {posting && <PostTo server={server} kind={kind} id={id} onClose={() => setPosting(false)} />}
     </>
   )
 }
 
 type Remark = { id: number; at: string; deleted?: boolean; text?: string; name?: string; username?: string | null; avatar_url?: string | null; can_delete?: boolean; replies?: Remark[] }
-function Comments({ server, id }: { server: string; id: string }) {
-  const { data, reload } = useLoad(() => ask<{ state: string; comments: Remark[]; total?: number; stopped?: unknown }>(server, `/api/video/${id}/comments`), [server, id])
+type Remarks = { state: string; comments: Remark[]; total?: number }
+/** A server that has none, or is too old to, says so as one where they're turned off. */
+const remarks = (server: string, id: string) => ask<Remarks>(server, `/api/video/${id}/comments`)
+  .catch((e): Remarks => { if (['gone', 'refused'].includes(failure(e).code)) return { state: 'off', comments: [] }; throw e })
+
+function Comments({ server, id, data, error, reload }: { server: string; id: string; data: Remarks | null; error: string | null; reload: () => void }) {
   const [text, setText] = useState('')
-  if (!data || data.state !== 'on') return null
+  const [busy, setBusy] = useState(false)
+  if (!data) return <Loading error={error} retry={reload} />
   const send = async () => {
-    try { await ask(server, `/api/video/${id}/comments`, { method: 'POST', body: { text } }); setText(''); reload() } catch (e) { complain(e) }
+    if (!text.trim() || busy) return
+    setBusy(true)
+    try { await ask(server, `/api/video/${id}/comments`, { method: 'POST', body: { text } }); setText(''); reload() } catch (e) { complain(e) } finally { setBusy(false) }
   }
   const one = (c: Remark): ReactNode => (
     <div key={c.id} className="comment">
@@ -276,11 +266,30 @@ function Comments({ server, id }: { server: string; id: string }) {
     </div>
   )
   return (
-    <section className="comments">
-      <h3>Comments, {data.total ?? data.comments.length}</h3>
-      <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) void send() }}><input aria-label="Add a comment" placeholder="Add a comment" value={text} maxLength={2000} onChange={(e) => setText(e.target.value)} /><Button type="submit" disabled={!text.trim()}>Comment</Button></form>
-      {data.comments.map(one)}
-    </section>
+    <>
+      <form className="write" onSubmit={(e) => { e.preventDefault(); void send() }}>
+        <textarea rows={1} aria-label="Add a comment" placeholder="Add a comment" value={text} maxLength={2000} onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() } }} />
+        <IconButton icon="send" label="Comment" className="go" type="submit" disabled={!text.trim() || busy} />
+      </form>
+      <div className="scroll comments">{data.comments.length ? data.comments.map(one) : <Empty icon="chat" title="No comments yet" />}</div>
+    </>
+  )
+}
+
+/** Beside a video: what is said of it, and its details. Without comments, the details alone. */
+function VideoSide({ server, id, children }: { server: string; id: string; children: ReactNode }) {
+  const { data, error, reload } = useLoad(() => remarks(server, id), [server, id])
+  const [tab, setTab] = useState<'comments' | 'details'>('comments')
+  if (data && data.state !== 'on') return <aside className="details"><h2>Details</h2>{children}</aside>
+  const count = data?.total ?? data?.comments.length
+  // Both stay, so that nothing typed in one is lost by a look at the other.
+  return (
+    <aside className="details">
+      <Tabs value={tab} onChange={setTab} options={[{ value: 'comments', name: count ? `Comments (${count})` : 'Comments' }, { value: 'details', name: 'Details' }]} />
+      <div className="side-tab" hidden={tab !== 'comments'}><Comments server={server} id={id} data={data} error={error} reload={reload} /></div>
+      <div className="side-tab" hidden={tab !== 'details'}>{children}</div>
+    </aside>
   )
 }
 
@@ -343,20 +352,19 @@ export function VideoDetails({ server, id }: { server: string; id: string }) {
     <>
       <main className="page">
         <header className="page-head"><IconButton icon="back" label="Back" onClick={back} /><h1>{v.info.title}</h1><p /><Actions server={server} kind="video" id={id} /></header>
-        <div className="scroll">
+        <div className="scroll video-page">
           {locked ? <Locked server={server} id={id} onOpen={reload} /> : <Player server={server} video={v} />}
-          <div className="pad stack">
+          <div className="pad">
             <div className="uploader">
               {v.uploader && <button type="button" onClick={() => go({ at: 'profile', username: v.uploader!.username })}><Avatar server={server} who={v.uploader} size={38} /></button>}
-              <div><b>{v.uploader?.name ?? 'Added from the server'}</b><small>{day(v.recorded_at ?? v.created_at)}, {v.view_count} views</small></div>
+              <div><b>{v.uploader?.name ?? 'Added from the server'}</b><small>{day(v.recorded_at ?? v.created_at)}, {v.view_count} {v.view_count === 1 ? 'view' : 'views'}</small></div>
               {v.can_edit && <Button icon="external" onClick={() => host.openLink(`${origin}/w/${id}`)}>Open on the website</Button>}
             </div>
-            <Comments server={server} id={id} />
           </div>
         </div>
       </main>
-      <Details key={`${id}/${turn}`} server={server} mayEdit={!!v.can_edit} mayDelete={mineOr(me, v.uploader, 'delete_any', 'delete_own')} onSaved={() => { reload(); setTimeout(() => setTurn((t) => t + 1), 600) }}
-        item={{ kind: 'video', id, title: v.info.title ?? '', description: v.info.description ?? '', hidden: v.info.private, tags: v.tags, game: v.game_id, uploader: v.uploader }} />
+      <VideoSide server={server} id={id}><Details key={`${id}/${turn}`} server={server} mayEdit={!!v.can_edit} mayDelete={mineOr(me, v.uploader, 'delete_any', 'delete_own')} onSaved={() => { reload(); setTimeout(() => setTurn((t) => t + 1), 600) }}
+        item={{ kind: 'video', id, title: v.info.title ?? '', description: v.info.description ?? '', hidden: v.info.private, tags: v.tags, game: v.game_id, uploader: v.uploader }} /></VideoSide>
     </>
   )
 }
@@ -377,8 +385,8 @@ export function ImageDetails({ server, id }: { server: string; id: string }) {
         <header className="page-head"><IconButton icon="back" label="Back" onClick={back} /><h1>{i.info.title}</h1><p /><Actions server={server} kind="image" id={id} /></header>
         <div className={cx('scroll', 'picture-page')}><Picture ways={picturesOf(i).map((w) => media(server, w))} alt={i.info.title} /></div>
       </main>
-      <Details key={`${id}/${turn}`} server={server} mayEdit={mineOr(me, i.uploader, 'edit_any', 'edit_own')} mayDelete={mineOr(me, i.uploader, 'delete_any', 'delete_own')} onSaved={() => { reload(); setTimeout(() => setTurn((t) => t + 1), 600) }}
-        item={{ kind: 'image', id, title: i.info.title ?? '', description: i.info.description ?? '', hidden: i.info.private, tags: i.tags, game: i.gameId, uploader: i.uploader }} />
+      <aside className="details"><h2>Details</h2><Details key={`${id}/${turn}`} server={server} mayEdit={mineOr(me, i.uploader, 'edit_any', 'edit_own')} mayDelete={mineOr(me, i.uploader, 'delete_any', 'delete_own')} onSaved={() => { reload(); setTimeout(() => setTurn((t) => t + 1), 600) }}
+        item={{ kind: 'image', id, title: i.info.title ?? '', description: i.info.description ?? '', hidden: i.info.private, tags: i.tags, game: i.gameId, uploader: i.uploader }} /></aside>
     </>
   )
 }

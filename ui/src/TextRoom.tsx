@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { host } from './bridge'
 import { Icon } from './icons'
+import { Said } from './LinkCards'
 import { ClipPicker, MediaCard } from './MediaCard'
 import { MessageMenu, type MenuAt } from './MessageMenu'
 import { PinsButton, useShown, type Shown } from './Pins'
@@ -12,7 +13,7 @@ import type { Attached, Message, Person } from './types'
 import { Avatar, Button, clock, colorOf, Confirm, cx, Empty, IconButton, Loading, Modal, Select } from './ui'
 import { goWatch } from './voice'
 
-const LINK = /https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]'}]/g
+export const LINK = /https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]'}]/g
 
 /** Text with its links made so. What a link shows is where it goes, always. */
 export function Words({ text }: { text: string }) {
@@ -63,6 +64,12 @@ function Moderate({ server, m, onClose }: { server: string; m: Message; onClose:
       </div>
     </Modal>
   )
+}
+
+/** The clip or picture that a card on the page is of. */
+function mediaOf(card: Element | null): Attached | null {
+  const [type, id] = (card as HTMLElement | null)?.dataset.media?.split('/') ?? []
+  return id ? { type: type as Attached['type'], id } : null
 }
 
 export function MessageList({ server, room, onReply, small, shown }: { server: string; room: number; onReply?: (m: Message) => void; small?: boolean; shown?: Shown | null }) {
@@ -154,8 +161,9 @@ export function MessageList({ server, room, onReply, small, shown }: { server: s
                   onContextMenu={(e) => {
                     if ((e.target as Element).closest('input, .context-menu, dialog')) return
                     e.preventDefault()
-                    setMenu({ id: m.id, x: e.clientX, y: e.clientY, key: Date.now(), media: !!e.currentTarget.querySelector('.media'),
-                      link: (e.target as Element).closest('.as-link')?.textContent ?? null, picked: e.currentTarget.contains(getSelection()?.anchorNode ?? null) ? getSelection()!.toString().trim() : '' })
+                    const on = e.target as Element
+                    setMenu({ id: m.id, x: e.clientX, y: e.clientY, key: Date.now(), media: mediaOf(on.closest('.media') ?? e.currentTarget.querySelector('.media')),
+                      link: on.closest('.as-link')?.textContent ?? on.closest<HTMLElement>('.far-card')?.dataset.link ?? null, picked: e.currentTarget.contains(getSelection()?.anchorNode ?? null) ? getSelection()!.toString().trim() : '' })
                   }}>
                   {!follows && <button type="button" className="face" aria-label={`${m.name}'s profile`} disabled={!m.username} onClick={() => m.username && go({ at: 'profile', username: m.username })}><Avatar server={server} who={m} size={small ? 26 : 40} /></button>}
                   <div className="said">
@@ -165,8 +173,9 @@ export function MessageList({ server, room, onReply, small, shown }: { server: s
                       <form onSubmit={(e) => { e.preventDefault(); void tell(server, { type: 'edit', id: m.id, text: editing.text }); setEditing(null) }}>
                         <input autoFocus aria-label="Edit message" maxLength={2000} value={editing.text} onChange={(e) => setEditing({ id: m.id, text: e.target.value })} onKeyDown={(e) => { if (e.key === 'Escape') setEditing(null) }} />
                       </form>
-                    ) : (m.text || (small && !follows)) && <p className="text selectable">{small && !follows && <><b title={clock(m.at)} style={{ color: colorOf(m.username ?? m.name) }}>{m.name}</b> </>}<Words text={m.text ?? ''} />{m.edited_at && <small> (edited)</small>}</p>}
-                    {m.media && <MediaCard server={server} media={m.media} />}
+                    ) : null}
+                    {editing?.id === m.id ? m.media && <MediaCard server={server} media={m.media} />
+                      : <Said server={server} m={m} before={small && !follows && <><b title={clock(m.at)} style={{ color: colorOf(m.username ?? m.name) }}>{m.name}</b> </>} />}
                     {!!m.reactions?.length && <Reactions server={server} m={m} may={reacts} onMore={(x, y) => setPicking({ id: m.id, x, y })} />}
                   </div>
                   {m.pinned && <span className="pinned" title="Pinned"><Icon name="pin" size={13} /></span>}
@@ -178,7 +187,8 @@ export function MessageList({ server, room, onReply, small, shown }: { server: s
                     {(mine || mod) && <IconButton icon="trash" label="Delete" size={16} onClick={() => setAsking({ what: 'delete', m })} />}
                     <IconButton icon="more" label="More" size={16} aria-haspopup="menu" onClick={(e) => {
                       const { left, bottom } = e.currentTarget.getBoundingClientRect()
-                      setMenu({ id: m.id, x: left, y: bottom + 4, key: Date.now(), media: !!e.currentTarget.closest('article')?.querySelector('.media'), link: null, picked: '' })
+                      const all = e.currentTarget.closest('article')!
+                      setMenu({ id: m.id, x: left, y: bottom + 4, key: Date.now(), media: mediaOf(all.querySelector('.media')), link: all.querySelector<HTMLElement>('.far-card')?.dataset.link ?? null, picked: '' })
                     }} />
                   </div>
                 </article>
@@ -263,7 +273,7 @@ export function Composer({ server, room, name, reply, onReplied }: { server: str
           }} />
         <IconButton icon="send" label="Send" className="go" disabled={(!text.trim() && !clip) || live.status !== 'online'} onClick={() => void send()} />
       </div>
-      {picking && <ClipPicker server={server} onUpload={can(live.me, 'upload') ? upload : undefined} onClose={() => setPicking(false)} onPick={(m) => { setClip(m); setPicking(false); box.current?.focus() }} />}
+      {picking && <ClipPicker server={server} name={name} onUpload={can(live.me, 'upload') ? upload : undefined} onClose={() => setPicking(false)} onPick={(m) => { setClip(m); setPicking(false); box.current?.focus() }} />}
     </div>
     </>
   )

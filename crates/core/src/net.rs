@@ -71,10 +71,11 @@ pub fn client(leads: Leads, cookies: bool) -> Result<reqwest::Client> {
 
 /// Which addresses a place a server's media was moved to (an S3 bucket) may lead to: a server
 /// on the internet can't have the app look inside the network it runs in.
-pub async fn elsewhere(from: &Address, to: &Url) -> Result<Leads> {
+/// `stranger` for one that nobody signed in to, which gets no say in where home is.
+pub async fn elsewhere(from: &Address, to: &Url, stranger: bool) -> Result<Leads> {
     let refused = || Error::new("redirect", "The server sent the app somewhere it won't go.");
     let host = to.host().ok_or_else(refused)?;
-    let leads = if leads_home(from).await { Leads::Anywhere } else { Leads::PublicOnly };
+    let leads = if !stranger && leads_home(from).await { Leads::Anywhere } else { Leads::PublicOnly };
     let literal = match host {
         url::Host::Ipv4(ip) => Some(std::net::IpAddr::V4(ip)),
         url::Host::Ipv6(ip) => Some(std::net::IpAddr::V6(ip)),
