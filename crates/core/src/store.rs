@@ -14,6 +14,8 @@ pub struct Server {
     pub address: Address,
     pub name: String,
     pub username: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
 }
 
 pub trait Secrets: Send + Sync {
@@ -76,7 +78,8 @@ impl Servers {
         let mut list = self.list.lock().unwrap();
         let old = list.iter().position(|s| s.address == address);
         let id = old.map_or_else(|| format!("{:016x}", rand::rng().random::<u64>()), |i| list[i].id.clone());
-        let server = Server { id, address, name: name.chars().filter(|c| !c.is_control()).take(80).collect(), username: username.into() };
+        let picture = old.and_then(|i| list[i].picture.clone());
+        let server = Server { id, address, name: clean(name), username: username.into(), picture };
         self.secrets.set(&server.id, token)?;
         match old {
             Some(i) => list[i] = server.clone(),
@@ -84,6 +87,22 @@ impl Servers {
         }
         self.save(&list)?;
         Ok(server)
+    }
+
+    /// The name and picture the server goes by now.
+    pub fn looks(&self, id: &str, name: &str, picture: Option<String>) -> Result<Server> {
+        let name = clean(name);
+        let mut list = self.list.lock().unwrap();
+        if let Some(i) = list.iter().position(|s| s.id == id) {
+            let name = if name.trim().is_empty() { list[i].name.clone() } else { name };
+            if list[i].name != name || list[i].picture != picture {
+                list[i].name = name;
+                list[i].picture = picture;
+                self.save(&list)?;
+            }
+        }
+        drop(list);
+        self.get(id)
     }
 
     pub fn forget_token(&self, id: &str) {
@@ -106,6 +125,10 @@ impl Servers {
         std::fs::write(&new, serde_json::to_vec_pretty(list).unwrap_or_default()).map_err(failed)?;
         std::fs::rename(&new, &self.file).map_err(failed)
     }
+}
+
+fn clean(name: &str) -> String {
+    name.chars().filter(|c| !c.is_control()).take(80).collect()
 }
 
 pub fn signed_out() -> Error {
@@ -146,6 +169,14 @@ mod tests {
         let again = servers.add(Address::parse("https://a.example/").unwrap(), "A2", "sam", "fsd_three").unwrap();
         assert_eq!((again.id.as_str(), servers.list().len(), servers.token(&a.id).unwrap().as_str()), (a.id.as_str(), 2, "fsd_three"));
         assert_eq!(a.name, "A");
+        assert_eq!(servers.looks(&a.id, "A\n3", Some("one".into())).unwrap().name, "A3");
+        let same = servers.looks(&a.id, " ", Some("two".into())).unwrap();
+        assert_eq!((same.name.as_str(), same.picture.as_deref()), ("A3", Some("two")));
+        let again = servers.add(Address::parse("a.example").unwrap(), "A3", "sam", "fsd_three").unwrap();
+        assert_eq!(again.picture.as_deref(), Some("two"));
+        assert_eq!(servers.looks(&a.id, "A3", None).unwrap().picture, None);
+        assert_eq!(servers.token(&a.id).unwrap(), "fsd_three");
+        assert!(servers.looks("none", "A", None).is_err());
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(!text.contains("fsd_"), "{text}");
         assert_eq!(Servers::open(&file, Box::new(testing::MemorySecrets::default())).list(), servers.list());

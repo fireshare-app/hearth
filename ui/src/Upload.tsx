@@ -6,11 +6,11 @@ import { addFiles, ask, can, changeSending, complain, dropUpload, type Sending, 
 import type { Tag } from './types'
 import { bytes, Button, Check, cx, Empty, Field, IconButton, Select, TextField, useLoad } from './ui'
 
-function progress(s: Sending): string {
+export function progress(s: Sending): string {
   switch (s.state) {
     case 'draft': return `${bytes(s.size)}, not sent yet`
     case 'waiting': return `Waiting, ${bytes(s.size)}`
-    case 'done': return s.postTo ? 'Uploaded. It\'s posted once the server has added it.' : 'Uploaded, now being added to the library'
+    case 'done': return s.error ?? (s.postTo ? 'Uploaded. It\'s posted once the server has added it.' : 'Uploaded, now being added to the library')
     case 'failed': return s.error ?? 'That didn\'t work.'
     case 'going': {
       const seconds = (Date.now() - s.began) / 1000
@@ -36,13 +36,13 @@ export function UploadPage({ server }: { server: string }) {
       <header className="page-head"><h1>Upload</h1><p />{room?.room_bytes != null && <small>{bytes(room.room_bytes)} free on this server</small>}</header>
       <div className="scroll pad upload">
         <div>
-          <button type="button" className="drop" onClick={pick}><Icon name="upload" size={28} /><b>Drop clips and images here, or choose files</b><small>You can also drop them anywhere on the window</small></button>
+          <button type="button" className="drop" onClick={pick}><Icon name="upload" size={28} /><b>Drop clips and images here, or choose files</b><small>You can also drop them on Library at any time, or on a room to post them there</small></button>
           <ul className="sending">
             {list.map((s) => (
               <li key={s.key} className={cx(s.key === shown?.key && 'on')}>
                 <button type="button" onClick={() => setKey(s.key)}>
                   <Icon name={s.kind ?? 'video'} size={24} />
-                  <span><b>{s.details.title || s.name}</b><small className={cx(s.state === 'failed' && 'error')}>{progress(s)}</small>{s.state === 'going' && <progress max={s.size} value={s.sent} aria-label="Uploaded" />}</span>
+                  <span><b>{s.details.title || s.name}</b><small className={cx(s.error && 'error')}>{progress(s)}</small>{s.state === 'going' && <progress max={s.size} value={s.sent} aria-label="Uploaded" />}</span>
                   {s.state === 'going' && <em>{Math.floor((s.sent / s.size) * 100)}%</em>}{s.state === 'done' && <Icon name="check" />}
                 </button>
                 {s.state === 'failed' && <Button className="small" onClick={() => void startUpload(s.key)}>Try again</Button>}
@@ -59,21 +59,31 @@ export function UploadPage({ server }: { server: string }) {
   )
 }
 
-function About({ server, s }: { server: string; s: Sending }) {
-  const live = useLive(server)
+/** What can be said about a file before it is sent. */
+export function Fields({ server, s }: { server: string; s: Sending }) {
+  const { me } = useLive(server)
   const games = useGames(server)
   const { data: folders } = useLoad(() => ask<{ folders: string[]; default_folder: string | null }>(server, s.kind === 'image' ? '/api/upload/image/folders' : '/api/upload-folders'), [server, s.kind])
   const [tags, setTags] = useState<Tag[]>([])
-  const rooms = live.rooms.filter((r) => r.kind === 'text')
   const fixed = s.state !== 'draft' && s.state !== 'failed'
   const put = (c: Partial<Sending['details']>) => changeSending(s.key, { details: { ...s.details, ...c } })
   return (
-    <fieldset className="card stack about-upload" disabled={fixed}>
-      <h2>{s.details.title || s.name}</h2>
+    <>
       <TextField label="Title" value={s.details.title ?? ''} maxLength={200} onChange={(e) => put({ title: e.target.value })} />
       <GamePicker games={games} value={s.details.game_id ?? null} disabled={fixed} onChange={(id) => put({ game_id: id ?? undefined })} />
       {!!folders?.folders.length && <Field label="Folder">{(id) => <Select id={id} disabled={fixed} value={s.details.folder ?? folders.default_folder ?? folders.folders[0]} onChange={(folder) => put({ folder })} options={folders.folders.map((f) => ({ value: f, name: f }))} />}</Field>}
-      {can(live.me, 'manage_tags') && <div className="field"><label>Tags</label><TagPicker server={server} tags={tags} mayMake onChange={(t) => { setTags(t); put({ tag_ids: t.map((x) => x.id) }) }} /></div>}
+      {can(me, 'manage_tags') && <div className="field"><label>Tags</label><TagPicker server={server} tags={tags} mayMake onChange={(t) => { setTags(t); put({ tag_ids: t.map((x) => x.id) }) }} /></div>}
+    </>
+  )
+}
+
+function About({ server, s }: { server: string; s: Sending }) {
+  const rooms = useLive(server).rooms.filter((r) => r.kind === 'text' || r.id === s.postTo)
+  const fixed = s.state !== 'draft' && s.state !== 'failed'
+  return (
+    <fieldset className="card stack about-upload" disabled={fixed}>
+      <h2>{s.details.title || s.name}</h2>
+      <Fields server={server} s={s} />
       {rooms.length > 0 && (
         <>
           <Check on={s.postTo !== null} disabled={fixed} onChange={(on) => changeSending(s.key, { postTo: on ? rooms[0].id : null })} title="Post it when it's ready" />

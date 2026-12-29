@@ -1,10 +1,10 @@
 //! The window, the tray, and the bar that is there while sharing.
-use crate::{Core, dropped};
-use serde_json::Value;
+use crate::Core;
+use serde_json::{Value, json};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::{NewWindowResponse, PermissionKind, PermissionResponse};
-use tauri::{App, AppHandle, DragDropEvent, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{App, AppHandle, DragDropEvent, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 /// The same for both windows, which share a browser. Tauri's own, and sound without a click:
 /// the voice frame is never clicked. LocalNetworkAccess keeps websites off the machines of a
@@ -20,6 +20,18 @@ fn is_ours(url: &tauri::Url) -> bool {
         "http" => url.host_str() == Some("tauri.localhost"),
         _ => false,
     }
+}
+
+/// Files over the window, and let go there. The page sees to where in it that is.
+fn dragged(app: &AppHandle, event: &DragDropEvent) {
+    let (name, payload) = match event {
+        DragDropEvent::Enter { position, .. } | DragDropEvent::Over { position } => ("dragging", json!([position.x, position.y])),
+        DragDropEvent::Drop { paths, position } => {
+            ("files", json!({"files": app.state::<Core>().add_files(paths.clone()), "at": [position.x, position.y]}))
+        }
+        _ => ("dragging", Value::Null),
+    };
+    let _ = app.emit_to("main", name, payload);
 }
 
 pub fn open(app: &App) -> tauri::Result<()> {
@@ -53,7 +65,7 @@ pub fn open(app: &App) -> tauri::Result<()> {
                 app_handle.exit(0);
             }
         }
-        WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => dropped(&app_handle.state::<Core>(), &app_handle, paths.clone()),
+        WindowEvent::DragDrop(event) => dragged(&app_handle, event),
         _ => {}
     });
 

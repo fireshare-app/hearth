@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
-import { host, listen, type Picked, VOICE } from './bridge'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { host, listen, VOICE } from './bridge'
+import { DropHint } from './Drop'
 import { QuickFind } from './Find'
 import { Icon } from './icons'
 import { ImageDetails, Images, VideoDetails, Videos } from './Library'
@@ -7,7 +8,7 @@ import logo from './logo.png'
 import { ProfilePage } from './Profile'
 import { SettingsPage } from './Settings'
 import { Rail, Sidebar } from './Sidebar'
-import { addFiles, get, liveOf, type Page, set, useLive, useStore } from './store'
+import { get, type Page, set, useLive, useStore } from './store'
 import { TextRoom } from './TextRoom'
 import { cx, IconButton, Loading } from './ui'
 import { UploadPage } from './Upload'
@@ -17,10 +18,10 @@ import { Welcome } from './Welcome'
 
 function TitleBar({ find }: { find?: () => void }) {
   return (
-    <header className="title-bar" data-tauri-drag-region onDoubleClick={(e) => { if (e.target === e.currentTarget) host.maximize() }}>
-      <span className="brand" data-tauri-drag-region><img src={logo} alt="" />Fireshare</span>
+    <header className="title-bar" data-tauri-drag-region onDoubleClick={(e) => { if ((e.target as Element).hasAttribute('data-tauri-drag-region')) host.maximize() }}>
+      <span className="brand" data-tauri-drag-region><img src={logo} alt="" data-tauri-drag-region draggable={false} />Fireshare</span>
       {find && <button type="button" className="find" onClick={find}><Icon name="search" size={15} />Find a clip, room or person <kbd>Ctrl K</kbd></button>}
-      <span className="window-buttons">
+      <span className="window-buttons" data-tauri-drag-region>
         <IconButton icon="minimize" label="Minimize" size={17} onClick={host.minimize} />
         <IconButton icon="maximize" label="Maximize" size={17} onClick={host.maximize} />
         <IconButton icon="close" label="Close" size={17} className="close" onClick={host.close} />
@@ -30,7 +31,6 @@ function TitleBar({ find }: { find?: () => void }) {
 }
 
 function Screen({ server, page }: { server: string; page: Page }) {
-  const live = useLive(server)
   switch (page.at) {
     case 'text': return <TextRoom key={`${server}/${page.room}`} server={server} room={page.room} />
     case 'voice': return <VoiceRoom key={`${server}/${page.room}`} server={server} room={page.room} />
@@ -41,13 +41,17 @@ function Screen({ server, page }: { server: string; page: Page }) {
     case 'profile': return <ProfilePage key={`${server}/${page.username}`} server={server} username={page.username} />
     case 'upload': return <UploadPage key={server} server={server} />
     case 'settings': return <SettingsPage server={server} tab={page.tab} />
-    case 'home': {
-      const first = live.rooms.find((r) => r.kind === 'text')
-      if (first) return <TextRoom key={`${server}/${first.id}`} server={server} room={first.id} />
-      if (live.status === 'connecting') return <main className="page"><Loading /></main>
-      return <Videos key={server} server={server} />
-    }
+    case 'home': return <Home key={server} server={server} />
   }
+}
+
+/** The first text room, and that one from then on, wherever it is moved to. */
+function Home({ server }: { server: string }) {
+  const live = useLive(server)
+  const first = live.rooms.find((r) => r.kind === 'text')?.id
+  useLayoutEffect(() => { if (first !== undefined && get().page.at === 'home') set({ page: { at: 'text', room: first } }) }, [first])
+  if (first !== undefined || live.status === 'connecting') return <main className="page"><Loading /></main>
+  return <Videos server={server} />
 }
 
 /** The voice frame stays for as long as the app does: taking it out would end the call. It is
@@ -86,20 +90,15 @@ export function App() {
   const [finding, setFinding] = useState(false)
 
   useEffect(() => {
-    const invited = () => void host.takeLink().then((text) => { if (text) set({ adding: { text } }) })
+    let opened = 0 // The same link opened twice is asked about twice.
+    const invited = () => void host.takeLink().then((text) => { if (text) set({ adding: { text, key: ++opened } }) })
     invited()
-    const off = [
-      listen('link', invited),
-      listen<Picked[]>('files', (files) => {
-        const s = get()
-        if (s.server && !s.adding && liveOf(s, s.server).me) addFiles(s.server, files)
-      }),
-    ]
+    const off = listen('link', invited)
     const key = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (get().server) setFinding(true) }
     }
     window.addEventListener('keydown', key)
-    return () => { off.forEach((f) => f()); window.removeEventListener('keydown', key) }
+    return () => { off(); window.removeEventListener('keydown', key) }
   }, [])
 
   const welcome = started && (adding || !server || !server.signed_in)
@@ -109,10 +108,11 @@ export function App() {
       <div className="body">
         {started && server && <Rail />}
         {!started ? <main className="page"><Loading /></main>
-          : welcome ? <Welcome key={adding?.text ?? server?.id ?? 'first'} text={adding?.text ?? ''} again={adding ? adding.again : server} />
+          : welcome ? <Welcome key={adding ? `${adding.key ?? ''} ${adding.text}` : server?.id ?? 'first'} text={adding?.text ?? ''} again={adding ? adding.again : server} />
             : <><Sidebar server={server!} /><Screen server={server!.id} page={page} /></>}
       </div>
       <VoiceFrame />
+      <DropHint />
       {finding && server && <QuickFind server={server.id} onClose={() => setFinding(false)} />}
       <div className="notes" role="status" aria-live="polite">{said && <div key={said.key} className={cx('note', said.bad && 'bad')}><Icon name={said.bad ? 'warn' : 'check'} size={17} />{said.text}</div>}</div>
     </>

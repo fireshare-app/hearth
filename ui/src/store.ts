@@ -1,13 +1,13 @@
 // Everything the screens show, and what changes it.
 import { useSyncExternalStore } from 'react'
-import { call, failure, type Failure, listen, type Picked } from './bridge'
+import { call, failure, type Failure, host, listen, type Picked, thumb } from './bridge'
 import type { InVoice, Me, Message, Person, Room, Server } from './types'
 
 export type Page =
   | { at: 'text'; room: number } | { at: 'voice'; room: number } | { at: 'videos' } | { at: 'video'; id: string }
   | { at: 'images' } | { at: 'image'; id: string } | { at: 'profile'; username: string } | { at: 'upload' }
   | { at: 'settings'; tab: SettingsTab } | { at: 'home' }
-export type SettingsTab = 'voice' | 'devices' | 'app' | 'rooms'
+export type SettingsTab = 'voice' | 'devices' | 'app' | 'server' | 'rooms'
 
 export type Talk = { list: Message[]; quoted: Record<number, Message>; more: boolean; loaded: boolean }
 export type Live = {
@@ -28,6 +28,8 @@ export type Sending = {
   key: number; id: number | null; server: string; file: number; name: string; size: number; kind: 'video' | 'image' | null
   details: { title?: string; folder?: string; game_id?: number; tag_ids: number[] }
   postTo: number | null
+  /** Dropped in the room it is posted to, and seen to there. */
+  inRoom: boolean
   state: 'draft' | 'waiting' | 'going' | 'done' | 'failed'
   sent: number; began: number; error?: string
 }
@@ -36,6 +38,8 @@ export type Settings = {
   last_server?: string
   sound?: { mic?: string; speaker?: string; echo: boolean; noise: boolean; gain: boolean }
   push_to_talk?: boolean; push_to_talk_key?: number; push_to_talk_name?: string
+  /** On unless turned off. */
+  message_sounds?: boolean; voice_sounds?: boolean
   volumes?: Record<string, Record<number, number>>
   close_quits?: boolean; start_with_windows?: boolean
   share?: { height: number; fps: number }
@@ -46,8 +50,10 @@ export type State = {
   servers: Server[]
   server: string | null
   page: Page
+  /** Where the clip or picture on screen was opened from. */
+  from: Page | null
   /** Adding a server, and the invite or address that was opened with. */
-  adding: { text: string; again?: Server } | null
+  adding: { text: string; again?: Server; key?: number } | null
   live: Record<string, Live>
   sending: Sending[]
   settings: Settings
@@ -55,7 +61,7 @@ export type State = {
 }
 
 let state: State = {
-  started: false, servers: [], server: null, page: { at: 'home' }, adding: null, live: {}, sending: [], settings: {}, note: null,
+  started: false, servers: [], server: null, page: { at: 'home' }, from: null, adding: null, live: {}, sending: [], settings: {}, note: null,
 }
 const watchers = new Set<() => void>()
 
@@ -112,11 +118,18 @@ export async function start() {
   servers.filter((s) => s.signed_in).forEach((s) => void connect(s.id))
 }
 
+/** Takes up the name and picture the server goes by now, which its administrator can change. */
+export async function refresh(id: string) {
+  const now = await call<Server>('server_refresh', { server: id }).catch(() => null)
+  if (now) set({ servers: state.servers.map((s) => (s.id === id ? { ...s, name: now.name, picture: now.picture } : s)) })
+}
+
 export async function connect(id: string) {
   setLive(id, { ...NOTHING })
   try {
     const me = await ask<Me>(id, '/api/app/me')
     setLive(id, { me })
+    void refresh(id)
     await call('rooms_open', { server: id })
   } catch (e) {
     const f = failure(e)
@@ -128,10 +141,13 @@ export async function connect(id: string) {
 }
 
 export function open(server: string, page: Page = { at: 'home' }) {
-  set({ server, page, adding: null })
+  set({ server, page, from: null, adding: null })
   void saveSettings({ last_server: server })
 }
-export const go = (page: Page) => set({ page })
+const isMedia = (p: Page) => p.at === 'video' || p.at === 'image'
+export const go = (page: Page) => set((s) => ({ page, from: !isMedia(page) ? null : isMedia(s.page) ? s.from : s.page }))
+/** From a clip or picture to where it was opened. */
+export const back = () => set((s) => ({ page: s.from ?? { at: s.page.at === 'image' ? 'images' : 'videos' }, from: null }))
 
 export async function joined(server: Server) {
   set({ servers: [...state.servers.filter((s) => s.id !== server.id), server] })
@@ -143,7 +159,7 @@ export async function leaveServer(id: string) {
   const { told } = await call<{ told: boolean }>('sign_out', { server: id })
   const servers = state.servers.filter((s) => s.id !== id)
   const { [id]: _, ...live } = state.live
-  set({ servers, live, server: servers[0]?.id ?? null, page: { at: 'home' } })
+  set({ servers, live, server: servers[0]?.id ?? null, page: { at: 'home' }, from: null })
   if (!told) note('The server couldn\'t be told. Remove this device in its account settings when it\'s back.', true)
 }
 
@@ -171,6 +187,7 @@ function heard(id: string, is: string, m?: Incoming) {
   if (is !== 'message' || !m) return
   switch (m.type) {
     case 'hello':
+      if (liveOf(state, id).status === 'offline') void refresh(id)
       setLive(id, { status: 'online', me: m.me ?? null, rooms: m.rooms ?? [], people: m.people ?? [], voice: m.voice ?? {} })
       return void catchUp(id)
     case 'rooms': return setLive(id, { rooms: m.rooms ?? [] })
@@ -260,16 +277,33 @@ export const isUnread = (l: Live, room: number) => (l.newest[room] ?? 0) > (l.re
 
 // ---- uploads -------------------------------------------------------------------------------------
 
+const mayUpload = (server: string) => {
+  const may = can(liveOf(state, server).me, 'upload')
+  if (!may) note('You can\'t upload here. Ask an administrator for permission.', true)
+  return may
+}
+/** What was copied: files, which only the app can tell, or else a picture of no file. */
+export async function pasted(server: string, room: number, copied: File) {
+  if (!mayUpload(server)) return
+  try {
+    const files = await host.pasteFiles()
+    if (files.length) return addFiles(server, files, room)
+    const title = `Picture, ${new Date().toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
+    addFiles(server, (await host.pastePicture(copied)).map((f) => ({ ...f, title })), room)
+  } catch (e) { complain(e) }
+}
+
 let sendKey = 0
-export function addFiles(server: string, files: Picked[]) {
+export function addFiles(server: string, files: Picked[], room: number | null = null) {
+  if (room !== null && files.length && !mayUpload(server)) return
   const good = files.filter((f) => f.kind)
   if (good.length < files.length) note('Fireshare takes MP4, MOV, WebM, JPG, PNG, WebP, GIF and AVIF files. The others were left out.', true)
   if (!good.length) return
   const added: Sending[] = good.map((f) => ({
-    key: ++sendKey, id: null, server, file: f.file, name: f.name, size: f.size, kind: f.kind, postTo: null, sent: 0, began: 0, state: 'draft',
-    details: { title: f.name.replace(/\.[^.]+$/, ''), tag_ids: [] },
+    key: ++sendKey, id: null, server, file: f.file, name: f.name, size: f.size, kind: f.kind, postTo: room, inRoom: room !== null, sent: 0, began: 0, state: 'draft',
+    details: { title: f.title ?? f.name.replace(/\.[^.]+$/, ''), tag_ids: [] },
   }))
-  set({ sending: [...state.sending, ...added], page: { at: 'upload' } })
+  set({ sending: [...state.sending, ...added], ...(room === null && { page: { at: 'upload' }, from: null }) })
 }
 export const changeSending = (key: number, c: Partial<Sending>) => set({ sending: state.sending.map((s) => (s.key === key ? { ...s, ...c } : s)) })
 
@@ -295,7 +329,16 @@ function uploadNews(e: { id: number; is: string; sent?: number; error?: Failure 
   const s = state.sending.find((x) => x.id === e.id)
   if (!s) return void setTimeout(() => { if (state.sending.some((x) => x.id === e.id)) uploadNews(e) }, 100)
   if (e.is === 'going' && s.state !== 'done') changeSending(s.key, { state: 'going', sent: e.sent ?? 0, began: s.began || Date.now() })
-  if (e.is === 'failed') changeSending(s.key, { state: 'failed', error: e.error?.text })
+  if (e.is === 'failed') {
+    const { detail, text } = e.error ?? {}
+    // The server has this video already, and says which it is: as good as a new one to post.
+    if (s.postTo && s.kind === 'video' && detail?.error === 'duplicate' && typeof detail.video_id === 'string') {
+      changeSending(s.key, { state: 'done', sent: s.size })
+      note('That video was on the server already, so that one is posted.')
+      return void post(s.key, detail.video_id)
+    }
+    changeSending(s.key, { state: 'failed', error: typeof detail?.message === 'string' ? detail.message : text })
+  }
   if (e.is === 'done') {
     changeSending(s.key, { state: 'done', sent: s.size })
     if (s.postTo) void postWhenReady(s.key)
@@ -303,27 +346,56 @@ function uploadNews(e: { id: number; is: string; sent?: number; error?: Failure 
 }
 
 const known = new Map<number, Set<string>>()
-async function mineOf(s: Sending): Promise<Set<string>> {
+/** What was posted from here, so that two files that arrive together aren't taken for each other. */
+const posted = new Set<string>()
+type Mine = { id: string; title: string }
+async function listMine(s: Sending): Promise<Mine[]> {
   const me = liveOf(state, s.server).me?.username
-  const list = s.kind === 'video'
-    ? (await ask<{ videos: { video_id: string; uploader: { username: string } | null }[] }>(s.server, `/api/users/${me}/videos`)).videos.map((v) => v.video_id)
-    : (await ask<{ images: { image_id: string }[] }>(s.server, `/api/users/${me}/images`)).images.map((v) => v.image_id)
-  return new Set(list)
+  return s.kind === 'video'
+    ? (await ask<{ videos: { video_id: string; info: { title: string } }[] }>(s.server, `/api/users/${me}/videos`)).videos.map((v) => ({ id: v.video_id, title: v.info.title }))
+    : (await ask<{ images: { image_id: string; info: { title: string } }[] }>(s.server, `/api/users/${me}/images`)).images.map((v) => ({ id: v.image_id, title: v.info.title }))
 }
-/** The server adds a new file to its library a little later. */
+const mineOf = async (s: Sending) => new Set((await listMine(s)).map((m) => m.id))
+const plain = (title = '') => title.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '') || title.trim()
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+function notPosted(key: number, why: string) {
+  changeSending(key, { error: why })
+  note(why, true)
+}
+
+/** The server adds a new file to its library a little later, and doesn't say as which. It is
+ *  the one that wasn't there before, by the title it was sent with. */
 async function postWhenReady(key: number) {
   const before = known.get(key)
   known.delete(key)
-  if (!before) return note('Uploaded, but it couldn\'t be posted. Post it from its page.', true)
+  if (!before) return notPosted(key, 'Uploaded, but it couldn\'t be posted. Post it from its page.')
   for (let i = 0; i < 60; i++) {
-    await new Promise((r) => setTimeout(r, 4000))
+    await wait(Math.min(4000, 1000 * (i + 1)))
     const s = state.sending.find((x) => x.key === key)
     if (!s?.postTo) return
-    const fresh = [...(await mineOf(s).catch(() => before))].filter((id) => !before.has(id))
-    if (fresh.length === 1) {
-      const error = await sendMessage(s.server, s.postTo, '', { media: { type: s.kind!, id: fresh[0] } })
-      return error ? note(error, true) : undefined
-    }
-    if (fresh.length > 1) return note('Several clips arrived at once, so none was posted by itself. Post yours from its page.', true)
+    // Named after its file, if the server came across it by itself first.
+    const names = [s.details.title, s.name.replace(/\.[^.]+$/, '')].map(plain).filter(Boolean)
+    const fresh = (await listMine(s).catch(() => [])).filter((m) => !before.has(m.id) && !posted.has(`${s.server}/${m.id}`) && names.includes(plain(m.title)))
+    if (fresh.length === 1) return post(key, fresh[0].id)
+    if (fresh.length > 1) return notPosted(key, 'Several files with that title arrived at once, so it wasn\'t posted. Post it from its page.')
   }
+  notPosted(key, 'Uploaded, but the server is still adding it. Post it from its page when it\'s there.')
 }
+
+async function post(key: number, id: string) {
+  const s = state.sending.find((x) => x.key === key)
+  if (!s?.postTo) return
+  posted.add(`${s.server}/${id}`)
+  // Its picture is made a little after it: without one, everyone in the room would see a gap.
+  for (let i = 0; i < 15 && !(await hasPicture(s, id)); i++) await wait(2000)
+  const error = await sendMessage(s.server, s.postTo, '', { media: { type: s.kind!, id } })
+  if (error) return notPosted(key, error)
+  if (s.inRoom) set({ sending: state.sending.filter((x) => x.key !== key) })
+}
+const hasPicture = (s: Sending, id: string) => new Promise<boolean>((done) => {
+  const image = new Image()
+  image.onload = () => done(true)
+  image.onerror = () => done(false)
+  image.src = thumb(s.server, { type: s.kind!, id })
+})

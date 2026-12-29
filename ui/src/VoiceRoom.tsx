@@ -1,10 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Icon } from './icons'
-import { PersonDialog, RoomDialog } from './Sidebar'
+import { usePersonMenu } from './PersonMenu'
+import { RoomDialog } from './Sidebar'
 import { SharePicker } from './SharePicker'
-import { can, isUnread, useLive } from './store'
+import { can, isUnread, useLive, useStore } from './store'
 import { Composer, MessageList } from './TextRoom'
-import type { InVoice } from './types'
 import { Avatar, Button, cx, Empty, IconButton } from './ui'
 import { deafen, join, leave, mute, setWatchVolume, stopSharing, unwatch, useVoice, watch } from './voice'
 
@@ -36,9 +36,12 @@ function SideChat({ server, room, name }: { server: string; room: number; name: 
 export function VoiceRoom({ server, room: id }: { server: string; room: number }) {
   const live = useLive(server)
   const v = useVoice()
-  const [about, setAbout] = useState<InVoice | null>(null)
+  const { on, menu } = usePersonMenu(server, id)
   const [editing, setEditing] = useState(false)
   const [chat, setChat] = useState(true)
+  // Files for the room are asked about in its chat.
+  const files = useStore((s) => s.sending.some((x) => x.inRoom && x.server === server && x.postTo === id && x.state === 'draft'))
+  useEffect(() => { if (files) setChat(true) }, [files])
   const room = live.rooms.find((r) => r.id === id)
   const people = live.voice[id] ?? []
   const here = v.server === server && v.room === id && v.state !== 'off'
@@ -63,9 +66,10 @@ export function VoiceRoom({ server, room: id }: { server: string; room: number }
         <div id="watch-spot">{state === 'waiting' && <div className="loading" />}</div>
         <div className="below">
           <label className="slider"><Icon name="speaker" />Shared sound<input type="range" min={0} max={1} step={0.05} value={v.watchVolume} onChange={(e) => setWatchVolume(+e.target.value)} /></label>
-          <div className="faces">{people.map((p) => <span key={p.user} className={cx('chip', v.speaking.includes(p.user) && 'speaking')}><Avatar server={server} who={faceOf(p.user)} size={24} />{nameOf(p.user)}{p.muted && <Icon name="micOff" size={14} />}</span>)}</div>
+          <div className="faces">{people.map((p) => <span key={p.user} {...on(p.user)} className={cx('chip', v.speaking.includes(p.user) && 'speaking')}><Avatar server={server} who={faceOf(p.user)} size={24} />{nameOf(p.user)}{p.muted && <Icon name="micOff" size={14} />}</span>)}</div>
           <Controls server={server} />
         </div>
+        {menu}
       </main>
       {chat && <SideChat server={server} room={id} name={room.name} />}
       </>
@@ -85,8 +89,8 @@ export function VoiceRoom({ server, room: id }: { server: string; room: number }
           {people.map((p) => {
             const me = p.user === live.me?.id
             return (
-              <div key={p.user} className={cx('tile', here && v.speaking.includes(p.user) && 'speaking')}>
-                <button type="button" className="tile-face" aria-label={nameOf(p.user)} onClick={() => setAbout(p)}><Avatar server={server} who={faceOf(p.user)} size={96} /></button>
+              <div key={p.user} {...on(p.user)} className={cx('tile', here && v.speaking.includes(p.user) && 'speaking')}>
+                <Avatar server={server} who={faceOf(p.user)} size={96} />
                 {p.sharing && <b className="live">LIVE</b>}
                 {p.sharing && !me && here && v.state === 'on' && <Button look="main" icon="eye" className="watch-button" onClick={() => void watch(p.user)}>Watch</Button>}
                 {me && v.sharing && <p className="yours">{v.sharing.state === 'live' ? `You're sharing in ${v.sharing.height}p${v.sharing.kbps ? `, ${(v.sharing.kbps / 1000).toFixed(1)} Mbps` : ''}${v.sharing.encoder ? `, encoded by ${v.sharing.encoder}` : ''}` : 'Starting to share…'}</p>}
@@ -97,7 +101,7 @@ export function VoiceRoom({ server, room: id }: { server: string; room: number }
         </div>
       ) : <Empty icon="speaker" title={here ? 'Joining…' : 'Nobody is here'}>{!here && 'Join, and your friends see you\'re in.'}</Empty>}
       {here ? <Controls server={server} /> : <div className="controls"><Button look="main" icon="speaker" onClick={() => void join(server, id)}>Join voice</Button></div>}
-      {about && <PersonDialog server={server} room={id} person={about} onClose={() => setAbout(null)} />}
+      {menu}
       {editing && <RoomDialog server={server} room={room} kind="voice" onClose={() => setEditing(false)} />}
     </main>
     {chat && <SideChat server={server} room={id} name={room.name} />}

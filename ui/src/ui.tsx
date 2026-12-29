@@ -1,5 +1,5 @@
 // The pieces screens are made of.
-import { type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { media } from './bridge'
 import { Icon } from './icons'
 
@@ -37,6 +37,8 @@ export function Select<T extends string | number>({ value, options, onChange, la
   return (
     <span className="select">
       <select id={id} aria-label={label} disabled={disabled} value={value} onChange={(e) => onChange(options[e.target.selectedIndex].value)}>
+        {/* What shows while the list is closed, so that a long name ends in dots. */}
+        <button type="button"><span>{options.find((o) => o.value === value)?.name}</span></button>
         {options.map((o) => <option key={o.value} value={o.value}>{o.name}</option>)}
       </select>
       <Icon name="down" size={16} />
@@ -63,7 +65,11 @@ export function Tabs<T extends string>({ value, options, onChange, boxed }: { va
 
 export function Modal({ title, about, onClose, children, wide }: { title: string; about?: ReactNode; onClose: () => void; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => { if (!ref.current?.open) ref.current?.showModal() }, [])
+  useEffect(() => {
+    if (!ref.current?.open) ref.current?.showModal()
+    // autoFocus asks before the dialog shows, which does nothing, and then Close gets it.
+    ref.current?.querySelector<HTMLElement>('[data-first]')?.focus()
+  }, [])
   return (
     <dialog ref={ref} className={cx('modal', wide && 'wide')} aria-label={title} onClose={onClose} onMouseDown={(e) => { if (e.target === ref.current) ref.current?.close() }}>
       <div className="modal-in">
@@ -72,6 +78,35 @@ export function Modal({ title, about, onClose, children, wide }: { title: string
         {children}
       </div>
     </dialog>
+  )
+}
+
+/** What can be done with something that was right-clicked, beside where that was. */
+export function ContextMenu({ at, label, onClose, children }: { at: { x: number; y: number }; label: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const menu = ref.current!
+    if (!menu.matches(':popover-open')) menu.showPopover()
+    const { width, height } = menu.getBoundingClientRect()
+    menu.style.left = `${Math.max(8, Math.min(at.x, innerWidth - width - 8))}px`
+    menu.style.top = `${Math.max(8, Math.min(at.y, innerHeight - height - 8))}px`
+    menu.focus()
+  }, [])
+  // A click in the voice frame, or in another program, isn't seen here otherwise.
+  useEffect(() => { window.addEventListener('blur', onClose); return () => window.removeEventListener('blur', onClose) }, [onClose])
+  return (
+    <div ref={ref} popover="auto" role="menu" tabIndex={-1} aria-label={label} className="context-menu" onContextMenu={(e) => { e.preventDefault(); e.stopPropagation() }}
+      onToggle={(e) => { if (e.newState === 'closed') onClose() }}
+      onKeyDown={(e) => {
+        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+        e.preventDefault()
+        const all = [...ref.current!.querySelectorAll<HTMLElement>('button, input')]
+        const now = all.indexOf(document.activeElement as HTMLElement)
+        all[e.key === 'ArrowDown' ? (now + 1) % all.length : now <= 0 ? all.length - 1 : now - 1]?.focus()
+      }}>
+      <h2>{label}</h2>
+      {children}
+    </div>
   )
 }
 
@@ -101,8 +136,8 @@ export function Avatar({ server, who, size = 36, online, speaking }: { server: s
   )
 }
 
-export const ServerIcon = ({ name, size = 46 }: { name: string; size?: number }) => (
-  <span className="server-icon" style={{ width: size, height: size, fontSize: size * 0.35 }}>{initials(name)}</span>
+export const ServerIcon = ({ name, picture, size = 46 }: { name: string; picture?: string | null; size?: number }) => (
+  <span className={cx('server-icon', picture && 'picture')} style={{ width: size, height: size, fontSize: size * 0.35 }}>{picture ? <img src={picture} alt="" draggable={false} /> : initials(name)}</span>
 )
 
 /** A server may write its own address in front of a path. It is only ever asked itself. */

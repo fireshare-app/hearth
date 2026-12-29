@@ -102,6 +102,17 @@ async fn an_endless_or_odd_answer_ends() {
 }
 
 #[tokio::test]
+async fn a_servers_picture_is_a_picture() {
+    let long = format!("data:image/webp;base64,{}", "A".repeat(200_000));
+    for (said, kept) in [("data:image/webp;base64,UklGRg==", true), ("data:image/svg+xml;base64,PHN2Zz4=", false), ("https://elsewhere.example/a.webp", false),
+                         ("data:image/webp;base64,", false), ("data:image/webp;base64,AA')", false), (long.as_str(), false)] {
+        let body = format!(r#"{{"fireshare":true,"api":1,"name":"x","rooms":true,"voice":true,"picture":"{said}"}}"#);
+        let (a, _) = server(move |_| answer("200 OK", "content-type: application/json\r\n", &body)).await;
+        assert_eq!(Api::new(a).unwrap().info().await.unwrap().picture.is_some(), kept, "{}", &said[..said.len().min(40)]);
+    }
+}
+
+#[tokio::test]
 async fn the_rooms_end_when_the_server_says_so() {
     for (status, event) in [("401 Unauthorized", Event::SignedOut), ("403 Forbidden", Event::NoRooms)] {
         let (a, seen) = server(move |_| answer(status, "", "")).await;

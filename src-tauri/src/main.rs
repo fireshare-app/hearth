@@ -6,6 +6,7 @@
 //!   an address of its own that Tauri takes for another site, so it can call nothing.
 //! - Pictures and videos from servers, at fsmedia:, which are never documents.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod clipboard;
 mod keys;
 mod protocols;
 mod windows;
@@ -14,7 +15,7 @@ use fireshare_core::app::App;
 use fireshare_core::share::Places;
 use fireshare_core::store::SystemSecrets;
 use fireshare_core::{Error, address};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt as _;
@@ -47,6 +48,19 @@ async fn pick_files(app: AppHandle, core: State<'_, Core>) -> Result<Value, Erro
     });
     let picked = tauri::async_runtime::spawn_blocking(move || rx.recv().ok().flatten()).await.ok().flatten().unwrap_or_default();
     Ok(core.add_files(picked.into_iter().filter_map(|f| f.into_path().ok())))
+}
+
+/// The files that were copied, when someone pastes. As with picked ones, no path is told.
+#[tauri::command]
+fn paste_files(core: State<'_, Core>) -> Value {
+    core.add_files(clipboard::files())
+}
+
+/// A picture that was copied and is no file, a screenshot say, as the bytes of a PNG.
+#[tauri::command]
+fn paste_picture(core: State<'_, Core>, request: tauri::ipc::Request<'_>) -> Result<Value, Error> {
+    let tauri::ipc::InvokeBody::Raw(png) = request.body() else { return Err(Error::new("args", "That isn't a picture.")) };
+    core.add_picture(png)
 }
 
 /// Links are for the browser, and only those a browser opens.
@@ -105,7 +119,7 @@ fn main() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--quiet"])))
         .register_asynchronous_uri_scheme_protocol("fsmedia", protocols::media)
         .register_uri_scheme_protocol("fsvoice", |_, request| protocols::voice(&request))
-        .invoke_handler(tauri::generate_handler![call, pick_files, open_link, take_link, in_voice, stop_sharing])
+        .invoke_handler(tauri::generate_handler![call, pick_files, paste_files, paste_picture, open_link, take_link, in_voice, stop_sharing])
         .setup(|app| {
             let handle = app.handle().clone();
             let emit = {
@@ -141,9 +155,4 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("Fireshare could not start");
     app.run(|_, _| {});
-}
-
-/// Files dropped on the window.
-fn dropped(core: &Core, app: &AppHandle, paths: Vec<std::path::PathBuf>) {
-    let _ = app.emit_to("main", "files", json!(core.add_files(paths)));
 }

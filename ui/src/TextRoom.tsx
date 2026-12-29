@@ -2,8 +2,9 @@ import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState 
 import { host } from './bridge'
 import { Icon } from './icons'
 import { ClipPicker, MediaCard } from './MediaCard'
+import { PostFiles } from './PostFiles'
 import { RoomDialog } from './Sidebar'
-import { can, complain, go, isUnread, loadOlder, loadTalk, markRead, note, sendMessage, tell, useLive } from './store'
+import { addFiles, can, complain, go, isUnread, loadOlder, loadTalk, markRead, note, pasted, sendMessage, tell, useLive } from './store'
 import type { Attached, Message, Person } from './types'
 import { Avatar, Button, clock, colorOf, Confirm, cx, Empty, IconButton, Loading, Modal, Select } from './ui'
 
@@ -78,12 +79,13 @@ export function MessageList({ server, room, onReply, small }: { server: string; 
       older.current = null
     } else if (atEnd.current) b.scrollTop = b.scrollHeight
   }, [talk])
-  // Pictures come in later and make the list longer.
+  // Pictures come in later and make the list longer, and what is below it makes it shorter.
   useEffect(() => {
     const inner = box.current?.firstElementChild
     if (!inner) return
     const o = new ResizeObserver(() => { if (atEnd.current && box.current) box.current.scrollTop = box.current.scrollHeight })
     o.observe(inner)
+    o.observe(box.current!)
     return () => o.disconnect()
   }, [!!talk])
   useEffect(() => {
@@ -163,6 +165,20 @@ export function Composer({ server, room, name, reply, onReplied }: { server: str
   const box = useRef<HTMLTextAreaElement>(null)
   useEffect(() => { if (reply) box.current?.focus() }, [reply])
   const held = live.me?.restriction
+  useEffect(() => {
+    if (held) return
+    const paste = (e: ClipboardEvent) => {
+      const file = e.clipboardData?.files[0]
+      // Cells of a spreadsheet, say, come as words and also as a picture of them: the words are meant.
+      if (!file || e.clipboardData?.getData('text/plain') || document.querySelector('dialog[open]')) return
+      // Another box that is being written in, such as an edit, isn't for files.
+      if (e.target !== box.current && (e.target as Element).closest?.('input, textarea')) return
+      e.preventDefault()
+      void pasted(server, room, file)
+    }
+    window.addEventListener('paste', paste)
+    return () => window.removeEventListener('paste', paste)
+  }, [server, room, !held])
   const send = async () => {
     const words = text.trim()
     if (!words && !clip) return
@@ -178,7 +194,10 @@ export function Composer({ server, room, name, reply, onReplied }: { server: str
     }
   }
   if (held) return <div className="composer held">{held.kind === 'ban' ? 'You\'re banned from chat here.' : 'You\'re timed out, and can read but not write.'}</div>
+  const upload = () => { setPicking(false); host.pickFiles().then((f) => addFiles(server, f, room), complain) }
   return (
+    <>
+    <PostFiles server={server} room={room} name={name} />
     <div className="composer">
       {reply && <p className="replying"><Icon name="reply" size={14} />Replying to <b>{reply.name}</b><IconButton icon="close" size={14} label="Don't reply" onClick={onReplied} /></p>}
       {clip && <div className="with"><MediaCard server={server} media={clip} /><IconButton icon="close" label="Take off" onClick={() => setClip(null)} /></div>}
@@ -195,8 +214,9 @@ export function Composer({ server, room, name, reply, onReplied }: { server: str
           }} />
         <IconButton icon="send" label="Send" className="go" disabled={(!text.trim() && !clip) || live.status !== 'online'} onClick={() => void send()} />
       </div>
-      {picking && <ClipPicker server={server} onClose={() => setPicking(false)} onPick={(m) => { setClip(m); setPicking(false); box.current?.focus() }} />}
+      {picking && <ClipPicker server={server} onUpload={can(live.me, 'upload') ? upload : undefined} onClose={() => setPicking(false)} onPick={(m) => { setClip(m); setPicking(false); box.current?.focus() }} />}
     </div>
+    </>
   )
 }
 

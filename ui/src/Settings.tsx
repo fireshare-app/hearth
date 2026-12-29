@@ -1,20 +1,22 @@
-import { type ReactNode, useEffect, useState } from 'react'
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
+import { failure } from './bridge'
 import { Icon } from './icons'
-import { ask, can, complain, go, leaveServer, note, saveSettings, type SettingsTab, useLive, useStore } from './store'
-import { Button, Check, Confirm, cx, day, Field, Loading, Select, useLoad } from './ui'
+import { ask, can, complain, go, leaveServer, note, refresh, saveSettings, type SettingsTab, useLive, useStore } from './store'
+import { Button, Check, Confirm, cx, day, Field, Loading, Select, ServerIcon, TextField, useLoad } from './ui'
 import { askDevices, soundChanged, soundOf, testMic, useVoice } from './voice'
 
 export function SettingsPage({ server, tab }: { server: string; tab: SettingsTab }) {
   const { me, status } = useLive(server)
   const tabs: { value: SettingsTab; name: string }[] = [
     { value: 'voice', name: 'Voice and sound' }, { value: 'devices', name: 'Signed-in devices' }, { value: 'app', name: 'The app' },
+    ...(me?.admin ? [{ value: 'server' as const, name: 'This server' }] : []),
     ...(can(me, 'manage_rooms') && status !== 'no_rooms' ? [{ value: 'rooms' as const, name: 'Rooms on this server' }] : []),
   ]
   return (
     <>
       <nav className="settings-nav" aria-label="Settings"><h2>Settings</h2>{tabs.map((t) => <button key={t.value} type="button" aria-current={t.value === tab || undefined} onClick={() => go({ at: 'settings', tab: t.value })}>{t.name}</button>)}</nav>
       <main className="page"><div className="scroll pad settings">
-        {tab === 'voice' ? <VoiceTab /> : tab === 'devices' ? <Devices server={server} /> : tab === 'app' ? <AppTab server={server} /> : <RoomsTab server={server} />}
+        {tab === 'voice' ? <VoiceTab /> : tab === 'devices' ? <Devices server={server} /> : tab === 'app' ? <AppTab server={server} /> : tab === 'server' ? <ServerTab key={server} server={server} /> : <RoomsTab server={server} />}
       </div></main>
     </>
   )
@@ -77,6 +79,11 @@ function VoiceTab() {
         <Check title="Cancel echo" hint="For when you use speakers instead of a headset" on={sound.echo} onChange={(echo) => void put({ echo })} />
         <Check title="Even out your volume" hint="Brings you up when you're quiet and down when you shout" on={sound.gain} onChange={(gain) => void put({ gain })} />
       </div>
+      <h3>Sounds</h3>
+      <div className="card list">
+        <Check title="New messages" hint="Unless you're looking at the room" on={settings.message_sounds !== false} onChange={(on) => void saveSettings({ message_sounds: on })} />
+        <Check title="Joining and leaving voice" hint="You, and others in the room you're in" on={settings.voice_sounds !== false} onChange={(on) => void saveSettings({ voice_sounds: on })} />
+      </div>
     </>
   )
 }
@@ -113,6 +120,83 @@ function AppTab({ server }: { server: string }) {
       <h3>{here?.name}</h3>
       <div className="card list"><div className="row line-item"><span><b>Signed in as {here?.username}</b><small>{here?.shown}</small></span><Button look="danger" onClick={() => setLeaving(true)}>Sign out</Button></div></div>
       {leaving && <Confirm title={`Sign out of ${here?.name}?`} text="It's taken off this PC. Your account and everything in it stay on the server." yes="Sign out" onClose={() => setLeaving(false)} onYes={() => leaveServer(server).catch(complain)} />}
+    </>
+  )
+}
+
+type Named = { picture?: string | null; name: string; shown: string; default: string; locked: boolean }
+
+/** A picture made square and small, as the server keeps it, so that only that is sent. */
+async function small(file: File): Promise<string> {
+  const from = await createImageBitmap(file)
+  const side = Math.min(from.width, from.height)
+  const size = Math.min(side, 320)
+  const canvas = Object.assign(document.createElement('canvas'), { width: size, height: size })
+  const draw = canvas.getContext('2d')!
+  draw.imageSmoothingQuality = 'high'
+  draw.drawImage(from, (from.width - side) / 2, (from.height - side) / 2, side, side, 0, 0, size, size)
+  from.close()
+  return canvas.toDataURL('image/png').split(',')[1]
+}
+
+function ServerPicture({ server, name, picture, onChange }: { server: string; name: string; picture: string | null; onChange: (picture: string | null) => void }) {
+  const chooser = useRef<HTMLInputElement>(null)
+  const [busy, setBusy] = useState(false)
+  const put = async (file: File | null) => {
+    setBusy(true)
+    try {
+      const body = file && { picture: await small(file).catch(() => { throw 'That file isn\'t a picture Fireshare can read.' }) }
+      const now = await ask<{ picture: string | null }>(server, '/api/app/server-picture', body ? { method: 'PUT', body } : { method: 'DELETE' })
+      onChange(now.picture)
+      await refresh(server)
+      note('Saved.')
+    } catch (e) { complain(e) } finally { setBusy(false) }
+  }
+  return (
+    <div className="server-picture">
+      <ServerIcon name={name} picture={picture} size={72} />
+      <div>
+        <b>Server picture</b>
+        <small>What everyone sees in the app. The website doesn't change.</small>
+        <div className="row">
+          <Button busy={busy} onClick={() => chooser.current?.click()}>{picture ? 'Change picture' : 'Choose a picture'}</Button>
+          {picture && <Button look="quiet" disabled={busy} onClick={() => void put(null)}>Remove</Button>}
+        </div>
+      </div>
+      <input ref={chooser} type="file" hidden accept="image/png,image/jpeg,image/webp,image/gif,image/avif" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void put(file) }} />
+    </div>
+  )
+}
+
+function ServerTab({ server }: { server: string }) {
+  const [name, setName] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const { data, error: failed, reload, setData } = useLoad(() => ask<Named>(server, '/api/app/server-name').catch((e) => {
+    // Only administrators get here, so one that refuses doesn't know the question yet.
+    throw ['refused', 'gone'].includes(failure(e).code) ? { text: 'Update Fireshare on this server to change its name here.' } : e
+  }), [server])
+  if (!data) return <Loading error={failed} retry={reload} />
+  const typed = name ?? data.name
+  const save = async (e: FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    try {
+      setData(await ask<Named>(server, '/api/app/server-name', { method: 'PUT', body: { name: typed } }))
+      setName(null)
+      await refresh(server)
+      note('Saved.')
+    } catch (e) { setError(failure(e).text) } finally { setBusy(false) }
+  }
+  return (
+    <>
+      <h1>This server</h1>
+      {data.picture !== undefined && <ServerPicture server={server} name={data.shown} picture={data.picture} onChange={(picture) => setData({ ...data, picture })} />}
+      <form className="stack" onSubmit={save}>
+        <TextField label="Server name" maxLength={48} placeholder={data.default} disabled={data.locked} value={typed} error={error} onChange={(e) => { setName(e.target.value); setError(null) }}
+          hint={data.locked ? 'Set in the server\'s own configuration.' : `What everyone sees in the app. The website doesn't change. Leave it empty to use "${data.default}".`} />
+        <div className="row"><Button look="main" type="submit" busy={busy} disabled={data.locked || typed.trim() === data.name}>Save</Button></div>
+      </form>
     </>
   )
 }

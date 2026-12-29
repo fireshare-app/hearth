@@ -17,6 +17,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// More than any screen's picture takes.
+const MOST_PASTED: usize = 100 * 1024 * 1024;
+
 pub type Emit = Arc<dyn Fn(&str, Value) + Send + Sync>;
 
 pub struct App {
@@ -35,6 +38,11 @@ pub struct App {
     settings: Mutex<Value>,
     count: AtomicU64,
     emit: Emit,
+}
+
+/// Where pasted pictures wait to be sent.
+fn pasted(places: &Places) -> PathBuf {
+    places.data.join("pasted")
 }
 
 fn args<T: DeserializeOwned>(v: Value) -> Result<T> {
@@ -61,6 +69,8 @@ struct ShareTo { server: String, room: u64, source: Source, sound: Sound, height
 impl App {
     pub fn new(data: &Path, device: &str, secrets: Box<dyn Secrets>, places: Places, emit: Emit) -> Arc<App> {
         let settings = std::fs::read(data.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+        // What was pasted the last time and never sent.
+        let _ = std::fs::remove_dir_all(pasted(&places));
         Arc::new(App {
             data: data.into(), device: device.into(), servers: Servers::open(&data.join("servers.json"), secrets),
             apis: Default::default(), rooms: Default::default(), files: Default::default(), uploads: Default::default(),
@@ -72,6 +82,12 @@ impl App {
     pub async fn call(self: &Arc<Self>, what: &str, a: Value) -> Result<Value> {
         match what {
             "servers" => Ok(self.servers.list().iter().map(|s| self.about(s)).collect()),
+            // Its name or picture may have changed since it was signed in to.
+            "server_refresh" => {
+                let a: OnServer = args(a)?;
+                let info = self.api(&a.server)?.info().await?;
+                Ok(self.about(&self.servers.looks(&a.server, &info.name, info.picture)?))
+            }
             "look" => self.look(a["text"].as_str().unwrap_or_default()).await,
             "sign_in" => {
                 let a: Login = args(a)?;
@@ -130,7 +146,7 @@ impl App {
                 let _one = self.fetching.lock().await;
                 if !self.share.places().ready() {
                     let (emit, size) = (self.emit.clone(), runtime::download_size());
-                    runtime::download(&self.data, move |have| emit("share_setup", json!({"have": have, "size": size}))).await?;
+                    self.share.places().set_up(move |have| emit("share_setup", json!({"have": have, "size": size}))).await?;
                 }
                 Ok(Value::Null)
             }
@@ -152,7 +168,7 @@ impl App {
     }
 
     fn about(&self, s: &Server) -> Value {
-        json!({"id": s.id, "name": s.name, "username": s.username, "shown": s.address.shown(), "origin": s.address.origin(),
+        json!({"id": s.id, "name": s.name, "picture": s.picture, "username": s.username, "shown": s.address.shown(), "origin": s.address.origin(),
                "encrypted": s.address.is_encrypted(), "signed_in": self.servers.token(&s.id).is_ok()})
     }
 
@@ -272,6 +288,20 @@ impl App {
         }).collect()
     }
 
+    /// A picture that was copied and is no file. It is made one until it is sent.
+    pub fn add_picture(&self, png: &[u8]) -> Result<Value> {
+        if !png.starts_with(b"\x89PNG\r\n\x1a\n") || png.len() > MOST_PASTED {
+            return Err(Error::new("file", "That can't be pasted here. Save it as a file, and drop that on the window."));
+        }
+        let failed = |_| Error::new("disk", "The picture could not be saved. Check that there is room on the disk.");
+        let folder = pasted(self.share.places());
+        std::fs::create_dir_all(&folder).map_err(failed)?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+        let file = folder.join(format!("pasted-{now}.png"));
+        std::fs::write(&file, png).map_err(failed)?;
+        Ok(self.add_files([file]))
+    }
+
     fn upload(self: &Arc<Self>, a: Upload) -> Result<Value> {
         let path = self.files.lock().unwrap().get(&a.file).cloned().ok_or_else(|| Error::new("file", "Choose that file again."))?;
         let (api, token) = self.known(&a.server)?;
@@ -293,7 +323,12 @@ impl App {
             (app.emit)("upload", json!({"id": id, "is": "going", "sent": 0}));
             let result = upload::send(&api, &token, &path, &a.details, progress).await;
             let said = match app.watched(&a.server, &token, result) {
-                Ok(()) => json!({"id": id, "is": "done"}),
+                Ok(()) => {
+                    if path.starts_with(pasted(app.share.places())) {
+                        let _ = std::fs::remove_file(&path);
+                    }
+                    json!({"id": id, "is": "done"})
+                }
                 Err(e) => json!({"id": id, "is": "failed", "error": e}),
             };
             app.uploads.lock().unwrap().remove(&id);
@@ -382,4 +417,34 @@ impl App {
 fn bitrate(height: u32, fps: u32) -> u32 {
     let base = match height { 0..=720 => 3000, 721..=1080 => 6000, _ => 10000 };
     if fps > 30 { base * 3 / 2 } else { base }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct NoSecrets;
+    impl Secrets for NoSecrets {
+        fn get(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn set(&self, _: &str, _: &str) -> Result<()> {
+            Ok(())
+        }
+        fn remove(&self, _: &str) {}
+    }
+
+    #[test]
+    fn a_pasted_picture_is_a_file_until_the_next_start() {
+        let data = std::env::temp_dir().join(format!("fireshare-paste-{:x}", rand::random::<u64>()));
+        let start = || App::new(&data, "Test", Box::new(NoSecrets), Places { helper: PathBuf::new(), data: data.clone(), obs: None }, Arc::new(|_: &str, _: Value| ()));
+        let app = start();
+        assert_eq!(app.add_picture(b"GIF89a").unwrap_err().code, "file");
+        let made = app.add_picture(b"\x89PNG\r\n\x1a\nrest").unwrap();
+        assert_eq!((made[0]["kind"].as_str(), made[0]["size"].as_u64()), (Some("image"), Some(12)));
+        assert_eq!(std::fs::read_dir(data.join("pasted")).unwrap().count(), 1);
+        start();
+        assert!(!data.join("pasted").exists());
+        let _ = std::fs::remove_dir_all(&data);
+    }
 }

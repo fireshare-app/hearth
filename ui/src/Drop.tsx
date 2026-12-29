@@ -1,0 +1,55 @@
+// Files dragged over the window from outside: where letting go would put them, and that.
+import { useEffect, useState } from 'react'
+import { listen, type Picked } from './bridge'
+import { addFiles, can, get, go, liveOf, note } from './store'
+import { cx } from './ui'
+
+type Point = [number, number]
+type Box = { left: number; top: number; width: number; height: number }
+/** A room to post in, or null for the upload page. `no` is why it can't be. */
+type Place = { room: number | null; words: string; no: string | null; box: Box; big: boolean }
+
+const boxOf = (e: Element): Box => { const { left, top, width, height } = e.getBoundingClientRect(); return { left, top, width, height } }
+
+/** Windows counts in the screen's own pixels, and a page in its own. */
+function placeAt([x, y]: Point): Place | null {
+  const { server, page, adding } = get()
+  const live = liveOf(get(), server)
+  const side = document.querySelector('.sidebar')?.getBoundingClientRect()
+  if (!server || adding || !live.me || !side) return null
+  const at = document.elementFromPoint(x / devicePixelRatio, y / devicePixelRatio)
+  const row = at?.closest<HTMLElement>('.sidebar [data-room]')
+  const library = at?.closest('.library')
+  const id = row ? Number(row.dataset.room) : !library && 'room' in page ? page.room : null
+  const room = live.rooms.find((r) => r.id === id)
+  const words = room ? `Post in ${room.kind === 'text' ? '#' : ''}${room.name}` : 'Upload to the library'
+  const no = !can(live.me, 'upload') ? 'You can\'t upload here. Ask an administrator for permission.' : room && live.me.restriction ? 'You can\'t post in rooms right now.' : null
+  const small = row?.querySelector('.item') ?? library
+  return {
+    room: room?.id ?? null, words, no, big: !small,
+    box: small ? boxOf(small) : { left: side.right, top: side.top, width: innerWidth - side.right, height: side.height },
+  }
+}
+
+function drop(files: Picked[], at: Point) {
+  const { server, page } = get()
+  const place = placeAt(at)
+  if (!server || !place) return
+  if (place.no) return note(place.no, true)
+  const room = liveOf(get(), server).rooms.find((r) => r.id === place.room)
+  if (room && files.some((f) => f.kind) && !('room' in page && page.room === room.id)) go({ at: room.kind, room: room.id })
+  addFiles(server, files, place.room)
+}
+
+export function DropHint() {
+  const [place, setPlace] = useState<Place | null>(null)
+  useEffect(() => {
+    const off = [
+      listen<Point | null>('dragging', (at) => setPlace(at && placeAt(at))),
+      listen<{ files: Picked[]; at: Point }>('files', ({ files, at }) => { setPlace(null); drop(files, at) }),
+    ]
+    return () => off.forEach((f) => f())
+  }, [])
+  if (!place) return null
+  return <div className={cx('drop-hint', place.big && 'big', place.no && 'no')} style={place.box}><b>{place.no ?? place.words}</b></div>
+}
