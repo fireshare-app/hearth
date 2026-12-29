@@ -2,6 +2,7 @@
 //! (src-tauri) passes these on; tests and the development bridge do too.
 use crate::address::{self, Address};
 use crate::api::{Api, SignIn};
+use crate::pictures::Pictures;
 use crate::rooms::{self, Rooms};
 use crate::share::{Places, Share};
 use crate::store::{Secrets, Server, Servers};
@@ -33,6 +34,7 @@ pub struct App {
     uploads: Mutex<HashMap<u64, tokio::task::AbortHandle>>,
     /// Uploads take turns, a file at a time.
     turn: Arc<tokio::sync::Semaphore>,
+    pictures: Pictures,
     share: Arc<Share>,
     fetching: tokio::sync::Mutex<()>,
     settings: Mutex<Value>,
@@ -71,8 +73,12 @@ impl App {
         let settings = std::fs::read(data.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
         // What was pasted the last time and never sent.
         let _ = std::fs::remove_dir_all(pasted(&places));
+        let servers = Servers::open(&data.join("servers.json"), secrets);
+        let pictures = places.data.join("pictures");
+        let (folder, known) = (pictures.clone(), servers.list().into_iter().map(|s| s.id).collect::<Vec<_>>());
+        std::thread::spawn(move || Pictures::tidy(&folder, &known));
         Arc::new(App {
-            data: data.into(), device: device.into(), servers: Servers::open(&data.join("servers.json"), secrets),
+            data: data.into(), device: device.into(), servers, pictures: Pictures::open(pictures),
             apis: Default::default(), rooms: Default::default(), files: Default::default(), uploads: Default::default(),
             turn: Arc::new(tokio::sync::Semaphore::new(1)), share: Arc::new(Share::new(places)), fetching: Default::default(),
             settings: Mutex::new(settings), count: AtomicU64::new(1), emit,
@@ -116,6 +122,7 @@ impl App {
                 // Gone here whatever the server says; told, so the token is worth nothing.
                 self.servers.remove(&a.server)?;
                 self.apis.lock().unwrap().remove(&a.server);
+                self.pictures.forget(&a.server);
                 let told = match (token, api) { (Ok(token), Ok(api)) => api.sign_out(&token).await.is_ok(), _ => true };
                 Ok(json!({"told": told}))
             }
@@ -219,6 +226,8 @@ impl App {
             let _ = tokio::time::timeout(Duration::from_secs(5), api.sign_out(&before)).await;
         }
         self.rooms.lock().unwrap().remove(&server.id);
+        // It may be someone else who signs in now.
+        self.pictures.forget(&server.id);
         self.apis.lock().unwrap().insert(server.id.clone(), api);
         Ok(json!({"server": self.about(&server)}))
     }
@@ -250,6 +259,7 @@ impl App {
     fn over(&self, id: &str, token: &str) {
         if self.servers.token(id).is_ok_and(|t| t == token) {
             self.servers.forget_token(id);
+            self.pictures.forget(id);
             self.rooms.lock().unwrap().remove(id);
             (self.emit)("signed_out", json!({"server": id}));
         }
@@ -405,11 +415,45 @@ impl App {
     }
 
     /// `where_` is "/<server>/<path on it>?<query>".
-    pub async fn media(&self, where_: &str, range: Option<&str>) -> Result<media::Media> {
+    pub async fn media(self: &Arc<Self>, where_: &str, range: Option<&str>) -> Result<media::Media> {
         let (id, path) = where_.trim_start_matches('/').split_once('/').ok_or_else(|| Error::new("path", "Which server?"))?;
         let (api, token) = self.known(id)?;
-        let result = media::get(&api, &token, &format!("/{path}"), range).await;
+        let path = format!("/{path}");
+        // A player asks for a part, and what it plays isn't kept.
+        if range.is_none() && let Some(kept) = self.pictures.get(id, &path) {
+            if kept.old && self.pictures.ask(id, &path) {
+                let (app, id, etag) = (self.clone(), id.to_string(), kept.etag);
+                tokio::spawn(async move {
+                    app.still_the_same(&api, &token, &id, &path, etag).await;
+                    app.pictures.asked(&id, &path);
+                });
+            }
+            return Ok(kept.media);
+        }
+        let result = media::get(&api, &token, &path, range).await;
+        if range.is_none() && let Ok(m) = &result && self.servers.token(id).is_ok_and(|t| t == token) {
+            self.pictures.keep(id, &path, m);
+        }
         self.watched(id, &token, result)
+    }
+
+    /// Asks about a picture that was kept a while ago. What comes of it is there the next time.
+    async fn still_the_same(&self, api: &Api, token: &str, id: &str, path: &str, etag: Option<String>) {
+        let result = self.watched(id, token, media::again(api, token, path, etag.as_deref()).await);
+        // Signed out meanwhile, or in as someone else.
+        if !self.servers.token(id).is_ok_and(|t| t == token) {
+            return;
+        }
+        match result {
+            Ok(media::Again::New(m)) => self.pictures.keep(id, path, &m),
+            Ok(media::Again::Same(keep)) => {
+                if let Some(kept) = self.pictures.get(id, path) {
+                    self.pictures.still(id, path, kept, keep);
+                }
+            }
+            Err(e) if ["gone", "refused", "type"].contains(&e.code) => self.pictures.drop_one(id, path),
+            Err(_) => {}
+        }
     }
 }
 
@@ -432,6 +476,56 @@ mod tests {
             Ok(())
         }
         fn remove(&self, _: &str) {}
+    }
+
+    struct Signed;
+    impl Secrets for Signed {
+        fn get(&self, _: &str) -> Option<String> {
+            Some("fsd_t".into())
+        }
+        fn set(&self, _: &str, _: &str) -> Result<()> {
+            Ok(())
+        }
+        fn remove(&self, _: &str) {}
+    }
+
+    #[tokio::test]
+    async fn a_picture_is_fetched_once() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = Address::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let asked = Arc::new(AtomicU64::new(0));
+        let count = asked.clone();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = listener.accept().await {
+                let mut buf = vec![0; 16 * 1024];
+                let n = s.read(&mut buf).await.unwrap_or(0);
+                count.fetch_add(1, Ordering::SeqCst);
+                let rule = if String::from_utf8_lossy(&buf[..n]).contains("/locked/") { "private, no-cache" } else { "no-cache" };
+                let _ = s.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: image/webp\r\ncache-control: {rule}\r\netag: \"1\"\r\ncontent-length: 3\r\nconnection: close\r\n\r\nabc").as_bytes()).await;
+                let _ = s.shutdown().await;
+            }
+        });
+        let data = std::env::temp_dir().join(format!("fireshare-kept-{:x}", rand::random::<u64>()));
+        let id = Servers::open(&data.join("servers.json"), Box::new(Signed)).add(address, "A", "sam", "fsd_t").unwrap().id;
+        let start = || App::new(&data, "Test", Box::new(Signed), Places { helper: PathBuf::new(), data: data.clone(), obs: None }, Arc::new(|_: &str, _: Value| ()));
+        let (kept, locked) = (format!("/{id}/_content/derived/x/thumbnail"), format!("/{id}/_content/locked/x"));
+        let app = start();
+        for _ in 0..3 {
+            assert_eq!(app.media(&kept, None).await.unwrap().body, b"abc");
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        // Also after the app was closed.
+        let app = { drop(app); start() };
+        assert_eq!(app.media(&kept, None).await.unwrap().body, b"abc");
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        for _ in 0..2 {
+            app.media(&locked, None).await.unwrap();
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 3);
+        app.call("sign_out", json!({"server": id})).await.unwrap();
+        assert!(!data.join("pictures").join(&id).exists());
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]

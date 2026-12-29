@@ -5,7 +5,7 @@ use crate::api::{self, Api};
 use crate::net;
 use crate::{Error, Result};
 use http::header::{self, HeaderMap, HeaderValue};
-use reqwest::{Method, Response};
+use reqwest::{Method, Response, StatusCode};
 use std::time::Duration;
 
 /// How much of a video goes in one answer. The player asks for the next part itself.
@@ -15,7 +15,7 @@ const MOST_PICTURE: usize = 64 * 1024 * 1024;
 const PLACES: [&str; 6] = ["/_content/", "/api/users/", "/api/video", "/api/image", "/api/game/", "/api/collections/"];
 
 /// The type as the page gets it, or None for one it doesn't. SVG is left out: it's a document.
-fn allowed(kind: &str) -> Option<&'static str> {
+pub(crate) fn allowed(kind: &str) -> Option<&'static str> {
     let kind = kind.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
     ["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif", "video/mp4", "video/webm", "video/quicktime", "video/x-m4v", "audio/mp4", "audio/mpeg"]
         .into_iter().find(|k| *k == kind)
@@ -25,6 +25,53 @@ pub struct Media {
     pub status: u16,
     pub headers: HeaderMap,
     pub body: Vec<u8>,
+    /// How long the server says it stays the same, for one that may be kept at all.
+    pub keep: Option<Duration>,
+}
+
+impl Media {
+    /// A picture that was kept. The page may use it again for a minute without asking here.
+    pub(crate) fn picture(kind: &'static str, body: Vec<u8>) -> Media {
+        let mut headers = safe(kind);
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=60"));
+        Media { status: 200, headers, body, keep: None }
+    }
+
+    pub(crate) fn kind(&self) -> Option<&'static str> {
+        self.headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).and_then(allowed)
+    }
+
+    pub(crate) fn etag(&self) -> Option<&str> {
+        self.headers.get(header::ETAG).and_then(|v| v.to_str().ok())
+    }
+}
+
+/// What came of asking whether a picture is still the same.
+pub enum Again {
+    Same(Option<Duration>),
+    New(Media),
+}
+
+/// What every answer to the page says of itself.
+fn safe(kind: &'static str) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
+    headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; sandbox"));
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers
+}
+
+/// Fireshare says "private" of what not everyone who is signed in may see.
+fn may_keep(headers: &HeaderMap) -> Option<Duration> {
+    let said = headers.get_all(header::CACHE_CONTROL).iter().filter_map(|v| v.to_str().ok()).collect::<Vec<_>>().join(",").to_ascii_lowercase();
+    let mut rules = said.split(',').map(str::trim);
+    if rules.clone().any(|r| r == "no-store" || r.starts_with("private")) {
+        return None;
+    }
+    let week = 7 * 24 * 60 * 60;
+    Some(Duration::from_secs(rules.find_map(|r| r.strip_prefix("max-age=")?.parse::<u64>().ok()).unwrap_or(0).min(week)))
 }
 
 /// The range a player asked for, cut to one part. None: this isn't one we pass on.
@@ -36,6 +83,18 @@ fn part_of(range: &str) -> Option<(u64, u64)> {
 }
 
 pub async fn get(api: &Api, token: &str, path_and_query: &str, range: Option<&str>) -> Result<Media> {
+    match fetch(api, token, path_and_query, range, None).await? {
+        Again::New(m) => Ok(m),
+        Again::Same(_) => Err(Error::new("server", "The server had a problem.")),
+    }
+}
+
+/// A picture that was kept, by the mark the server gave it.
+pub async fn again(api: &Api, token: &str, path_and_query: &str, etag: Option<&str>) -> Result<Again> {
+    fetch(api, token, path_and_query, None, etag).await
+}
+
+async fn fetch(api: &Api, token: &str, path_and_query: &str, range: Option<&str>, etag: Option<&str>) -> Result<Again> {
     let (path, query) = path_and_query.split_once('?').unwrap_or((path_and_query, ""));
     if !PLACES.iter().any(|p| path.starts_with(p)) || query.contains('#') || query.len() > 1000 {
         return Err(Error::new("path", "That isn't a picture or a video."));
@@ -51,7 +110,14 @@ pub async fn get(api: &Api, token: &str, path_and_query: &str, range: Option<&st
     if let Some(r) = &range_header {
         request = request.header(header::RANGE, r);
     }
+    if let Some(etag) = etag {
+        request = request.header(header::IF_NONE_MATCH, etag);
+    }
     let mut response = request.send().await.map_err(net::failed)?;
+    let keep = may_keep(response.headers());
+    if etag.is_some() && response.status() == StatusCode::NOT_MODIFIED {
+        return Ok(Again::Same(keep));
+    }
     if response.status().is_redirection() {
         response = follow(api, &response, range_header.as_deref()).await?;
     }
@@ -64,7 +130,7 @@ pub async fn get(api: &Api, token: &str, path_and_query: &str, range: Option<&st
     let kind = response.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).and_then(allowed)
         .ok_or_else(|| Error::new("type", "That isn't a picture or a video."))?;
     let status = response.status().as_u16();
-    let mut headers = HeaderMap::new();
+    let mut headers = safe(kind);
     for name in [header::CONTENT_RANGE, header::ETAG, header::LAST_MODIFIED] {
         if let Some(v) = response.headers().get(&name) {
             headers.insert(name, v.clone());
@@ -77,12 +143,7 @@ pub async fn get(api: &Api, token: &str, path_and_query: &str, range: Option<&st
         _ => MOST_PICTURE,
     };
     let body = api::read(response, most).await?;
-    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
-    headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
-    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; sandbox"));
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    Ok(Media { status, headers, body })
+    Ok(Again::New(Media { status, headers, body, keep }))
 }
 
 /// Media kept in a bucket: once, to another place, without the token.
@@ -113,6 +174,20 @@ mod tests {
         for r in ["bytes=-5", "bytes=9-5", "bytes=0-1,4-5", "items=0-1", "bytes=a-b", ""] {
             assert_eq!(part_of(r), None, "{r}");
         }
+    }
+
+    #[test]
+    fn what_may_be_kept() {
+        let said = |text: &str| {
+            let mut h = HeaderMap::new();
+            h.insert(header::CACHE_CONTROL, HeaderValue::from_str(text).unwrap());
+            may_keep(&h).map(|d| d.as_secs())
+        };
+        assert_eq!(said("no-cache, must-revalidate"), Some(0));
+        assert_eq!(said("public, max-age=86400"), Some(86400));
+        assert_eq!(said("public, max-age=31536000, immutable"), Some(604_800));
+        assert_eq!((said("Private, no-cache"), said("no-store"), said("private, max-age=3600")), (None, None, None));
+        assert_eq!(may_keep(&HeaderMap::new()), Some(Duration::ZERO));
     }
 
     #[test]

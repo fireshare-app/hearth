@@ -28,9 +28,9 @@ export function ProfilePage({ server, username }: { server: string; username: st
   const [tab, setTab] = useState<'videos' | 'images'>('videos')
   const [editing, setEditing] = useState(false)
   const at = `/api/users/${username}`
-  const { data: p, error, reload } = useLoad(() => ask<Profile>(server, `${at}/profile`), [server, username])
-  const videos = useLoad(() => ask<{ videos: Video[] }>(server, `${at}/videos`).then((r) => r.videos), [server, username])
-  const images = useLoad(() => ask<{ images: Image[] }>(server, `${at}/images`).then((r) => r.images), [server, username])
+  const { data: p, error, reload } = useLoad(() => ask<Profile>(server, `${at}/profile`), [server, username], `${server}${at}`)
+  const videos = useLoad(() => ask<{ videos: Video[] }>(server, `${at}/videos`).then((r) => r.videos), [server, username], `${server}${at}/videos`)
+  const images = useLoad(() => ask<{ images: Image[] }>(server, `${at}/images`).then((r) => r.images), [server, username], `${server}${at}/images`)
   const games = useGames(server)
   if (!p) return <main className="page"><Loading error={error} retry={reload} /></main>
   const list = tab === 'videos' ? videos : images

@@ -1,6 +1,7 @@
 // Everything the screens show, and what changes it.
 import { useSyncExternalStore } from 'react'
 import { call, failure, type Failure, host, listen, type Picked, thumb } from './bridge'
+import { forgetKept } from './kept'
 import type { InVoice, Me, Message, Person, Room, Server } from './types'
 
 export type Page =
@@ -96,8 +97,11 @@ export const complain = (e: unknown) => note(failure(e).text, true)
 // ---- asking a server ------------------------------------------------------------------------
 
 type Ask = { method?: 'GET' | 'POST' | 'PUT' | 'DELETE'; query?: Record<string, string>; body?: unknown }
-export function ask<T>(server: string, path: string, { method = 'GET', query, body }: Ask = {}): Promise<T> {
-  return call<T>('ask', { server, method, path, query: Object.entries(query ?? {}), body: body ?? null })
+export async function ask<T>(server: string, path: string, { method = 'GET', query, body }: Ask = {}): Promise<T> {
+  const answer = await call<T>('ask', { server, method, path, query: Object.entries(query ?? {}), body: body ?? null })
+  // A clip that was deleted or renamed isn't shown as it was, not even for a moment.
+  if (method !== 'GET' && /^\/api\/(videos?|images?)\/(details|delete|[^/]+\/(game|tags))\b/.test(path)) forgetKept(server)
+  return answer
 }
 
 export const can = (me: Me | null, permission: string) => !!me && (me.admin || me.permissions.includes(permission))
@@ -150,6 +154,7 @@ export const go = (page: Page) => set((s) => ({ page, from: !isMedia(page) ? nul
 export const back = () => set((s) => ({ page: s.from ?? { at: s.page.at === 'image' ? 'images' : 'videos' }, from: null }))
 
 export async function joined(server: Server) {
+  forgetKept(server.id)
   set({ servers: [...state.servers.filter((s) => s.id !== server.id), server] })
   open(server.id)
   await connect(server.id)
@@ -157,6 +162,7 @@ export async function joined(server: Server) {
 
 export async function leaveServer(id: string) {
   const { told } = await call<{ told: boolean }>('sign_out', { server: id })
+  forgetKept(id)
   const servers = state.servers.filter((s) => s.id !== id)
   const { [id]: _, ...live } = state.live
   set({ servers, live, server: servers[0]?.id ?? null, page: { at: 'home' }, from: null })

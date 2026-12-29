@@ -2,6 +2,7 @@
 import { type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { media } from './bridge'
 import { Icon } from './icons'
+import { keep, keptOf } from './kept'
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ')
 
@@ -168,12 +169,13 @@ export const day = (iso: string | null | undefined) => {
 export const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
 
 /** Loads something for a screen, and again when `keys` change. */
-export function useLoad<T>(load: () => Promise<T>, keys: unknown[]): { data: T | null; error: string | null; reload: () => void; setData: (d: T) => void } {
-  const [got, setGot] = useState<{ data: T | null; error: string | null }>({ data: null, error: null })
+/** With `as`, "<server>/<what>", what came the last time is there until the newest is. */
+export function useLoad<T>(load: () => Promise<T>, keys: unknown[], as?: string): { data: T | null; error: string | null; reload: () => void; setData: (d: T) => void } {
+  const [got, setGot] = useState<{ data: T | null; error: string | null }>(() => ({ data: keptOf<T>(as), error: null }))
   const [turn, setTurn] = useState(0)
   useEffect(() => {
     let here = true
-    load().then((data) => here && setGot({ data, error: null }), (e) => here && setGot((g) => ({ data: g.data, error: e?.text ?? 'That didn\'t load. Try again.' })))
+    load().then((data) => { if (here) { keep(as, data); setGot({ data, error: null }) } }, (e) => here && setGot((g) => ({ data: g.data, error: e?.text ?? 'That didn\'t load. Try again.' })))
     return () => { here = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...keys, turn])
