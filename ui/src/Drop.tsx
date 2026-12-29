@@ -22,7 +22,7 @@ function placeAt([x, y]: Point): Place | null {
   const library = at?.closest('.library')
   const id = row ? Number(row.dataset.room) : !library && 'room' in page ? page.room : null
   const room = live.rooms.find((r) => r.id === id)
-  const words = room ? `Post in ${room.kind === 'text' ? '#' : ''}${room.name}` : 'Upload to the library'
+  const words = room ? `Add to your message in ${room.kind === 'text' ? '#' : ''}${room.name}` : 'Upload to the library'
   const no = !can(live.me, 'upload') ? 'You can\'t upload here. Ask an administrator for permission.' : room && live.me.restriction ? 'You can\'t post in rooms right now.' : null
   const small = row?.querySelector('.item') ?? library
   return {

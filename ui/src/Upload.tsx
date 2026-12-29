@@ -8,7 +8,7 @@ import { bytes, Button, Check, cx, Empty, Field, IconButton, Select, TextField, 
 
 export function progress(s: Sending): string {
   switch (s.state) {
-    case 'draft': return `${bytes(s.size)}, not sent yet`
+    case 'draft': case 'added': return `${bytes(s.size)}, not sent yet`
     case 'waiting': return `Waiting, ${bytes(s.size)}`
     case 'done': return s.error ?? (s.postTo ? 'Uploaded. It\'s posted once the server has added it.' : 'Uploaded, now being added to the library')
     case 'failed': return s.error ?? 'That didn\'t work.'
@@ -24,7 +24,7 @@ export function progress(s: Sending): string {
 export function UploadPage({ server }: { server: string }) {
   const live = useLive(server)
   const all = useStore((s) => s.sending)
-  const list = all.filter((x) => x.server === server)
+  const list = all.filter((x) => x.server === server && x.state !== 'added')
   const [key, setKey] = useState<number | null>(null)
   const shown = list.find((s) => s.key === key) ?? list.find((s) => s.state === 'draft') ?? list[list.length - 1]
   const { data: room } = useLoad(() => ask<{ room_bytes: number | null }>(server, '/api/upload-room'), [server])
@@ -36,7 +36,7 @@ export function UploadPage({ server }: { server: string }) {
       <header className="page-head"><h1>Upload</h1><p />{room?.room_bytes != null && <small>{bytes(room.room_bytes)} free on this server</small>}</header>
       <div className="scroll pad upload">
         <div>
-          <button type="button" className="drop" onClick={pick}><Icon name="upload" size={28} /><b>Drop clips and images here, or choose files</b><small>You can also drop them on Library at any time, or on a room to post them there</small></button>
+          <button type="button" className="drop" onClick={pick}><Icon name="upload" size={28} /><b>Drop clips and images here, or choose files</b><small>You can also drop them on Library at any time, or on a room to add them to your message there</small></button>
           <ul className="sending">
             {list.map((s) => (
               <li key={s.key} className={cx(s.key === shown?.key && 'on')}>

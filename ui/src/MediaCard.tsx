@@ -79,7 +79,7 @@ function Choice({ src, time, hidden, title, about, state, onClick }: { src: stri
 const about = (game: string | null | undefined, at: string | null) => [game, day(at)].filter(Boolean).join(', ')
 
 /** What to post in a room: what is on one's own profile, or a clip of this PC. Anything else is
- *  posted from its own page. `name` is the room's. `onRecording` sends one that isn't on this server yet. */
+ *  posted from its own page. `name` is the room's. `onRecording` is for one that isn't on this server yet. */
 export function ClipPicker({ server, name, onPick, onUpload, onRecording, onClose }: { server: string; name: string; onPick: (m: Attached) => void; onUpload?: () => void; onRecording?: (r: Recording) => void; onClose: () => void }) {
   const here = useStore((s) => s.servers.find((x) => x.id === server)?.name ?? 'this server')
   const username = useLive(server).me?.username
@@ -111,7 +111,7 @@ export function ClipPicker({ server, name, onPick, onUpload, onRecording, onClos
   const what = kind === 'image' ? 'images' : 'videos'
   const tab = (value: typeof kind, name: string, n?: number) => ({ value, name: n ? `${name} (${n.toLocaleString()})` : name })
   return (
-    <Modal wide title={`Post to ${name}`} onClose={onClose}>
+    <Modal wide title={`Add to your message in ${name}`} onClose={onClose}>
       <div className="row pick-row">
         <span className="search"><Icon name="search" size={16} /><input data-first aria-label="Find" placeholder="Title or game" value={find} onChange={(e) => setFind(e.target.value)} /></span>
         {onUpload && <Button icon="upload" onClick={onUpload}>Upload a file</Button>}
@@ -121,7 +121,7 @@ export function ClipPicker({ server, name, onPick, onUpload, onRecording, onClos
         {!all ? <Loading error={list.error} retry={list.reload} /> : all.length ? <><div className="pick-grid">{all.slice(0, count)}</div>{end}</>
           : words.length ? <Empty icon="search" title="Nothing matches">Try another title or game.</Empty> : <Empty icon={kind === 'image' ? 'image' : 'video'} title={`No ${what} on your profile yet`}>{onUpload && 'Upload a file to post your first.'}</Empty>}
       </div>
-      <p className="pick-hint"><Icon name="info" size={17} />{kind === 'pc' ? `A clip that isn't on ${here} yet is uploaded there first, then posted.` : `These are the ${what} on your profile. To post someone else's, open it in ${kind === 'image' ? 'Images' : 'Videos'} and choose Post to a room.`}</p>
+      <p className="pick-hint"><Icon name="info" size={17} />{kind === 'pc' ? `A clip that isn't on ${here} yet is uploaded there once you send your message.` : `These are the ${what} on your profile. To post someone else's, open it in ${kind === 'image' ? 'Images' : 'Videos'} and choose Post to a room.`}</p>
     </Modal>
   )
 }
