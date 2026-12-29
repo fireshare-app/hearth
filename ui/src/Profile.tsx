@@ -26,7 +26,7 @@ export function ProfilePage({ server, username, first = 'videos' }: { server: st
         <div className="banner">{p.banner_url && <img src={media(server, pathOf(p.banner_url))} alt="" />}</div>
         <div className="pad profile">
           <div className="who">
-            <Avatar server={server} who={p} size={108} />
+            <Avatar server={server} who={p} size={108} play />
             <div><h1>{p.name}</h1><p>@{p.username}</p></div>
             {p.is_self && <Button icon="pencil" onClick={() => setEditing(true)}>Edit profile</Button>}
           </div>
