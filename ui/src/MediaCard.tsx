@@ -2,22 +2,33 @@
 import { useState } from 'react'
 import { thumb } from './bridge'
 import { Icon } from './icons'
-import { ask, go } from './store'
+import { ask, set } from './store'
 import type { Attached, Image, Video } from './types'
-import { Button, duration, Loading, Modal, Tabs, useLoad } from './ui'
+import { Button, duration, IconButton, Loading, Modal, Tabs, useLoad } from './ui'
+import { isLocked, popOut } from './Viewer'
 
 export function MediaCard({ server, media: m }: { server: string; media: Attached }) {
   const { data, error } = useLoad<Video | Image>(() => ask(server, `/api/${m.type}/details/${m.id}`), [server, m.id])
   if (error) return <div className="media-card gone"><Icon name="lock" size={18} />This {m.type === 'video' ? 'clip' : 'image'} is gone, or you can't see it.</div>
   if (!data) return <div className="media-card" />
+  const view = (full = false) => set({ viewing: { server, media: m, full } })
+  const over = (
+    <span className="buttons">
+      {!isLocked(data) && <IconButton icon="popout" size={17} label="Open in its own window" onClick={() => void popOut(server, data)} />}
+      <IconButton icon="full" size={17} label="Full screen" onClick={() => view(true)} />
+    </span>
+  )
   if ('image_id' in data) {
-    return <button type="button" className="media-image" aria-label={data.info.title} onClick={() => go({ at: 'image', id: m.id })}><img src={thumb(server, m)} alt={data.info.title} loading="lazy" /></button>
+    return <div className="media"><button type="button" className="media-image" aria-label={data.info.title} onClick={() => view()}><img src={thumb(server, m)} alt={data.info.title} loading="lazy" /></button>{over}</div>
   }
   return (
-    <button type="button" className="media-card" onClick={() => go({ at: 'video', id: m.id })}>
+    <div className="media wide">
+    <button type="button" className="media-card" onClick={() => view()}>
       <span className="picture"><img src={thumb(server, m)} alt="" loading="lazy" /><i><Icon name="play" size={18} /></i><b>{duration(data.info.duration)}</b></span>
       <span className="about"><b>{data.info.title}</b>{data.game_name && <small>{data.game_name}</small>}<small><Icon name="eye" size={14} />{data.view_count} views</small></span>
     </button>
+    {over}
+    </div>
   )
 }
 

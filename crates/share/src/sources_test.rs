@@ -27,6 +27,10 @@ pub fn adapter(_source: &Source) -> u32 {
     0
 }
 
+pub fn white(_source: &Source) -> Option<f32> {
+    None
+}
+
 pub fn still_there(_source: &Source) -> bool {
     // FIRESHARE_TEST_CLOSES names a file: the picked window "closes" when it is gone.
     std::env::var_os("FIRESHARE_TEST_CLOSES").is_none_or(|f| std::path::Path::new(&f).exists())

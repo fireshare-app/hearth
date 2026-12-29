@@ -83,14 +83,14 @@ export function Modal({ title, about, onClose, children, wide }: { title: string
 }
 
 /** What can be done with something that was right-clicked, beside where that was. */
-export function ContextMenu({ at, label, onClose, children }: { at: { x: number; y: number }; label: string; onClose: () => void; children: ReactNode }) {
+export function ContextMenu({ at, label, onClose, children }: { at: { x: number; y: number; above?: boolean }; label: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const menu = ref.current!
     if (!menu.matches(':popover-open')) menu.showPopover()
     const { width, height } = menu.getBoundingClientRect()
     menu.style.left = `${Math.max(8, Math.min(at.x, innerWidth - width - 8))}px`
-    menu.style.top = `${Math.max(8, Math.min(at.y, innerHeight - height - 8))}px`
+    menu.style.top = `${Math.max(8, Math.min(at.above ? at.y - height : at.y, innerHeight - height - 8))}px`
     menu.focus()
   }, [])
   // A click in the voice frame, or in another program, isn't seen here otherwise.
@@ -125,14 +125,14 @@ const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2)
 const HUES = ['#5b8def', '#c95be0', '#e0705b', '#3fae7a', '#c99a2e', '#4fb0c6', '#8f7bf0', '#d65b8f']
 export const colorOf = (id: number | string | null | undefined) => HUES[[...String(id ?? 0)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % HUES.length]
 
-export function Avatar({ server, who, size = 36, online, speaking }: { server: string; who: { name?: string; username?: string | null; avatar_url?: string | null }; size?: number; online?: boolean; speaking?: boolean }) {
+export function Avatar({ server, who, size = 36, dot, speaking }: { server: string; who: { name?: string; username?: string | null; avatar_url?: string | null }; size?: number; dot?: 'online' | 'away' | 'hidden' | false; speaking?: boolean }) {
   const [bad, setBad] = useState<string | null>(null)
   const name = who.name || who.username || '?'
   const url = who.avatar_url
   return (
     <span className={cx('avatar', speaking && 'speaking')} style={{ width: size, height: size, fontSize: size * 0.38, background: url && bad !== url ? undefined : colorOf(who.username ?? name) }}>
-      {url && bad !== url ? <img src={media(server, pathOf(url))} alt="" onError={() => setBad(url)} /> : initials(name)}
-      {online && <i />}
+      {url && bad !== url ? <img src={url.startsWith('data:') ? url : media(server, pathOf(url))} alt="" onError={() => setBad(url)} /> : initials(name)}
+      {dot && <i className={dot} />}
     </span>
   )
 }

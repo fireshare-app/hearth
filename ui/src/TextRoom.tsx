@@ -7,6 +7,7 @@ import { RoomDialog } from './Sidebar'
 import { addFiles, can, complain, go, isUnread, loadOlder, loadTalk, markRead, note, pasted, sendMessage, tell, useLive } from './store'
 import type { Attached, Message, Person } from './types'
 import { Avatar, Button, clock, colorOf, Confirm, cx, Empty, IconButton, Loading, Modal, Select } from './ui'
+import { goWatch } from './voice'
 
 const LINK = /https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]'}]/g
 
@@ -23,21 +24,24 @@ export function Words({ text }: { text: string }) {
 
 function People({ server }: { server: string }) {
   const live = useLive(server)
+  const roomOf = (p: Person) => live.rooms.find((r) => live.voice[r.id]?.some((x) => x.user === p.id))
+  const sharesIn = (p: Person) => live.rooms.find((r) => live.voice[r.id]?.some((x) => x.user === p.id && x.sharing))
   const where = (p: Person) => {
-    for (const r of live.rooms) {
-      const v = live.voice[r.id]?.find((x) => x.user === p.id)
-      if (v) return v.sharing ? `Sharing in ${r.name}` : `In ${r.name}`
-    }
-    return p.role === 'admin' ? 'Administrator' : p.role === 'mod' ? 'Moderator' : null
+    const room = roomOf(p)
+    if (room) return sharesIn(p) ? `Sharing in ${room.name}` : `In ${room.name}`
+    return p.away ? 'Away' : p.role === 'admin' ? 'Administrator' : p.role === 'mod' ? 'Moderator' : null
   }
   const group = (name: string, list: Person[]) => list.length > 0 && (
     <>
       <h3>{name}, {list.length}</h3>
-      {list.map((p) => (
-        <button key={p.id} type="button" className={cx('person', !p.online && 'away')} onClick={() => go({ at: 'profile', username: p.username })}>
-          <Avatar server={server} who={p} size={34} online={p.online} /><span><b>{p.name}</b>{where(p) && <small>{where(p)}</small>}</span>
-        </button>
-      ))}
+      {list.map((p) => {
+        const sharing = sharesIn(p)
+        return (
+          <button key={p.id} type="button" className={cx('person', !p.online && 'off')} title={sharing && `Watch ${p.name}'s stream`} onClick={() => (sharing ? goWatch(server, sharing.id, p.id) : go({ at: 'profile', username: p.username }))}>
+            <Avatar server={server} who={p} size={34} dot={p.online && (p.away ? 'away' : 'online')} /><span><b>{p.name}</b>{where(p) && <small>{where(p)}</small>}</span>{sharing && <b className="live">LIVE</b>}
+          </button>
+        )
+      })}
     </>
   )
   return <aside className="people">{group('Online', live.people.filter((p) => p.online))}{group('Offline', live.people.filter((p) => !p.online))}</aside>
@@ -127,15 +131,15 @@ export function MessageList({ server, room, onReply, small }: { server: string; 
               {newDay && <div className="day"><span>{new Date(m.at).toDateString() === new Date().toDateString() ? 'Today' : new Date(m.at).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</span></div>}
               {m.deleted ? <p className="gone">A message was deleted</p> : (
                 <article className={cx('message', follows && 'follows')}>
-                  {!follows && <button type="button" className="face" aria-label={`${m.name}'s profile`} disabled={!m.username} onClick={() => m.username && go({ at: 'profile', username: m.username })}><Avatar server={server} who={m} size={small ? 26 : 38} /></button>}
+                  {!follows && <button type="button" className="face" aria-label={`${m.name}'s profile`} disabled={!m.username} onClick={() => m.username && go({ at: 'profile', username: m.username })}><Avatar server={server} who={m} size={small ? 26 : 40} /></button>}
                   <div className="said">
                     {m.reply_to && <p className="answers"><Icon name="reply" size={13} />{answer && !answer.deleted ? <><b>{answer.name}</b> {answer.text?.slice(0, 120) || 'a clip'}</> : 'a message that is gone'}</p>}
-                    {!follows && <p className="by"><b style={{ color: colorOf(m.username ?? m.name) }}>{m.name}</b> <time>{clock(m.at)}</time></p>}
+                    {!follows && !small && <p className="by"><b style={{ color: colorOf(m.username ?? m.name) }}>{m.name}</b> <time>{clock(m.at)}</time></p>}
                     {editing?.id === m.id ? (
                       <form onSubmit={(e) => { e.preventDefault(); void tell(server, { type: 'edit', id: m.id, text: editing.text }); setEditing(null) }}>
                         <input autoFocus aria-label="Edit message" maxLength={2000} value={editing.text} onChange={(e) => setEditing({ id: m.id, text: e.target.value })} onKeyDown={(e) => { if (e.key === 'Escape') setEditing(null) }} />
                       </form>
-                    ) : m.text && <p className="text selectable"><Words text={m.text} />{m.edited_at && <small> (edited)</small>}</p>}
+                    ) : (m.text || (small && !follows)) && <p className="text selectable">{small && !follows && <><b title={clock(m.at)} style={{ color: colorOf(m.username ?? m.name) }}>{m.name}</b> </>}<Words text={m.text ?? ''} />{m.edited_at && <small> (edited)</small>}</p>}
                     {m.media && <MediaCard server={server} media={m.media} />}
                   </div>
                   <div className="tools">

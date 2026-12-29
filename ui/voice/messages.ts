@@ -2,21 +2,26 @@
 
 export type Sound = { mic?: string; speaker?: string; echo: boolean; noise: boolean; gain: boolean }
 
-/** The app's own sounds: a message, someone joining your voice room, you joining one, and you or someone leaving it. */
-export type Chime = 'message' | 'joined' | 'connected' | 'disconnected'
+/** What the app has a sound for. ui/src/sounds.ts says when each plays. */
+export type Chime =
+  | 'message' | 'connected' | 'disconnected' | 'lost' | 'joined' | 'left' | 'muted' | 'unmuted' | 'deafened' | 'undeafened' | 'talk_on' | 'talk_off'
+  | 'live' | 'ended' | 'someone_live' | 'someone_ended' | 'watched' | 'unwatched' | 'uploaded' | 'upload_failed'
 
 export type ToVoice =
   | { do: 'join'; url: string; token: string; sound: Sound; muted: boolean; deaf: boolean; volumes: Record<number, number> }
   | { do: 'leave' }
   | { do: 'mute'; on: boolean }
   | { do: 'deafen'; on: boolean }
+  /** 1 is as loud as they come in, 2 twice that. */
   | { do: 'volume'; user: number; value: number }
   | { do: 'sound'; sound: Sound }
   | { do: 'watch'; url: string; token: string; user: number; volume: number }
   | { do: 'unwatch' }
   | { do: 'watch_volume'; value: number }
   | { do: 'devices' }
-  | { do: 'play'; chime: Chime; speaker?: string }
+  | { do: 'play'; chime: Chime; volume: number; speaker?: string }
+  /** A sound file to play for this from now on, or null for the app's own. */
+  | { do: 'own_sound'; chime: Chime; data: ArrayBuffer | null }
   | { do: 'test'; on: boolean; sound?: Sound }
 
 /** Why a connection ended by itself. */
@@ -35,5 +40,6 @@ export type FromVoice =
   | { is: 'watch'; state: 'ended'; user: number; why: Ended | 'over' }
   | { is: 'devices'; mics: Device[]; speakers: Device[] }
   | { is: 'level'; value: number }
+  | { is: 'own_sound'; chime: Chime; wrong: 'bad' | 'long' | null }
 
 export type Device = { id: string; name: string }

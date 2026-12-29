@@ -82,6 +82,13 @@ fn in_voice(app: AppHandle, on: bool) {
     app.state::<keys::Keys>().in_voice(on);
 }
 
+/// A clip or picture in a window of its own. Not on the main thread, which has to be free for
+/// a window to be made.
+#[tauri::command]
+async fn pop_out(app: AppHandle, title: String, about: String, width: f64, height: f64) -> Result<(), Error> {
+    windows::pop_out(&app, &title, &about, width, height)
+}
+
 #[tauri::command]
 async fn stop_sharing(core: State<'_, Core>) -> Result<(), Error> {
     core.call("share_stop", Value::Null).await.map(|_| ())
@@ -119,7 +126,7 @@ fn main() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--quiet"])))
         .register_asynchronous_uri_scheme_protocol("fsmedia", protocols::media)
         .register_uri_scheme_protocol("fsvoice", |_, request| protocols::voice(&request))
-        .invoke_handler(tauri::generate_handler![call, pick_files, paste_files, paste_picture, open_link, take_link, in_voice, stop_sharing])
+        .invoke_handler(tauri::generate_handler![call, pick_files, paste_files, paste_picture, open_link, take_link, in_voice, pop_out, stop_sharing])
         .setup(|app| {
             let handle = app.handle().clone();
             let emit = {

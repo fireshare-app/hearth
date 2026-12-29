@@ -1,13 +1,16 @@
 export type Server = { id: string; name: string; picture?: string | null; username: string; shown: string; origin: string; encrypted: boolean; signed_in: boolean }
 
+export type Status = 'online' | 'away' | 'invisible'
 export type Me = {
   id: number; username: string; name: string; avatar_url: string | null; admin: boolean; moderator: boolean
+  /** How they chose to be shown. An older server doesn't say. */
+  status?: Status
   permissions: string[]; may_invite_with: string[]; must_change_password: boolean
   restriction: { kind: string; expires_at?: string | null } | null
 }
 
 export type Room = { id: number; kind: 'text' | 'voice'; name: string; topic: string | null; position: number; people_limit: number | null; newest?: number; read?: number }
-export type Person = { id: number; username: string; name: string; avatar_url: string | null; role: string | null; online: boolean }
+export type Person = { id: number; username: string; name: string; avatar_url: string | null; role: string | null; online: boolean; away?: boolean }
 export type InVoice = { user: number; muted: boolean; sharing: boolean; watching: boolean; since: number }
 export type Attached = { type: 'video' | 'image'; id: string }
 export type Message = {

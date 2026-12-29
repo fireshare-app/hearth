@@ -1,15 +1,18 @@
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
+import type { Chime } from '../voice/messages'
 import { call, failure } from './bridge'
 import { Icon } from './icons'
+import { dataOf, fitted, PICTURES } from './pictures'
 import { type Obs, useObsDownload } from './SharePicker'
+import { isOn, loudOf, SOUNDS } from './sounds'
 import { ask, can, complain, go, leaveServer, note, refresh, saveSettings, type SettingsTab, useLive, useStore } from './store'
-import { Button, bytes, Check, Confirm, cx, day, Field, Loading, Select, ServerIcon, TextField, useLoad } from './ui'
-import { askDevices, soundChanged, soundOf, testMic, useVoice } from './voice'
+import { Button, bytes, Check, Confirm, cx, day, Field, IconButton, Loading, Select, ServerIcon, TextField, useLoad } from './ui'
+import { askDevices, playSound, setOwnSound, soundChanged, soundOf, testMic, useVoice } from './voice'
 
 export function SettingsPage({ server, tab }: { server: string; tab: SettingsTab }) {
   const { me, status } = useLive(server)
   const tabs: { value: SettingsTab; name: string }[] = [
-    { value: 'voice', name: 'Voice and sound' }, { value: 'devices', name: 'Signed-in devices' }, { value: 'app', name: 'The app' },
+    { value: 'voice', name: 'Voice' }, { value: 'sounds', name: 'Sounds' }, { value: 'devices', name: 'Signed-in devices' }, { value: 'app', name: 'The app' },
     ...(me?.admin ? [{ value: 'server' as const, name: 'This server' }] : []),
     ...(can(me, 'manage_rooms') && status !== 'no_rooms' ? [{ value: 'rooms' as const, name: 'Rooms on this server' }] : []),
   ]
@@ -17,7 +20,7 @@ export function SettingsPage({ server, tab }: { server: string; tab: SettingsTab
     <>
       <nav className="settings-nav" aria-label="Settings"><h2>Settings</h2>{tabs.map((t) => <button key={t.value} type="button" aria-current={t.value === tab || undefined} onClick={() => go({ at: 'settings', tab: t.value })}>{t.name}</button>)}</nav>
       <main className="page"><div className="scroll pad settings">
-        {tab === 'voice' ? <VoiceTab /> : tab === 'devices' ? <Devices server={server} /> : tab === 'app' ? <AppTab server={server} /> : tab === 'server' ? <ServerTab key={server} server={server} /> : <RoomsTab server={server} />}
+        {tab === 'voice' ? <VoiceTab /> : tab === 'sounds' ? <SoundsTab /> : tab === 'devices' ? <Devices server={server} /> : tab === 'app' ? <AppTab server={server} /> : tab === 'server' ? <ServerTab key={server} server={server} /> : <RoomsTab server={server} />}
       </div></main>
     </>
   )
@@ -62,7 +65,7 @@ function VoiceTab() {
   const list = (all: { id: string; name: string }[]) => [{ value: '', name: 'Windows\' default' }, ...all.map((d) => ({ value: d.id, name: d.name }))]
   return (
     <>
-      <h1>Voice and sound</h1>
+      <h1>Voice</h1>
       <div className="row two">
         <Field label="Microphone">{(id) => <Select id={id} value={sound.mic ?? ''} options={list(v.mics)} onChange={(mic) => void put({ mic: mic || undefined })} />}</Field>
         <Field label="Speakers">{(id) => <Select id={id} value={sound.speaker ?? ''} options={list(v.speakers)} onChange={(speaker) => void put({ speaker: speaker || undefined })} />}</Field>
@@ -76,15 +79,52 @@ function VoiceTab() {
       {settings.push_to_talk && <KeyPicker value={settings.push_to_talk_name} onPick={(push_to_talk_key, push_to_talk_name) => void talk({ push_to_talk_key, push_to_talk_name })} />}
       {settings.push_to_talk && !settings.push_to_talk_key && <p className="hint">Until you choose a key, your microphone stays open.</p>}
       <div className="card list">
-        <Check title="Remove background noise" hint="Cuts fans, keyboards and clicks" on={sound.noise} onChange={(noise) => void put({ noise })} />
+        <Check title="Remove background noise" hint="Silences fans, and turns keyboards and clicks down" on={sound.noise} onChange={(noise) => void put({ noise })} />
         <Check title="Cancel echo" hint="For when you use speakers instead of a headset" on={sound.echo} onChange={(echo) => void put({ echo })} />
         <Check title="Even out your volume" hint="Brings you up when you're quiet and down when you shout" on={sound.gain} onChange={(gain) => void put({ gain })} />
       </div>
-      <h3>Sounds</h3>
-      <div className="card list">
-        <Check title="New messages" hint="Unless you're looking at the room" on={settings.message_sounds !== false} onChange={(on) => void saveSettings({ message_sounds: on })} />
-        <Check title="Joining and leaving voice" hint="You, and others in the room you're in" on={settings.voice_sounds !== false} onChange={(on) => void saveSettings({ voice_sounds: on })} />
-      </div>
+    </>
+  )
+}
+
+/** Every sound the app makes: whether it does, and someone's own file in its place. */
+function SoundsTab() {
+  const settings = useStore((s) => s.settings)
+  const [wrong, setWrong] = useState<{ chime: Chime; text: string } | null>(null)
+  const file = useRef<HTMLInputElement>(null)
+  const picking = useRef<Chime>('message')
+  const put = async (chime: Chime, own: File | null) => {
+    const text = await setOwnSound(chime, own)
+    setWrong(text ? { chime, text } : null)
+    if (own && !text) playSound(chime)
+  }
+  return (
+    <>
+      <h1>Sounds</h1>
+      <p className="lead">Use a sound of your own for anything here: an MP3, WAV, OGG or M4A file of up to 15 seconds. Only you hear it, on this PC.</p>
+      <div className="card"><label className="slider wide"><Icon name="speaker" /><span>How loud</span>
+        <input type="range" min={0.05} max={1} step={0.05} value={loudOf(settings)} onChange={(e) => void saveSettings({ sound_volume: +e.target.value })} onPointerUp={() => playSound('message')} />
+        <b>{Math.round(loudOf(settings) * 100)}%</b></label></div>
+      <input ref={file} type="file" accept="audio/*" hidden onChange={(e) => { const own = e.target.files?.[0]; e.target.value = ''; if (own) void put(picking.current, own) }} />
+      {SOUNDS.map(({ title, list }) => (
+        <section key={title} className="stack tight" aria-label={title}>
+          <h3>{title}</h3>
+          <div className="card list">
+            {list.map(({ chime, name, when }) => {
+              const own = settings.own_sounds?.[chime]
+              return (
+                <div key={chime} className="row sound">
+                  <IconButton icon="play" label={`Play: ${name}`} size={16} onClick={() => playSound(chime)} />
+                  <span><b>{name}</b>{wrong?.chime === chime ? <small className="error" role="alert">{wrong.text}</small> : <small>{own ?? when}</small>}</span>
+                  {own && <Button look="quiet" className="small" onClick={() => void put(chime, null)}>Use the app's</Button>}
+                  <Button className="small" onClick={() => { picking.current = chime; file.current?.click() }}>{own ? 'Change' : 'Use my own'}</Button>
+                  <input type="checkbox" aria-label={name} checked={isOn(chime, settings)} onChange={(e) => void saveSettings({ sounds: { ...settings.sounds, [chime]: e.target.checked } })} />
+                </div>
+              )
+            })}
+          </div>
+        </section>
+      ))}
     </>
   )
 }
@@ -155,26 +195,13 @@ function AppTab({ server }: { server: string }) {
 
 type Named = { picture?: string | null; name: string; shown: string; default: string; locked: boolean }
 
-/** A picture made square and small, as the server keeps it, so that only that is sent. */
-async function small(file: File): Promise<string> {
-  const from = await createImageBitmap(file)
-  const side = Math.min(from.width, from.height)
-  const size = Math.min(side, 320)
-  const canvas = Object.assign(document.createElement('canvas'), { width: size, height: size })
-  const draw = canvas.getContext('2d')!
-  draw.imageSmoothingQuality = 'high'
-  draw.drawImage(from, (from.width - side) / 2, (from.height - side) / 2, side, side, 0, 0, size, size)
-  from.close()
-  return canvas.toDataURL('image/png').split(',')[1]
-}
-
 function ServerPicture({ server, name, picture, onChange }: { server: string; name: string; picture: string | null; onChange: (picture: string | null) => void }) {
   const chooser = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const put = async (file: File | null) => {
     setBusy(true)
     try {
-      const body = file && { picture: await small(file).catch(() => { throw 'That file isn\'t a picture Fireshare can read.' }) }
+      const body = file && { picture: dataOf(await fitted(file, 320, 320, 'image/png')) }
       const now = await ask<{ picture: string | null }>(server, '/api/app/server-picture', body ? { method: 'PUT', body } : { method: 'DELETE' })
       onChange(now.picture)
       await refresh(server)
@@ -192,7 +219,7 @@ function ServerPicture({ server, name, picture, onChange }: { server: string; na
           {picture && <Button look="quiet" disabled={busy} onClick={() => void put(null)}>Remove</Button>}
         </div>
       </div>
-      <input ref={chooser} type="file" hidden accept="image/png,image/jpeg,image/webp,image/gif,image/avif" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void put(file) }} />
+      <input ref={chooser} type="file" hidden accept={PICTURES} onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void put(file) }} />
     </div>
   )
 }

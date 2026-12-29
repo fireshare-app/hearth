@@ -1,28 +1,10 @@
 import { useState } from 'react'
 import { media } from './bridge'
+import { EditProfile } from './EditProfile'
 import { ImageGrid, useGames, VideoGrid } from './Library'
-import { ask, complain, note } from './store'
+import { ask } from './store'
 import type { Image, Profile, Video } from './types'
-import { Avatar, Button, Empty, Field, Loading, Modal, pathOf, Tabs, TextField, useLoad } from './ui'
-
-function Edit({ server, p, onClose }: { server: string; p: Profile; onClose: () => void }) {
-  const [name, setName] = useState(p.display_name ?? '')
-  const [bio, setBio] = useState(p.bio ?? '')
-  const [busy, setBusy] = useState(false)
-  const save = async () => {
-    setBusy(true)
-    try { await ask(server, '/api/account/profile', { method: 'PUT', body: { display_name: name, bio } }); note('Saved.'); onClose() } catch (e) { complain(e) } finally { setBusy(false) }
-  }
-  return (
-    <Modal title="Edit profile" about="Your picture, banner and password are changed on the website." onClose={onClose}>
-      <form className="stack" onSubmit={(e) => { e.preventDefault(); void save() }}>
-        <TextField label="Name" data-first value={name} placeholder={p.username} maxLength={64} onChange={(e) => setName(e.target.value)} />
-        <Field label="About you">{(id) => <textarea id={id} rows={4} value={bio} maxLength={1000} onChange={(e) => setBio(e.target.value)} />}</Field>
-        <footer><Button look="main" type="submit" busy={busy}>Save</Button></footer>
-      </form>
-    </Modal>
-  )
-}
+import { Avatar, Button, Empty, Loading, pathOf, Tabs, useLoad } from './ui'
 
 export function ProfilePage({ server, username }: { server: string; username: string }) {
   const [tab, setTab] = useState<'videos' | 'images'>('videos')
@@ -50,7 +32,7 @@ export function ProfilePage({ server, username }: { server: string; username: st
             : tab === 'videos' ? <VideoGrid server={server} videos={videos.data!} games={games} /> : <ImageGrid server={server} images={images.data!} />}
         </div>
       </div>
-      {editing && <Edit server={server} p={p} onClose={() => { setEditing(false); reload() }} />}
+      {editing && <EditProfile server={server} username={p.username} onClose={() => { setEditing(false); reload() }} />}
     </main>
   )
 }

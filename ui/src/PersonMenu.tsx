@@ -4,7 +4,7 @@ import { Icon } from './icons'
 import { ask, complain, go, useLive } from './store'
 import type { InVoice } from './types'
 import { ContextMenu, cx } from './ui'
-import { setVolume, showVoice, useVoice, volumeOf, watch } from './voice'
+import { goWatch, setVolume, useVoice, volumeOf } from './voice'
 
 type Open = { user: number; x: number; y: number; key: number }
 let key = 0
@@ -39,10 +39,12 @@ function PersonMenu({ server, room, person, at, onClose }: { server: string; roo
       {here && !me && (
         <label className="volume">
           <span>Volume for you<b>{Math.round(volume * 100)}%</b></span>
-          <input type="range" min={0} max={1} step={0.05} value={volume} onChange={(e) => { setMine(+e.target.value); setVolume(person.user, +e.target.value) }} />
+          <input type="range" min={0} max={2} step={0.05} value={volume} list="volumes" onChange={(e) => { setMine(+e.target.value); setVolume(person.user, +e.target.value) }} />
+          <datalist id="volumes"><option value="1" /></datalist>
+          {volume > 1 && <small>Louder than they come in</small>}
         </label>
       )}
-      {here && !me && person.sharing && item('eye', 'Watch their screen', () => { void watch(person.user); showVoice() })}
+      {person.sharing && item('eye', me ? 'View your stream' : 'Watch their screen', () => goWatch(server, room, person.user))}
       {who && item('user', 'Profile', () => go({ at: 'profile', username: who.username }))}
       {!me && live.me?.moderator && item('hangup', 'Remove from voice', () => void ask(server, `/api/rooms/${room}/voice/${person.user}`, { method: 'DELETE' }).catch(complain), true)}
     </ContextMenu>

@@ -1,5 +1,5 @@
 fn main() {
     // Named here, each of these needs a permission in capabilities/ to be called at all.
-    let commands = tauri_build::AppManifest::new().commands(&["call", "pick_files", "paste_files", "paste_picture", "open_link", "take_link", "in_voice", "stop_sharing"]);
+    let commands = tauri_build::AppManifest::new().commands(&["call", "pick_files", "paste_files", "paste_picture", "open_link", "take_link", "in_voice", "pop_out", "stop_sharing"]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(commands)).expect("the app's configuration is good");
 }

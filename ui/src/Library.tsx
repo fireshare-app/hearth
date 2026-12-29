@@ -283,14 +283,16 @@ function Comments({ server, id }: { server: string; id: string }) {
   )
 }
 
-function Player({ server, video }: { server: string; video: Video }) {
+/** The original first. One this PC can't play (HEVC, say) falls back to the copies there are. */
+export const waysOf = ({ video_id: id, extension, info }: Video) => [
+  `/_content/video/${id}${extension}`,
+  ...(['1080p', '720p', '480p'] as const).filter((q) => info[`has_${q}`]).map((q) => `/_content/derived/${id}/${id}-${q}.mp4`),
+]
+
+export function Player({ server, video }: { server: string; video: Video }) {
   const id = video.video_id
   const { info } = video
-  // The original first. One this PC can't play (HEVC, say) falls back to the copies there are.
-  const ways = [
-    `/_content/video/${id}${video.extension}`,
-    ...(['1080p', '720p', '480p'] as const).filter((q) => info[`has_${q}`]).map((q) => `/_content/derived/${id}/${id}-${q}.mp4`),
-  ]
+  const ways = waysOf(video)
   const [way, setWay] = useState(0)
   const counted = useRef(false)
   if (way >= ways.length) return <div className="player"><Empty icon="video" title="This video can't be played in the app">Open its link in a browser instead.</Empty></div>
@@ -306,7 +308,7 @@ function Player({ server, video }: { server: string; video: Video }) {
   )
 }
 
-function Locked({ server, id, onOpen }: { server: string; id: string; onOpen: () => void }) {
+export function Locked({ server, id, onOpen }: { server: string; id: string; onOpen: () => void }) {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   return (

@@ -1,12 +1,14 @@
 //! The window, the tray, and the bar that is there while sharing.
 use crate::Core;
+use fireshare_core::Error;
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicU32, Ordering};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::{NewWindowResponse, PermissionKind, PermissionResponse};
 use tauri::{App, AppHandle, DragDropEvent, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
-/// The same for both windows, which share a browser. Tauri's own, and sound without a click:
+/// The same for all windows, which share a browser. Tauri's own, and sound without a click:
 /// the voice frame is never clicked. LocalNetworkAccess keeps websites off the machines of a
 /// home network, and would keep voice off a server that is one. No website is ever open here.
 const BROWSER: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,LocalNetworkAccessChecks,\
@@ -96,6 +98,34 @@ pub fn show(app: &AppHandle) {
         let _ = w.unminimize();
         let _ = w.set_focus();
     }
+}
+
+/// What the labels of these windows begin with.
+pub const POPOUT: &str = "popout-";
+
+/// A clip or picture in a window of its own. It has no capability, so it can call nothing: what
+/// it shows is in its address, which the interface wrote (`encodeURIComponent`).
+pub fn pop_out(app: &AppHandle, title: &str, about: &str, width: f64, height: f64) -> Result<(), Error> {
+    static COUNT: AtomicU32 = AtomicU32::new(1);
+    let encoded = about.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.!~*'()%".contains(&b));
+    if !encoded || about.len() > 8 * 1024 || !width.is_finite() || !height.is_finite() {
+        return Err(Error::new("args", "That can't be opened in a window."));
+    }
+    let title: String = title.chars().filter(|c| !c.is_control()).take(120).collect();
+    let label = format!("{POPOUT}{}", COUNT.fetch_add(1, Ordering::Relaxed));
+    WebviewWindowBuilder::new(app, label, WebviewUrl::App(format!("popout.html#{about}").into()))
+        .title(title)
+        .inner_size(width.clamp(320.0, 1100.0), height.clamp(200.0, 720.0))
+        .min_inner_size(240.0, 150.0)
+        .background_color(tauri::window::Color(0, 0, 0, 255))
+        .additional_browser_args(BROWSER)
+        .on_navigation(is_ours)
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .on_download(|_, _| false)
+        .on_permission_request(|_, _| PermissionResponse::Deny)
+        .build()
+        .map(|_| ())
+        .map_err(|_| Error::new("app", "The window couldn't be opened. Try again."))
 }
 
 /// While something is shared there is always a bar on top that says so and ends it. It is
