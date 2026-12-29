@@ -1,11 +1,13 @@
-import { useState } from 'react'
+import { type ButtonHTMLAttributes, useState } from 'react'
 import { Icon } from './icons'
 import { InviteDialog } from './Invite'
-import { complain, ask, can, go, isUnread, liveOf, open, type Page, set, useLive, useStore } from './store'
+import { ask, can, go, isUnread, liveOf, open, type Page, set, useLive, useStore } from './store'
+import { usePersonMenu } from './PersonMenu'
+import { DeleteRoom, useRoomTools } from './RoomTools'
 import { SharePicker } from './SharePicker'
 import type { InVoice, Room, Server } from './types'
-import { Avatar, Button, Confirm, cx, IconButton, Modal, ServerIcon, TextField } from './ui'
-import { deafen, join, leave, mute, setVolume, showVoice, stopSharing, useVoice, volumeOf, watch } from './voice'
+import { Avatar, Button, cx, IconButton, Modal, ServerIcon, TextField } from './ui'
+import { deafen, join, leave, mute, showVoice, stopSharing, useVoice } from './voice'
 
 export function Rail() {
   const servers = useStore((s) => s.servers)
@@ -18,7 +20,7 @@ export function Rail() {
         const unread = !!l && l.rooms.some((r) => isUnread(l, r.id))
         return (
           <button key={s.id} type="button" title={s.name} aria-label={s.name + (unread ? ', unread messages' : '')} aria-current={s.id === now} onClick={() => open(s.id)} className={cx(!s.signed_in && 'out')}>
-            <ServerIcon name={s.name} />{unread && s.id !== now && <i />}
+            <ServerIcon name={s.name} picture={s.picture} />{unread && s.id !== now && <i />}
           </button>
         )
       })}
@@ -27,11 +29,11 @@ export function Rail() {
   )
 }
 
-function Item({ page, icon, name, badge, strong, count }: { page: Page; icon: string; name: string; badge?: boolean; strong?: boolean; count?: string }) {
+function Item({ page, icon, name, badge, strong, count, ...rest }: { page: Page; icon: string; name: string; badge?: boolean; strong?: boolean; count?: string } & ButtonHTMLAttributes<HTMLButtonElement>) {
   const at = useStore((s) => s.page)
   const here = at.at === page.at && ('room' in page ? 'room' in at && at.room === page.room : 'username' in page ? 'username' in at && at.username === page.username : true)
   return (
-    <button type="button" className={cx('item', here && 'here', strong && 'strong')} aria-current={here || undefined} onClick={() => go(page)}>
+    <button type="button" className={cx('item', here && 'here', strong && 'strong')} aria-current={here || undefined} onClick={() => go(page)} {...rest}>
       <Icon name={icon} size={18} /><span>{name}</span>{badge && <i className="dot" aria-label="Unread" />}{count && <small>{count}</small>}
     </button>
   )
@@ -40,56 +42,31 @@ function Item({ page, icon, name, badge, strong, count }: { page: Page; icon: st
 function PersonInVoice({ server, room, person }: { server: string; room: number; person: InVoice }) {
   const live = useLive(server)
   const v = useVoice()
-  const [asking, setAsking] = useState(false)
+  const { on, menu } = usePersonMenu(server, room)
   const who = live.people.find((p) => p.id === person.user)
   const here = v.server === server && v.room === room
   const name = who?.name ?? 'Someone'
   return (
     <>
-      <button type="button" className="voice-person" onClick={() => setAsking(true)}>
-        <Avatar server={server} who={who ?? { name }} size={24} speaking={here && v.speaking.includes(person.user)} />
+      <div className="voice-person" {...on(person.user)}>
+        <Avatar server={server} who={who ?? { name }} size={22} speaking={here && v.speaking.includes(person.user)} />
         <span>{name}</span>
         {person.muted && <Icon name="micOff" size={15} />}
         {person.sharing && <b className="live">LIVE</b>}
-      </button>
-      {asking && <PersonDialog server={server} room={room} person={person} onClose={() => setAsking(false)} />}
+      </div>
+      {menu}
     </>
   )
 }
 
-export function PersonDialog({ server, room, person, onClose }: { server: string; room: number; person: InVoice; onClose: () => void }) {
-  const live = useLive(server)
-  const v = useVoice()
-  const who = live.people.find((p) => p.id === person.user)
-  const [volume, set] = useState(volumeOf(person.user))
-  const here = v.server === server && v.room === room
-  const me = live.me?.id === person.user
-  return (
-    <Modal title={who?.name ?? 'Someone'} onClose={onClose}>
-      <div className="stack">
-        {here && !me && (
-          <label className="slider">Volume for you<input type="range" min={0} max={1} step={0.05} value={volume} onChange={(e) => { set(+e.target.value); setVolume(person.user, +e.target.value) }} /></label>
-        )}
-        <div className="row">
-          {who && <Button icon="user" onClick={() => { go({ at: 'profile', username: who.username }); onClose() }}>Profile</Button>}
-          {here && !me && person.sharing && <Button look="main" icon="eye" onClick={() => { void watch(person.user); showVoice(); onClose() }}>Watch</Button>}
-          {!me && live.me?.moderator && (
-            <Button look="danger" onClick={() => { ask(server, `/api/rooms/${room}/voice/${person.user}`, { method: 'DELETE' }).catch(complain); onClose() }}>Remove from voice</Button>
-          )}
-        </div>
-      </div>
-    </Modal>
-  )
-}
-
-function VoiceItem({ server, room }: { server: string; room: Room }) {
+function VoiceItem({ server, room, look, on }: { server: string; room: Room; look?: string; on: ButtonHTMLAttributes<HTMLButtonElement> }) {
   const live = useLive(server)
   const at = useStore((s) => s.page)
   const people = live.voice[room.id] ?? []
   const here = at.at === 'voice' && at.room === room.id
   return (
-    <div>
-      <button type="button" className={cx('item', here && 'here')} aria-current={here || undefined} onClick={() => { go({ at: 'voice', room: room.id }); void join(server, room.id) }}>
+    <div data-room={room.id} className={look}>
+      <button type="button" {...on} className={cx('item', here && 'here')} aria-current={here || undefined} onClick={() => { go({ at: 'voice', room: room.id }); void join(server, room.id) }}>
         <Icon name="speaker" size={18} /><span>{room.name}</span>{isUnread(live, room.id) && <i className="dot" aria-label="Unread" />}{people.length > 0 && <small>{people.length}/{room.people_limit}</small>}
       </button>
       {people.map((p) => <PersonInVoice key={p.user} server={server} room={room.id} person={p} />)}
@@ -130,13 +107,12 @@ export function RoomDialog({ server, room, kind, onClose }: { server: string; ro
     } catch (e) { setError((e as { text: string }).text) } finally { setBusy(false) }
   }
   if (deleting && room) {
-    return <Confirm title={`Delete ${room.name}?`} text={room.kind === 'text' ? 'Everything said in it is deleted for everyone.' : 'Whoever is in it is disconnected.'} yes="Delete room" onClose={onClose}
-      onYes={() => ask(server, `/api/rooms/${room.id}`, { method: 'DELETE' }).then(() => go({ at: 'home' })).catch(complain)} />
+    return <DeleteRoom server={server} room={room} onClose={onClose} />
   }
   return (
     <Modal title={room ? 'Room settings' : kind === 'text' ? 'New text room' : 'New voice room'} onClose={onClose}>
       <form className="stack" onSubmit={(e) => { e.preventDefault(); void save() }}>
-        <TextField label="Name" autoFocus maxLength={48} value={name} error={error} onChange={(e) => setName(e.target.value)} />
+        <TextField label="Name" data-first maxLength={48} value={name} error={error} onChange={(e) => setName(e.target.value)} />
         {kind === 'text' && <TextField label="Topic" maxLength={200} value={topic} onChange={(e) => setTopic(e.target.value)} />}
         <footer>{room && <Button look="danger" onClick={() => setDeleting(true)}>Delete room</Button>}<Button look="main" type="submit" busy={busy} disabled={!name.trim()}>{room ? 'Save' : 'Create room'}</Button></footer>
       </form>
@@ -153,6 +129,9 @@ export function Sidebar({ server }: { server: Server }) {
   const text = live.rooms.filter((r) => r.kind === 'text')
   const voice = live.rooms.filter((r) => r.kind === 'voice')
   const manages = can(me, 'manage_rooms')
+  const at = useStore((s) => s.page.at)
+  const uploads = useStore((s) => s.sending.filter((x) => x.server === server.id && !x.inRoom && x.state !== 'done').length)
+  const { on, look, extras } = useRoomTools(server.id, manages)
   const section = (name: string, kind: 'text' | 'voice') => (
     <h3>{name}{manages && <IconButton icon="plus" size={16} label={kind === 'text' ? 'New text room' : 'New voice room'} onClick={() => setMaking(kind)} />}</h3>
   )
@@ -163,16 +142,19 @@ export function Sidebar({ server }: { server: Server }) {
         {can(me, 'invite_people') && <IconButton icon="people" label="Invite people" className="blue" onClick={() => setInviting(true)} />}
       </header>
       <div className="scroll">
-        <h3>Library{can(me, 'upload') && <Button icon="upload" className="small" onClick={() => go({ at: 'upload' })}>Upload</Button>}</h3>
-        <Item page={{ at: 'videos' }} icon="video" name="Videos" />
-        <Item page={{ at: 'images' }} icon="image" name="Images" />
+        <div className="library">
+          <h3>Library</h3>
+          <Item page={{ at: 'videos' }} icon="video" name="Videos" />
+          <Item page={{ at: 'images' }} icon="image" name="Images" />
+          {(uploads > 0 || at === 'upload') && <Item page={{ at: 'upload' }} icon="upload" name="Uploads" count={uploads ? String(uploads) : undefined} />}
+        </div>
         {me && <Item page={{ at: 'profile', username: me.username }} icon="user" name="My profile" />}
         {live.status !== 'no_rooms' && (
           <>
             {(text.length > 0 || manages) && section('Rooms', 'text')}
-            {text.map((r) => <Item key={r.id} page={{ at: 'text', room: r.id }} icon="hash" name={r.name} strong={isUnread(live, r.id)} badge={isUnread(live, r.id)} />)}
+            <div className="rooms">{text.map((r, i) => <div key={r.id} data-room={r.id} className={look(r, i === text.length - 1)}><Item {...on(r)} page={{ at: 'text', room: r.id }} icon="hash" name={r.name} strong={isUnread(live, r.id)} badge={isUnread(live, r.id)} /></div>)}</div>
             {(voice.length > 0 || manages) && section('Voice', 'voice')}
-            {voice.map((r) => <VoiceItem key={r.id} server={server.id} room={r} />)}
+            <div className="rooms">{voice.map((r, i) => <VoiceItem key={r.id} server={server.id} room={r} look={look(r, i === voice.length - 1)} on={on(r)} />)}</div>
           </>
         )}
       </div>
@@ -187,6 +169,7 @@ export function Sidebar({ server }: { server: Server }) {
           <IconButton icon="gear" label="Settings" onClick={() => go({ at: 'settings', tab: 'voice' })} />
         </div>
       </footer>
+      {extras}
       {inviting && <InviteDialog server={server} onClose={() => setInviting(false)} />}
       {making && <RoomDialog server={server.id} kind={making} onClose={() => setMaking(null)} />}
     </aside>

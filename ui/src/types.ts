@@ -1,4 +1,4 @@
-export type Server = { id: string; name: string; username: string; shown: string; origin: string; encrypted: boolean; signed_in: boolean }
+export type Server = { id: string; name: string; picture?: string | null; username: string; shown: string; origin: string; encrypted: boolean; signed_in: boolean }
 
 export type Me = {
   id: number; username: string; name: string; avatar_url: string | null; admin: boolean; moderator: boolean

@@ -21,6 +21,14 @@ pub struct Info {
     pub voice: bool,
     #[serde(default)]
     pub account_requests: bool,
+    #[serde(default)]
+    pub picture: Option<String>,
+}
+
+/// The picture a server has for itself, as the interface may show it: small, and nothing but WebP.
+fn is_picture(text: &str) -> bool {
+    text.len() <= 128 * 1024 && text.strip_prefix("data:image/webp;base64,")
+        .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b)))
 }
 
 #[derive(Clone)]
@@ -73,6 +81,7 @@ impl Api {
         }
         let mut info: Info = serde_json::from_value(found).map_err(|_| not())?;
         info.name = info.name.chars().filter(|c| !c.is_control()).take(80).collect();
+        info.picture = info.picture.filter(|p| is_picture(p));
         Ok(info)
     }
 

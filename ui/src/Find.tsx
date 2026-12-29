@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Icon } from './icons'
-import { ask, go, type Page, useLive } from './store'
+import { ask, can, go, type Page, useLive } from './store'
 import type { Image, Video } from './types'
 import { cx, Modal, useLoad } from './ui'
 import { join } from './voice'
@@ -21,6 +21,7 @@ export function QuickFind({ server, onClose }: { server: string; onClose: () => 
   const all: Hit[] = [
     ...live.rooms.map((r): Hit => ({ key: `r${r.id}`, icon: r.kind === 'text' ? 'hash' : 'speaker', name: r.name, about: r.kind === 'text' ? 'Room' : 'Voice room', page: { at: r.kind, room: r.id }, then: r.kind === 'voice' ? () => void join(server, r.id) : undefined })),
     ...live.people.map((p): Hit => ({ key: `p${p.id}`, icon: 'user', name: p.name, about: `@${p.username}`, page: { at: 'profile', username: p.username } })),
+    ...(can(live.me, 'upload') ? [{ key: 'upload', icon: 'upload', name: 'Upload files', about: 'Library', page: { at: 'upload' } } as Hit] : []),
     ...(data ?? []),
   ]
   const words = text.toLowerCase().split(/\s+/).filter(Boolean)
@@ -28,7 +29,7 @@ export function QuickFind({ server, onClose }: { server: string; onClose: () => 
   const open = (h?: Hit) => { if (h) { go(h.page); h.then?.(); onClose() } }
   return (
     <Modal title="Find" onClose={onClose}>
-      <input autoFocus aria-label="Find a clip, room or person" placeholder="A clip, room or person" value={text} onChange={(e) => { setText(e.target.value); setAt(0) }}
+      <input data-first aria-label="Find a clip, room or person" placeholder="A clip, room or person" value={text} onChange={(e) => { setText(e.target.value); setAt(0) }}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown') { e.preventDefault(); setAt((n) => Math.min(n + 1, hits.length - 1)) }
           if (e.key === 'ArrowUp') { e.preventDefault(); setAt((n) => Math.max(n - 1, 0)) }

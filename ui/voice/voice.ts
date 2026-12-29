@@ -8,6 +8,7 @@ import {
 } from 'livekit-client'
 import './voice.css'
 import type { Device, Ended, FromVoice, Sound, ToVoice } from './messages'
+import { play } from './sounds'
 
 const APP = ['http://tauri.localhost', 'tauri://localhost', ...(import.meta.env.DEV || import.meta.env.MODE === 'bridge' ? ['http://127.0.0.1:5173'] : [])]
 const parentOrigin = location.ancestorOrigins?.[0]
@@ -81,7 +82,6 @@ async function join(m: Extract<ToVoice, { do: 'join' }>) {
   const current = () => voice === room
   room.on(RoomEvent.Reconnecting, () => current() && say({ is: 'voice', state: 'reconnecting' }))
   room.on(RoomEvent.Reconnected, () => current() && say({ is: 'voice', state: 'connected' }))
-  room.on(RoomEvent.ActiveSpeakersChanged, (all) => current() && say({ is: 'speaking', users: all.map((p) => uid(p)).filter(Boolean) }))
   room.on(RoomEvent.Disconnected, (reason) => {
     if (!current()) return
     voice = null
@@ -99,6 +99,7 @@ async function join(m: Extract<ToVoice, { do: 'join' }>) {
   }
   if (!current()) return void room.disconnect()
   hear(room)
+  startEars()
   say({ is: 'voice', state: 'connected' })
   await openMic(room)
 }
@@ -119,6 +120,72 @@ async function setMuted(on: boolean) {
 
 function setVolumes() {
   for (const p of voice?.remoteParticipants.values() ?? []) if (uid(p)) p.setVolume(deaf ? 0 : volumes[uid(p)] ?? 1)
+}
+
+// ---- who is talking -----------------------------------------------------------------------
+
+/** How loud it is now, in decibels: 0 is the most there can be, and silence is about -120. */
+function loudness(meter: AnalyserNode) {
+  const wave = new Float32Array(meter.fftSize)
+  meter.getFloatTimeDomainData(wave)
+  return 20 * Math.log10(Math.sqrt(wave.reduce((sum, v) => sum + v * v, 0) / wave.length) + 1e-6)
+}
+
+function meterOf(context: AudioContext, stream: MediaStream) {
+  const meter = context.createAnalyser()
+  meter.fftSize = 2048
+  const source = context.createMediaStreamSource(stream)
+  source.connect(meter)
+  return { meter, source }
+}
+
+/** Talking starts at the first of these, and lasts while it is above the second. */
+const STARTS = -45
+const LASTS = -52
+/** So that the gaps between words don't flicker. */
+const HOLD = 300
+
+type Ear = ReturnType<typeof meterOf> & { track: MediaStreamTrack; until: number }
+let ears: { context: AudioContext; by: Map<number, Ear>; timer: number; told: string } | null = null
+
+/** Measured here, from the sound itself: the server says who talks too, but most of a second late. */
+function startEars() {
+  stopEars()
+  ears = { context: new AudioContext(), by: new Map(), timer: window.setInterval(listenIn, 40), told: '' }
+}
+
+function stopEars() {
+  if (!ears) return
+  clearInterval(ears.timer)
+  void ears.context.close()
+  ears = null
+}
+
+function listenIn() {
+  if (!ears) return
+  if (!voice) return stopEars()
+  const { context, by } = ears
+  const now = performance.now()
+  const tracks = new Map<number, MediaStreamTrack>()
+  for (const p of [voice.localParticipant, ...voice.remoteParticipants.values()]) {
+    const mic = p.getTrackPublication(Track.Source.Microphone)
+    if (uid(p) && mic?.track && !mic.isMuted) tracks.set(uid(p), mic.track.mediaStreamTrack)
+  }
+  // A track is another one after the microphone changes, or a connection is made anew.
+  for (const [user, ear] of by) {
+    if (tracks.get(user) === ear.track) continue
+    ear.source.disconnect()
+    by.delete(user)
+  }
+  for (const [user, track] of tracks) {
+    let ear = by.get(user)
+    if (!ear) by.set(user, ear = { ...meterOf(context, new MediaStream([track])), track, until: 0 })
+    if (loudness(ear.meter) > (ear.until > now ? LASTS : STARTS)) ear.until = now + HOLD
+  }
+  const users = [...by].filter(([, ear]) => ear.until > now).map(([user]) => user)
+  if (users.join() === ears.told) return
+  ears.told = users.join()
+  say({ is: 'speaking', users })
 }
 
 // ---- watching -----------------------------------------------------------------------------
@@ -208,15 +275,8 @@ async function startTest(s?: Sound) {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { ...capture(), deviceId: sound.mic ? { ideal: sound.mic } : undefined } })
     const context = new AudioContext()
-    const meter = context.createAnalyser()
-    meter.fftSize = 1024
-    context.createMediaStreamSource(stream).connect(meter)
-    const wave = new Float32Array(meter.fftSize)
-    const timer = window.setInterval(() => {
-      meter.getFloatTimeDomainData(wave)
-      const db = 20 * Math.log10(Math.sqrt(wave.reduce((sum, v) => sum + v * v, 0) / wave.length) + 1e-6)
-      say({ is: 'level', value: Math.min(1, Math.max(0, (db + 60) / 50)) })
-    }, 60)
+    const { meter } = meterOf(context, stream)
+    const timer = window.setInterval(() => say({ is: 'level', value: Math.min(1, Math.max(0, (loudness(meter) + 60) / 50)) }), 33)
     test = { stream, context, timer }
     // Names of devices are only given to a page that was let at one.
     await devices()
@@ -263,6 +323,7 @@ async function handle(m: ToVoice) {
     case 'unwatch': return unwatch()
     case 'watch_volume': watchVolume = Math.min(1, Math.max(0, m.value)); return setWatchVolume()
     case 'devices': return devices()
+    case 'play': return play(m.chime, m.speaker)
     case 'test': return m.on ? startTest(m.sound) : stopTest()
   }
 }

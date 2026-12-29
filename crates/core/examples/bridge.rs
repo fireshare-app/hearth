@@ -56,6 +56,12 @@ async fn call(State(b): State<Bridge>, Path(what): Path<String>, body: Bytes) ->
     if what == "dev_pick_files" {
         return json(StatusCode::OK, &b.app.add_files(b.files));
     }
+    if what == "dev_paste_picture" {
+        return match b.app.add_picture(&body) {
+            Ok(v) => json(StatusCode::OK, &v),
+            Err(e) => json(StatusCode::BAD_REQUEST, &e),
+        };
+    }
     let args = serde_json::from_slice(&body).unwrap_or(Value::Null);
     // As in the app: what was asked for goes on, though who asked went away.
     match tokio::spawn(async move { b.app.call(&what, args).await }).await {

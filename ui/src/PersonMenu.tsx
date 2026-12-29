@@ -1,0 +1,50 @@
+// What a right click on someone in voice offers.
+import { type MouseEvent, type ReactNode, useState } from 'react'
+import { Icon } from './icons'
+import { ask, complain, go, useLive } from './store'
+import type { InVoice } from './types'
+import { ContextMenu, cx } from './ui'
+import { setVolume, showVoice, useVoice, volumeOf, watch } from './voice'
+
+type Open = { user: number; x: number; y: number; key: number }
+let key = 0
+
+/** `on` goes on whatever stands for a person, and `menu` anywhere beside it. */
+export function usePersonMenu(server: string, room: number) {
+  const live = useLive(server)
+  const [open, setOpen] = useState<Open | null>(null)
+  // Someone who leaves meanwhile takes the menu along.
+  const person = open && live.voice[room]?.find((p) => p.user === open.user)
+  return {
+    on: (user: number) => ({
+      tabIndex: 0, 'aria-haspopup': 'menu' as const,
+      onContextMenu: (e: MouseEvent) => { e.preventDefault(); setOpen({ user, x: e.clientX, y: e.clientY, key: ++key }) },
+    }),
+    menu: open && person && <PersonMenu key={open.key} server={server} room={room} person={person} at={open} onClose={() => setOpen((now) => (now === open ? null : now))} />,
+  }
+}
+
+function PersonMenu({ server, room, person, at, onClose }: { server: string; room: number; person: InVoice; at: Open; onClose: () => void }) {
+  const live = useLive(server)
+  const v = useVoice()
+  const [volume, setMine] = useState(volumeOf(person.user))
+  const who = live.people.find((p) => p.id === person.user)
+  const here = v.server === server && v.room === room && v.state !== 'off'
+  const me = live.me?.id === person.user
+  const item = (icon: string, name: ReactNode, act: () => void, bad = false) => (
+    <button type="button" role="menuitem" className={cx(bad && 'bad')} onClick={() => { onClose(); act() }}><Icon name={icon} size={17} />{name}</button>
+  )
+  return (
+    <ContextMenu at={at} label={who?.name ?? 'Someone'} onClose={onClose}>
+      {here && !me && (
+        <label className="volume">
+          <span>Volume for you<b>{Math.round(volume * 100)}%</b></span>
+          <input type="range" min={0} max={1} step={0.05} value={volume} onChange={(e) => { setMine(+e.target.value); setVolume(person.user, +e.target.value) }} />
+        </label>
+      )}
+      {here && !me && person.sharing && item('eye', 'Watch their screen', () => { void watch(person.user); showVoice() })}
+      {who && item('user', 'Profile', () => go({ at: 'profile', username: who.username }))}
+      {!me && live.me?.moderator && item('hangup', 'Remove from voice', () => void ask(server, `/api/rooms/${room}/voice/${person.user}`, { method: 'DELETE' }).catch(complain), true)}
+    </ContextMenu>
+  )
+}

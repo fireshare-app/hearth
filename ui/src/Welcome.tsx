@@ -9,23 +9,35 @@ import { Button, Check, ServerIcon, Tabs, TextField } from './ui'
 
 type Found = {
   kind: 'invite' | 'server'; origin: string; shown: string; encrypted: boolean; from: string | null; known: string | null
-  info: { name: string; rooms: boolean; voice: boolean; account_requests: boolean }
+  info: { name: string; picture?: string | null; rooms: boolean; voice: boolean; account_requests: boolean }
+}
+
+/** The server an opened invite says it is from. Only for showing: the core reads the link itself. */
+function serverOf(link: string) {
+  try {
+    const url = new URL(link)
+    return new URL(url.searchParams.get('server') ?? link)
+  } catch { return null }
 }
 
 export function Welcome({ text: first, again }: { text: string; again?: Server }) {
   const [text, setText] = useState(first)
+  // An invite that was opened, until something else is to be typed. Any web page can open one,
+  // so its server hears nothing from here before someone chooses to go on.
+  const [opened, setOpened] = useState(() => serverOf(first))
+  const mine = useStore((s) => s.servers.find((x) => x.signed_in && x.origin === opened?.origin))
   const [found, setFound] = useState<Found | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const any = useStore((s) => s.servers.some((x) => x.signed_in))
 
   if (again) {
-    return <Account text={again.origin} again={again.username} found={{ kind: 'server', origin: again.origin, shown: again.shown, encrypted: again.encrypted, from: null, known: null, info: { name: again.name, rooms: true, voice: true, account_requests: false } }} />
+    return <Account text={again.origin} again={again.username} found={{ kind: 'server', origin: again.origin, shown: again.shown, encrypted: again.encrypted, from: null, known: null, info: { name: again.name, picture: again.picture, rooms: true, voice: true, account_requests: false } }} />
   }
   if (found) return <Account text={text} found={found} back={() => setFound(null)} />
 
-  const look = async (e: FormEvent) => {
-    e.preventDefault()
+  const look = async (e?: FormEvent) => {
+    e?.preventDefault()
     setBusy(true)
     setError(null)
     try {
@@ -38,6 +50,23 @@ export function Welcome({ text: first, again }: { text: string; again?: Server }
       setBusy(false)
     }
   }
+  if (opened) {
+    return (
+      <main className="page middle">
+        <div className="welcome">
+          <img src={logo} alt="" width={56} />
+          <h1>{mine ? `You're already on ${mine.name}` : `You're invited to ${opened.host}`}</h1>
+          <p className="lead">{mine ? `You're signed in to ${mine.shown} as ${mine.username}, so you don't need this invite. A new account made with it would take that one's place in this app.`
+            : 'Continue only if you know who sent you this invite.'}</p>
+          {error && <p className="error" role="alert">{error}</p>}
+          {mine ? <Button look="main" onClick={() => open(mine.id)}>Open {mine.name}</Button> : <Button look="main" busy={busy} onClick={() => void look()}>{error ? 'Try again' : 'Continue'}</Button>}
+          {mine && <Button busy={busy} onClick={() => void look()}>Make a new account</Button>}
+          <Button look="quiet" onClick={() => { setOpened(null); setText(''); setError(null) }}>Use another invite or address</Button>
+          {any && !mine && <Button look="quiet" onClick={() => set({ adding: null })}>Back</Button>}
+        </div>
+      </main>
+    )
+  }
   return (
     <main className="page middle">
       <form className="welcome" onSubmit={look}>
@@ -45,8 +74,7 @@ export function Welcome({ text: first, again }: { text: string; again?: Server }
         <h1>Connect to a server</h1>
         <p className="lead">Paste the invite a friend sent you, or type your own server's address.</p>
         <TextField label="Invite link or server address" autoFocus value={text} error={error} spellCheck={false} autoComplete="off" placeholder="clips.example.com"
-          onChange={(e) => { setText(e.target.value); setError(null) }}
-          hint={first ? 'You opened this invite from a link. Continue only if you know who sent it.' : undefined} />
+          onChange={(e) => { setText(e.target.value); setError(null) }} />
         <Button look="main" type="submit" busy={busy} disabled={!text.trim()}>Continue</Button>
         <p className="hint">No server yet? <button type="button" className="as-link" onClick={() => host.openLink('https://github.com/fireshare-app/fireshare')}>See how to set one up</button></p>
         {any && <Button look="quiet" onClick={() => set({ adding: null })}>Back</Button>}
@@ -93,7 +121,7 @@ function Account({ text, found, again, back }: { text: string; found: Found; aga
     <main className="page middle">
       <form className="welcome" onSubmit={submit}>
         <div className="joining">
-          <ServerIcon name={found.info.name} size={56} />
+          <ServerIcon name={found.info.name} picture={found.info.picture} size={56} />
           <div>
             <h1>{way === 'new' ? 'Join' : 'Sign in to'} {found.info.name}</h1>
             <p className={found.encrypted ? 'secure' : 'insecure'}><Icon name={found.encrypted ? 'lock' : 'unlocked'} size={14} />{found.shown}</p>

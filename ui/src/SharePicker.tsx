@@ -39,7 +39,7 @@ function Setup({ size, onDone }: { size: number; onDone: () => void }) {
   const get = async () => {
     setError(null)
     setHave(0)
-    try { await call('share_setup'); onDone() } catch (e) { setError(failure(e).text); setHave(null) }
+    try { await call('share_setup'); onDone() } catch (e) { setError(failure(e).text) } finally { setHave(null) }
   }
   return (
     <div className="stack">

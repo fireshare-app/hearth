@@ -1,12 +1,10 @@
 // A clip or a picture from the library, inside a message, and choosing one to post.
 import { useState } from 'react'
-import { media as mediaUrl } from './bridge'
+import { thumb } from './bridge'
 import { Icon } from './icons'
 import { ask, go } from './store'
 import type { Attached, Image, Video } from './types'
-import { duration, Loading, Modal, Tabs, useLoad } from './ui'
-
-export const thumb = (server: string, m: Attached) => mediaUrl(server, m.type === 'video' ? `/_content/derived/${m.id}/thumbnail` : `/_content/derived/${m.id}/thumbnail.webp`)
+import { Button, duration, Loading, Modal, Tabs, useLoad } from './ui'
 
 export function MediaCard({ server, media: m }: { server: string; media: Attached }) {
   const { data, error } = useLoad<Video | Image>(() => ask(server, `/api/${m.type}/details/${m.id}`), [server, m.id])
@@ -23,7 +21,7 @@ export function MediaCard({ server, media: m }: { server: string; media: Attache
   )
 }
 
-export function ClipPicker({ server, onPick, onClose }: { server: string; onPick: (m: Attached) => void; onClose: () => void }) {
+export function ClipPicker({ server, onPick, onUpload, onClose }: { server: string; onPick: (m: Attached) => void; onUpload?: () => void; onClose: () => void }) {
   const [kind, setKind] = useState<'video' | 'image'>('video')
   const [find, setFind] = useState('')
   const { data, error, reload } = useLoad(async () => {
@@ -34,7 +32,7 @@ export function ClipPicker({ server, onPick, onClose }: { server: string; onPick
   const shown = data?.filter((x) => x.type === kind && (x.title ?? '').toLowerCase().includes(find.toLowerCase())).slice(0, 60)
   return (
     <Modal wide title="Post from the library" onClose={onClose}>
-      <div className="row"><Tabs value={kind} onChange={setKind} options={[{ value: 'video', name: 'Videos' }, { value: 'image', name: 'Images' }]} /><input aria-label="Find" placeholder="Find by title" value={find} onChange={(e) => setFind(e.target.value)} /></div>
+      <div className="row"><Tabs value={kind} onChange={setKind} options={[{ value: 'video', name: 'Videos' }, { value: 'image', name: 'Images' }]} /><input aria-label="Find" placeholder="Find by title" value={find} onChange={(e) => setFind(e.target.value)} />{onUpload && <Button icon="upload" onClick={onUpload}>Upload a file</Button>}</div>
       {!shown ? <Loading error={error} retry={reload} /> : (
         <div className="pick-grid">{shown.map((x) => <button key={x.id} type="button" onClick={() => onPick({ type: x.type, id: x.id })}><img src={thumb(server, x)} alt="" loading="lazy" /><span>{x.title}</span></button>)}</div>
       )}

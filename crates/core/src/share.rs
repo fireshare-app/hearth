@@ -27,6 +27,11 @@ impl Places {
         self.obs.is_some() || runtime::ready(&self.data)
     }
 
+    /// Fetches OBS to where it is looked for. That isn't the folder the settings are in.
+    pub async fn set_up(&self, progress: impl Fn(u64) + Send + Sync) -> Result<()> {
+        runtime::download(&self.data, progress).await
+    }
+
     /// OBS finds its libraries, and the programs it tries encoders with, in the folder of
     /// the program that runs it. So the sharing program is put in there with it.
     fn program(&self) -> Result<(PathBuf, PathBuf)> {

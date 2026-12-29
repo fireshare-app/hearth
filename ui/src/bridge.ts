@@ -5,7 +5,7 @@ import { listen as tauriListen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 
 export type Failure = { code: string; text: string; detail?: Record<string, unknown> }
-export type Picked = { file: number; name: string; size: number; kind: 'video' | 'image' | null }
+export type Picked = { file: number; name: string; size: number; kind: 'video' | 'image' | null; title?: string }
 
 const DEV = import.meta.env.DEV
 const inApp = isTauri()
@@ -46,11 +46,23 @@ export function media(server: string, path: string): string {
   return `${WINDOWS ? 'http://fsmedia.localhost' : 'fsmedia://localhost'}/${server}${path}`
 }
 
+export const thumb = (server: string, m: { type: 'video' | 'image'; id: string }) => media(server, `/_content/derived/${m.id}/thumbnail${m.type === 'image' ? '.webp' : ''}`)
+
 export const VOICE = DEV && !inApp ? 'http://127.0.0.1:5174' : WINDOWS ? 'http://fsvoice.frame.localhost' : 'fsvoice://frame.localhost'
 
 /** What only the window can do. In a browser these do nothing, or the nearest thing. */
 export const host = {
   pickFiles: () => (DEV && !inApp ? overHttp<Picked[]>('dev_pick_files', {}) : invoke<Picked[]>('pick_files')),
+  /** The files that were copied, in Explorer say: a browser has no way to ask. */
+  pasteFiles: () => (DEV && !inApp ? Promise.resolve<Picked[]>([]) : invoke<Picked[]>('paste_files')),
+  /** A copied picture that is no file. */
+  pastePicture: async (picture: Blob): Promise<Picked[]> => {
+    const bytes = new Uint8Array(await picture.arrayBuffer())
+    if (!DEV || inApp) return invoke('paste_picture', bytes)
+    const r = await fetch(`${BRIDGE}/call/dev_paste_picture`, { method: 'POST', body: bytes })
+    if (!r.ok) throw await r.json()
+    return r.json()
+  },
   openLink: (url: string) => (DEV && !inApp ? void window.open(url, '_blank', 'noopener') : void invoke('open_link', { url })),
   takeLink: () => (inApp ? invoke<string | null>('take_link') : Promise.resolve(null)),
   inVoice: (on: boolean) => { if (inApp) void invoke('in_voice', { on }) },

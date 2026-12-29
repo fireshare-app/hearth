@@ -16,7 +16,7 @@ function Edit({ server, p, onClose }: { server: string; p: Profile; onClose: () 
   return (
     <Modal title="Edit profile" about="Your picture, banner and password are changed on the website." onClose={onClose}>
       <form className="stack" onSubmit={(e) => { e.preventDefault(); void save() }}>
-        <TextField label="Name" autoFocus value={name} placeholder={p.username} maxLength={64} onChange={(e) => setName(e.target.value)} />
+        <TextField label="Name" data-first value={name} placeholder={p.username} maxLength={64} onChange={(e) => setName(e.target.value)} />
         <Field label="About you">{(id) => <textarea id={id} rows={4} value={bio} maxLength={1000} onChange={(e) => setBio(e.target.value)} />}</Field>
         <footer><Button look="main" type="submit" busy={busy}>Save</Button></footer>
       </form>

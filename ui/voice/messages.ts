@@ -2,6 +2,9 @@
 
 export type Sound = { mic?: string; speaker?: string; echo: boolean; noise: boolean; gain: boolean }
 
+/** The app's own sounds: a message, someone joining your voice room, you joining one, and you or someone leaving it. */
+export type Chime = 'message' | 'joined' | 'connected' | 'disconnected'
+
 export type ToVoice =
   | { do: 'join'; url: string; token: string; sound: Sound; muted: boolean; deaf: boolean; volumes: Record<number, number> }
   | { do: 'leave' }
@@ -13,6 +16,7 @@ export type ToVoice =
   | { do: 'unwatch' }
   | { do: 'watch_volume'; value: number }
   | { do: 'devices' }
+  | { do: 'play'; chime: Chime; speaker?: string }
   | { do: 'test'; on: boolean; sound?: Sound }
 
 /** Why a connection ended by itself. */

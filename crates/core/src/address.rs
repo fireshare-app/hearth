@@ -234,6 +234,9 @@ mod tests {
         assert_eq!((i.server.origin().as_str(), i.code.as_str()), ("https://clips.example.com", CODE));
         let i = invite(&format!("fireshare://join?server=https%3A%2F%2Fclips.example.com#{CODE}")).unwrap();
         assert_eq!(i.server.origin(), "https://clips.example.com");
+        // As a browser or Windows hands it on.
+        let i = invite(&format!("fireshare://join/?server=https%3A%2F%2Fclips.example.com#{CODE}")).unwrap();
+        assert_eq!((i.server.origin().as_str(), i.code.as_str()), ("https://clips.example.com", CODE));
         for link in [
             format!("https://clips.example.com/other#{CODE}"), "https://clips.example.com/join".into(), "https://clips.example.com/join#short".into(),
             format!("fireshare://settings?server=https://x.com#{CODE}"), format!("fireshare://join#{CODE}"),

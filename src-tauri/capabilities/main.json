@@ -7,6 +7,8 @@
   "permissions": [
     "allow-call",
     "allow-pick-files",
+    "allow-paste-files",
+    "allow-paste-picture",
     "allow-open-link",
     "allow-take-link",
     "allow-in-voice",

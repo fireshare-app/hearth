@@ -1,8 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { failure, host, media } from './bridge'
+import { failure, host, media, thumb } from './bridge'
 import { Icon } from './icons'
-import { thumb } from './MediaCard'
-import { ask, can, complain, go, note, sendMessage, useLive, useStore } from './store'
+import { ask, back, can, complain, go, note, sendMessage, useLive, useStore } from './store'
 import type { Game, Image, Tag, Uploader, Video } from './types'
 import { Avatar, Button, Confirm, cx, day, duration, Empty, Field, IconButton, Loading, Modal, pathOf, Select, Tabs, TextField, useLoad } from './ui'
 import { Words } from './TextRoom'
@@ -177,7 +176,7 @@ function PostTo({ server, kind, id, onClose }: { server: string; kind: 'video' |
     <Modal title="Post to a room" onClose={onClose}>
       <form className="stack" onSubmit={(e) => { e.preventDefault(); void post() }}>
         <Field label="Room">{(i) => <Select id={i} value={room} onChange={setRoom} options={rooms.map((r) => ({ value: r.id, name: `#${r.name}` }))} />}</Field>
-        <TextField label="Say something with it" autoFocus maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} />
+        <TextField label="Say something with it" data-first maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} />
         <footer><Button look="main" type="submit" busy={busy} disabled={!room}>Post</Button></footer>
       </form>
     </Modal>
@@ -236,7 +235,7 @@ function Details({ server, item, mayEdit, mayDelete, onSaved }: { server: string
         </footer>
       )}
       {deleting && <Confirm title={`Delete ${item.title}?`} text="It's removed from the server for everyone." yes="Delete" onClose={() => setDeleting(false)}
-        onYes={() => ask(server, `/api/${item.kind}/delete/${item.id}`, { method: 'DELETE' }).then(() => { note('Deleted.'); go({ at: item.kind === 'video' ? 'videos' : 'images' }) }).catch(complain)} />}
+        onYes={() => ask(server, `/api/${item.kind}/delete/${item.id}`, { method: 'DELETE' }).then(() => { note('Deleted.'); back() }).catch(complain)} />}
     </aside>
   )
 }
@@ -335,12 +334,12 @@ export function VideoDetails({ server, id }: { server: string; id: string }) {
     return { ...video, tags: tags ?? video.tags ?? [], game_id: game?.game?.id ?? game?.game_id ?? game?.id ?? null }
   }, [server, id])
   const [turn, setTurn] = useState(0)
-  if (!v) return <main className="page"><header className="page-head"><IconButton icon="back" label="Back" onClick={() => go({ at: 'videos' })} /></header><Loading error={error} retry={reload} /></main>
+  if (!v) return <main className="page"><header className="page-head"><IconButton icon="back" label="Back" onClick={back} /></header><Loading error={error} retry={reload} /></main>
   const locked = v.info.has_password && !v.info.session_unlocked
   return (
     <>
       <main className="page">
-        <header className="page-head"><IconButton icon="back" label="Back" onClick={() => go({ at: 'videos' })} /><h1>{v.info.title}</h1><p /><Actions server={server} kind="video" id={id} /></header>
+        <header className="page-head"><IconButton icon="back" label="Back" onClick={back} /><h1>{v.info.title}</h1><p /><Actions server={server} kind="video" id={id} /></header>
         <div className="scroll">
           {locked ? <Locked server={server} id={id} onOpen={reload} /> : <Player server={server} video={v} />}
           <div className="pad stack">
@@ -368,11 +367,11 @@ export function ImageDetails({ server, id }: { server: string; id: string }) {
     return { ...image, tags: image.tags ?? [], gameId: game?.game?.id ?? game?.game_id ?? game?.id ?? null }
   }, [server, id])
   const [turn, setTurn] = useState(0)
-  if (!i) return <main className="page"><header className="page-head"><IconButton icon="back" label="Back" onClick={() => go({ at: 'images' })} /></header><Loading error={error} retry={reload} /></main>
+  if (!i) return <main className="page"><header className="page-head"><IconButton icon="back" label="Back" onClick={back} /></header><Loading error={error} retry={reload} /></main>
   return (
     <>
       <main className="page">
-        <header className="page-head"><IconButton icon="back" label="Back" onClick={() => go({ at: 'images' })} /><h1>{i.info.title}</h1><p /><Actions server={server} kind="image" id={id} /></header>
+        <header className="page-head"><IconButton icon="back" label="Back" onClick={back} /><h1>{i.info.title}</h1><p /><Actions server={server} kind="image" id={id} /></header>
         <div className={cx('scroll', 'picture-page')}><img src={media(server, `/_content/derived/${id}/image.webp`)} alt={i.info.title} /></div>
       </main>
       <Details key={`${id}/${turn}`} server={server} mayEdit={mineOr(me, i.uploader, 'edit_any', 'edit_own')} mayDelete={mineOr(me, i.uploader, 'delete_any', 'delete_own')} onSaved={() => { reload(); setTimeout(() => setTurn((t) => t + 1), 600) }}

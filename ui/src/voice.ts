@@ -1,8 +1,9 @@
 // Being in voice: what the interface knows of it, and its side of the talk with the voice
 // frame (voice/voice.ts), which does the actual talking.
 import { useSyncExternalStore } from 'react'
-import type { Device, Ended, FromVoice, Sound, ToVoice } from '../voice/messages'
+import type { Chime, Device, Ended, FromVoice, Sound, ToVoice } from '../voice/messages'
 import { call, failure, host, listen, VOICE } from './bridge'
+import type { InVoice, Message } from './types'
 import { ask, complain, get, liveOf, note, open, saveSettings } from './store'
 
 export type Sharing = { state: 'starting' | 'live'; height?: number; fps?: number; kbps?: number; dropped?: number; encoder?: string }
@@ -56,7 +57,7 @@ const socket = (server: string) => {
 export async function join(server: string, room: number) {
   if (isUnsafe) return note(UNSAFE, true)
   if (v.server === server && v.room === room && v.state !== 'off') return
-  if (v.state !== 'off') await leave()
+  if (v.state !== 'off') await leave(true)
   set({ server, room, state: 'joining', speaking: [], ms: null, over: null, mic: 'ok', watching: null })
   tries = 0
   setTimeout(() => {
@@ -68,6 +69,9 @@ export async function join(server: string, room: number) {
 }
 
 let tries = 0
+/** Whether this room was got into, and who else is in it as far as was last heard. */
+let was = false
+let there: number[] | null = null
 async function enter() {
   const { server, room } = v
   if (!server || !room) return
@@ -93,15 +97,19 @@ function again() {
   setTimeout(() => void enter(), 1000 * Math.min(tries * 2, 10))
 }
 
-function off() {
+/** `quiet` when another room is joined right after, which has a sound of its own. */
+function off(quiet = false) {
+  if (!quiet && was) chime('disconnected')
+  was = false
+  there = null
   if (v.sharing) void stopSharing()
   say({ do: 'leave' })
   host.inVoice(false)
   set({ server: null, room: null, state: 'off', speaking: [], watching: null, ms: null, over: null, talking: false })
 }
-export async function leave() {
+export async function leave(quiet = false) {
   const { server, room } = v
-  off()
+  off(quiet)
   const me = server && liveOf(get(), server).me
   // So it is over for the others at once, also when this app's line is slow to close.
   if (server && room && me) await ask(server, `/api/rooms/${room}/voice/${me.id}`, { method: 'DELETE' }).catch(() => {})
@@ -187,6 +195,35 @@ function shareNews({ event: e }: ShareNews) {
   }
 }
 
+// ---- sounds --------------------------------------------------------------------------------------
+
+const chime = (chime: Chime) => {
+  if (get().settings[chime === 'message' ? 'message_sounds' : 'voice_sounds'] !== false) say({ do: 'play', chime, speaker: soundOf().speaker })
+}
+const others = (all: Record<number, InVoice[]>) => ((v.room && all[v.room]) || []).map((p) => p.user).filter((u) => u !== (v.server && liveOf(get(), v.server).me?.id))
+
+let last = 0
+type News = { server: string; is: string; message?: { type: string; message?: Message; voice?: Record<number, InVoice[]> } }
+function roomsNews({ server, is, message: m }: News) {
+  // Whoever came or went while the server couldn't be reached isn't news once it can.
+  if (is === 'offline' && server === v.server) there = null
+  if (is !== 'message' || !m) return
+  if (m.type === 'message' && m.message) {
+    const { room, user } = m.message
+    const s = get()
+    const seen = document.hasFocus() && s.server === server && !s.adding && 'room' in s.page && s.page.room === room
+    if (seen || user === liveOf(s, server).me?.id || Date.now() - last < 1000) return
+    last = Date.now()
+    chime('message')
+  }
+  if ((m.type === 'hello' || m.type === 'voice') && server === v.server && was) {
+    const now = others(m.voice ?? {})
+    if (there && now.some((u) => !there!.includes(u))) chime('joined')
+    if (there?.some((u) => !now.includes(u))) chime('disconnected')
+    there = now
+  }
+}
+
 // ---- the frame's news ----------------------------------------------------------------------------
 
 const ENDED: Record<Ended, string> = {
@@ -195,6 +232,7 @@ const ENDED: Record<Ended, string> = {
 }
 
 export function begin() {
+  listen<News>('rooms', roomsNews)
   listen<ShareNews>('share', shareNews)
   listen<boolean>('talk', (down) => { set({ talking: down }); apply() })
   window.addEventListener('message', (e: MessageEvent<FromVoice>) => {
@@ -215,6 +253,11 @@ export function begin() {
         if (m.state === 'connected') {
           tries = 0
           host.inVoice(true)
+          if (!was) {
+            was = true
+            there = v.server ? others(liveOf(get(), v.server).voice) : null
+            chime('connected')
+          }
           return set({ state: 'on' })
         }
         if (m.state !== 'ended') return set({ state: 'reconnecting' })
