@@ -66,10 +66,8 @@ export function VoiceRoom({ server, room: id }: { server: string; room: number }
         <div id="watch-spot">{state === 'waiting' && <div className="loading" />}</div>
         <div className="below">
           <label className="slider"><Icon name="speaker" />Shared sound<input type="range" min={0} max={1} step={0.05} value={v.watchVolume} onChange={(e) => setWatchVolume(+e.target.value)} /></label>
-          <div className="faces">{people.map((p) => <span key={p.user} {...on(p.user)} className={cx('chip', v.speaking.includes(p.user) && 'speaking')}><Avatar server={server} who={faceOf(p.user)} size={24} />{nameOf(p.user)}{p.muted && <Icon name="micOff" size={14} />}</span>)}</div>
           <Controls server={server} />
         </div>
-        {menu}
       </main>
       {chat && <SideChat server={server} room={id} name={room.name} />}
       </>

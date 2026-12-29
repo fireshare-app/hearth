@@ -1,8 +1,9 @@
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
-import { failure } from './bridge'
+import { call, failure } from './bridge'
 import { Icon } from './icons'
+import { type Obs, useObsDownload } from './SharePicker'
 import { ask, can, complain, go, leaveServer, note, refresh, saveSettings, type SettingsTab, useLive, useStore } from './store'
-import { Button, Check, Confirm, cx, day, Field, Loading, Select, ServerIcon, TextField, useLoad } from './ui'
+import { Button, bytes, Check, Confirm, cx, day, Field, Loading, Select, ServerIcon, TextField, useLoad } from './ui'
 import { askDevices, soundChanged, soundOf, testMic, useVoice } from './voice'
 
 export function SettingsPage({ server, tab }: { server: string; tab: SettingsTab }) {
@@ -106,6 +107,31 @@ function Devices({ server }: { server: string }) {
   )
 }
 
+/** The parts of OBS that share a screen: which version is here, and getting it again. */
+function ObsCard() {
+  const { data, error: failed, reload } = useLoad(() => call<Obs>('share_ready'), [])
+  const { have, error, fetch } = useObsDownload(() => { reload(); note('OBS is ready.') })
+  // One that was begun before this page was opened is waited for.
+  const busy = !!data?.busy
+  useEffect(() => { if (busy) void fetch() }, [busy])
+  if (!data) return failed ? <p className="error" role="alert">{failed}</p> : null
+  const going = have !== null
+  return (
+    <div className="card list">
+      <div className="row line-item">
+        <Icon name="screen" />
+        <span>
+          <b>OBS {data.version}</b>
+          {going ? <><small>{bytes(have)} of {bytes(data.size)}</small><progress max={data.size} value={have} aria-label="Download" /></>
+            : <small className={cx(error && 'error')} role={error ? 'alert' : undefined}>{error ?? (data.ready ? 'Ready. If sharing doesn\'t work, download it again.'
+              : data.outdated ? 'This PC has an older version. Update it, or it\'s done when you next share.' : `Not on this PC yet. It's downloaded when you first share, ${bytes(data.size)}.`)}</small>}
+        </span>
+        <Button busy={going} onClick={() => void fetch(data.ready)}>{data.ready ? 'Download again' : data.outdated ? 'Update' : 'Download'}</Button>
+      </div>
+    </div>
+  )
+}
+
 function AppTab({ server }: { server: string }) {
   const settings = useStore((s) => s.settings)
   const here = useStore((s) => s.servers.find((x) => x.id === server))
@@ -117,6 +143,9 @@ function AppTab({ server }: { server: string }) {
         <Check title="Start with Windows" hint="Opens quietly beside the clock" on={!!settings.start_with_windows} onChange={(on) => void saveSettings({ start_with_windows: on })} />
         <Check title="Keep running when closed" hint="Stay in voice and get messages. Quit it from its icon beside the clock." on={!settings.close_quits} onChange={(on) => void saveSettings({ close_quits: !on })} />
       </div>
+      <h3>Screen sharing</h3>
+      <ObsCard />
+      <p className="hint">Fireshare shares your screen with parts of OBS Studio. A new version of it comes with an update of Fireshare. An OBS you installed yourself isn't touched.</p>
       <h3>{here?.name}</h3>
       <div className="card list"><div className="row line-item"><span><b>Signed in as {here?.username}</b><small>{here?.shown}</small></span><Button look="danger" onClick={() => setLeaving(true)}>Sign out</Button></div></div>
       {leaving && <Confirm title={`Sign out of ${here?.name}?`} text="It's taken off this PC. Your account and everything in it stay on the server." yes="Sign out" onClose={() => setLeaving(false)} onYes={() => leaveServer(server).catch(complain)} />}
