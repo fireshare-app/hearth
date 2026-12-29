@@ -6,6 +6,7 @@ use crate::pictures::Pictures;
 use crate::rooms::{self, Rooms};
 use crate::share::{Places, Share};
 use crate::store::{Secrets, Server, Servers};
+use crate::update::{self, Updates};
 use crate::upload::{self, Details};
 use crate::{Error, Result, media, runtime};
 use fireshare_share::protocol::{Event, Sound, Source, Start};
@@ -36,6 +37,7 @@ pub struct App {
     turn: Arc<tokio::sync::Semaphore>,
     pictures: Pictures,
     share: Arc<Share>,
+    pub updates: Updates,
     fetching: tokio::sync::Mutex<()>,
     settings: Mutex<Value>,
     count: AtomicU64,
@@ -78,6 +80,7 @@ impl App {
         let (folder, known) = (pictures.clone(), servers.list().into_iter().map(|s| s.id).collect::<Vec<_>>());
         std::thread::spawn(move || Pictures::tidy(&folder, &known));
         Arc::new(App {
+            updates: Updates::new(&places.data, emit.clone()),
             data: data.into(), device: device.into(), servers, pictures: Pictures::open(pictures),
             apis: Default::default(), rooms: Default::default(), files: Default::default(), uploads: Default::default(),
             turn: Arc::new(tokio::sync::Semaphore::new(1)), share: Arc::new(Share::new(places)), fetching: Default::default(),
@@ -189,8 +192,49 @@ impl App {
             }
             "settings" => Ok(self.settings.lock().unwrap().clone()),
             "settings_save" => self.save_settings(a),
+            "update_state" => Ok(self.updates.state()),
+            "update_look" => self.updates.look().await.map(|()| Value::Null),
+            "update_fetch" => self.updates.fetch().await.map(|()| Value::Null),
+            // The window (src-tauri) ends the app once this went well.
+            "update_install" => self.install_update().await.map(|()| Value::Null),
             _ => Err(Error::new("args", "The app can't do that.")),
         }
+    }
+
+    async fn install_update(&self) -> Result<()> {
+        if self.share.is_live().await {
+            return Err(Error::new("update", "You're sharing your screen. Stop that first."));
+        }
+        // The installer can't replace a program that is running, and this one takes a moment to end.
+        self.share.close_picker().await;
+        let helper = &self.share.places().helper;
+        for _ in 0..25 {
+            if !helper.is_file() || std::fs::OpenOptions::new().write(true).open(helper).is_ok() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        self.updates.install(false)
+    }
+
+    /// Looks for a newer version as the app opens and now and then after. It is only
+    /// downloaded when someone has left that to the app.
+    async fn keep_looking(&self) {
+        if self.updates.state()["able"] != true {
+            return;
+        }
+        loop {
+            let found = self.updates.look().await.is_ok() && self.updates.state()["is"] == "found";
+            if found && self.setting("auto_update") == true {
+                let _ = self.updates.fetch().await;
+            }
+            tokio::time::sleep(update::EVERY).await;
+        }
+    }
+
+    /// Looks for updates, for as long as the app runs.
+    pub async fn run(self: Arc<Self>) {
+        self.keep_looking().await;
     }
 
     fn about(&self, s: &Server) -> Value {

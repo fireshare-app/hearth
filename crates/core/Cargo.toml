@@ -7,11 +7,13 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+base64 = "0.22"
 fireshare-share = { path = "../share" }
 flate2 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 http = "1"
 keyring = { version = "3", features = ["apple-native", "windows-native"] }
+minisign-verify = "0.3"
 rand = "0.9"
 # Windows' own TLS and certificates: a server with a certificate from a company's or a home's
 # own authority works once Windows trusts it, and there is no second list to keep up to date.

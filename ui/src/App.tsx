@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
+import { PrefsScreen, PrefsSidebar, UpdateNote } from './AppSettings'
 import { host, listen } from './bridge'
 import { DropHint } from './Drop'
 import { QuickFind } from './Find'
@@ -60,6 +61,7 @@ export function App() {
   const server = useStore((s) => s.servers.find((x) => x.id === s.server))
   const page = useStore((s) => s.page)
   const adding = useStore((s) => s.adding)
+  const prefs = useStore((s) => s.prefs)
   const said = useStore((s) => s.note)
   const [finding, setFinding] = useState(false)
 
@@ -75,19 +77,21 @@ export function App() {
     return () => { off(); window.removeEventListener('keydown', key) }
   }, [])
 
-  const welcome = started && (adding || !server || !server.signed_in)
+  const welcome = started && (adding || (!prefs && !server?.signed_in))
   return (
     <>
       <TitleBar find={server?.signed_in && !welcome ? () => setFinding(true) : undefined} />
       <div className="body">
-        {started && server && <Rail />}
+        {started && <Rail />}
         {!started ? <main className="page"><Loading /></main>
           : welcome ? <Welcome key={adding ? `${adding.key ?? ''} ${adding.text}` : server?.id ?? 'first'} text={adding?.text ?? ''} again={adding ? adding.again : server} />
-            : <><Sidebar server={server!} /><Screen server={server!.id} page={page} /></>}
+            : prefs ? <><PrefsSidebar tab={prefs} /><PrefsScreen key={prefs} tab={prefs} /></>
+              : <><Sidebar server={server!} /><Screen server={server!.id} page={page} /></>}
       </div>
       <Stage />
       <Viewer />
       <DropHint />
+      <UpdateNote />
       {finding && server && <QuickFind server={server.id} onClose={() => setFinding(false)} />}
       <div className="notes" role="status" aria-live="polite">{said && <div key={said.key} className={cx('note', said.bad && 'bad')}><Icon name={said.bad ? 'warn' : 'check'} size={17} />{said.text}</div>}</div>
     </>

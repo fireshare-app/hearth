@@ -112,6 +112,27 @@ export function ContextMenu({ at, label, className, onClose, children }: { at: {
 }
 
 /** Something that can't be taken back is asked about first. */
+/** A title on one line. One that is too long slides to its end and back while the mouse is on
+ *  the card it's in (`.slides`). */
+export function SlidingTitle({ children }: { children: string }) {
+  const ref = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const [box, text] = [ref.current!, ref.current!.firstElementChild as HTMLElement]
+    const measure = () => {
+      const over = text.getBoundingClientRect().width - box.clientWidth
+      box.classList.toggle('long', over > 1)
+      box.style.setProperty('--over', `${-Math.ceil(over)}px`)
+      // As fast for a long one as for a short one, with time to read both ends.
+      box.style.setProperty('--time', `${(1.4 + over / 60).toFixed(1)}s`)
+    }
+    const seen = new ResizeObserver(measure)
+    seen.observe(box)
+    seen.observe(text)
+    return () => seen.disconnect()
+  }, [])
+  return <b ref={ref} className="sliding"><span>{children}</span></b>
+}
+
 export function Confirm({ title, text, yes, onYes, onClose }: { title: string; text: string; yes: string; onYes: () => Promise<unknown> | void; onClose: () => void }) {
   const [busy, setBusy] = useState(false)
   return (

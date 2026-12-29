@@ -3,6 +3,7 @@ import '@fontsource-variable/inter/wght.css'
 import './style.css'
 import { App } from './App'
 import { start } from './store'
+import { startUpdates } from './updates'
 import { begin } from './voice'
 
 // Nothing dropped on the window is opened in it, and the browser's own menu has no use here.
@@ -12,3 +13,4 @@ window.addEventListener('contextmenu', (e) => { if (!(e.target as Element).close
 begin()
 createRoot(document.getElementById('root')!).render(<App />)
 void start()
+void startUpdates()

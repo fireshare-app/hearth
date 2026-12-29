@@ -61,13 +61,26 @@ server when `FIRESHARE_TEST_SERVER`, `FIRESHARE_TEST_LOGIN` and `FIRESHARE_TEST_
 `tools/obs_manifest.py` makes that list. Screen sharing has to be tested again after changing it, because the app
 uses OBS's functions directly.
 
-## Not done: updates
+## Releases
 
-The app doesn't update itself yet. Tauri's updater needs a signing key that only the owner has, and losing it
-means installed apps can never update again, so it wasn't made here. To add it:
+The app looks for a newer version when it opens, and every six hours after. It reads `latest.json` from this
+repository's newest release (`crates/core/src/update.rs`), so **the releases have to be public**. It only runs an installer
+that was signed with the owner's key.
 
-1. Run `npx tauri signer generate`, and keep the key and its password somewhere safe and backed up.
-2. Add `tauri-plugin-updater`, with the public key and the release address in `tauri.conf.json`.
-3. Give the release job the private key as a secret.
+Once, by the owner:
 
-Until then, people update by running a newer installer.
+1. Run `npx --prefix ui tauri signer generate -w fireshare.key`, and keep `fireshare.key` and its password somewhere safe and
+   backed up. Without them, installed apps can never update again. Neither belongs in this repository.
+2. Put what is in `fireshare.key.pub` in `crates/core/update.pub`. While that is empty, the app can't look for updates.
+3. Add the key and its password to the repository's secrets, as `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+
+For each release:
+
+1. Raise `version` in `Cargo.toml`, and commit that.
+2. Tag it with what is new: `git tag -a v0.2.0 -m "What is new"`, and push the tag.
+3. The **Windows** workflow builds, signs and drafts a release. Apps are told of it when you publish the draft.
+
+An app from before the key was added has to be updated by hand, once.
+
+To try updates out, a debug build takes a list and a public key of your own from `FIRESHARE_UPDATE_LIST` (also `http://127.0.0.1`)
+and `FIRESHARE_UPDATE_KEY`.

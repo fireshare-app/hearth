@@ -2,20 +2,23 @@ import { type ButtonHTMLAttributes, type KeyboardEvent, useRef, useState } from 
 import { EditProfile } from './EditProfile'
 import { Icon } from './icons'
 import { InviteDialog } from './Invite'
-import { ask, can, go, isUnread, liveOf, open, type Page, set, setLive, tell, useLive, useStore } from './store'
+import { ask, can, go, isUnread, liveOf, open, openPrefs, type Page, set, setLive, tell, useLive, useStore } from './store'
 import { usePersonMenu } from './PersonMenu'
 import { DeleteRoom, useRoomTools } from './RoomTools'
 import { SharePicker } from './SharePicker'
 import type { InVoice, Room, Server, Status } from './types'
+import { useUpdate } from './updates'
 import { Avatar, Button, ContextMenu, cx, IconButton, Modal, ServerIcon, TextField } from './ui'
 import { deafen, goWatch, join, leave, mute, showVoice, stopSharing, useVoice } from './voice'
 
 export function Rail() {
   const servers = useStore((s) => s.servers)
-  const now = useStore((s) => (s.adding ? null : s.server))
+  const now = useStore((s) => (s.adding || s.prefs ? null : s.server))
+  const prefs = useStore((s) => !!s.prefs && !s.adding)
+  const newer = useUpdate().update?.new
   const live = useStore((s) => s.live)
   return (
-    <nav className="rail" aria-label="Servers">
+    <nav className="rail" aria-label="Servers and settings">
       {servers.map((s) => {
         const l = live[s.id]
         const unread = !!l && l.rooms.some((r) => isUnread(l, r.id))
@@ -26,6 +29,7 @@ export function Rail() {
         )
       })}
       <button type="button" className="add" aria-label="Add a server" title="Add a server" onClick={() => set({ adding: { text: '' } })}><Icon name="plus" size={20} /></button>
+      <div className="cog"><button type="button" title="App settings" aria-label={newer ? 'App settings, there\'s a newer version' : 'App settings'} aria-current={prefs} onClick={() => openPrefs()}><Icon name="gear" size={23} />{newer && <i />}</button></div>
     </nav>
   )
 }
@@ -80,7 +84,7 @@ function VoiceItem({ server, room, look, on }: { server: string; room: Room; loo
   )
 }
 
-function VoicePanel() {
+export function VoicePanel() {
   const v = useVoice()
   const room = useStore((s) => liveOf(s, v.server).rooms.find((r) => r.id === v.room)?.name)
   const mayShare = useStore((s) => can(liveOf(s, v.server).me, 'share_screen'))
@@ -216,7 +220,7 @@ export function Sidebar({ server }: { server: Server }) {
           <MyArea key={server.id} server={server} />
           <IconButton icon={v.muted ? 'micOff' : 'mic'} label={v.muted ? 'Unmute' : 'Mute'} className={cx(v.muted && 'red')} onClick={() => mute()} />
           <IconButton icon={v.deaf ? 'deaf' : 'headphones'} label={v.deaf ? 'Hear again' : 'Stop hearing others'} className={cx(v.deaf && 'red')} onClick={() => deafen()} />
-          <IconButton icon="gear" label="Settings" onClick={() => go({ at: 'settings', tab: 'voice' })} />
+          <IconButton icon="sliders" label="Server settings" onClick={() => go({ at: 'settings', tab: 'devices' })} />
         </div>
       </footer>
       {extras}

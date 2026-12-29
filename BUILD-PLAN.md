@@ -24,7 +24,7 @@ The server's part is on the branch `feat/desktop-app` of the Fireshare repositor
 | Webhooks and signed calls between services | The rooms service looks at LiveKit and the database once a second | No way in to forge a notice on, and none to miss |
 | Contributor preset gains rooms | Presets unchanged | Existing accounts shouldn't gain anything by an update |
 | The app lowers a share's bitrate on a poor connection | Not done | It needs a real connection to tune against |
-| Signed updates from the first build | Not done | The key has to be the owner's. See [BUILDING.md](BUILDING.md#not-done-updates) |
+| Signed updates from the first build | Built, and off until there is a key | The key has to be the owner's. See [BUILDING.md](BUILDING.md#releases) |
 | Nothing | Voice rooms have a chat | The mocks showed one |
 
 ### Found on the way, and fixed
@@ -285,7 +285,7 @@ decrypted on their server. The docs must say so. Malware already running as the 
 | App ↔ media, UDP 7882 and TCP 7881 | DTLS-SRTP, always on in WebRTC | Only after the signalling above | Server-wide bandwidth cap |
 | Flask and rooms service → LiveKit, `127.0.0.1:7880` | Not needed on loopback | LiveKit API key | nginx passes `/rtc` and `/whip/v1` only, never the admin API |
 | App → OBS's release on GitHub | HTTPS | Each file's hash is built into the app | Only the listed files, at their listed sizes |
-| App → update server (not built yet) | HTTPS | Update signature checked against a key built into the app | Newer versions only |
+| App → its own releases on GitHub | HTTPS | Update signature checked against a key built into the app | Newer versions only |
 
 **Plain HTTP.** Media encryption keys are agreed over the signalling connection, so without HTTPS voice can be intercepted
 too. The app requires HTTPS with a valid certificate for any public address. For private network addresses only, it allows
@@ -408,7 +408,7 @@ use too.
 
 ## Release security
 
-- **Updates will be signed.** The app doesn't update itself yet. Tauri signs each update with our own free key, and the app refuses anything else. This is
+- **Updates will be signed.** Tauri's tool signs each update with our own free key, and the app refuses anything else. This is
   separate from Windows code signing and isn't optional. Keep the key offline with a backup, because losing it means
   installed apps can never update again.
 - **No Windows code signature for now.** Two effects to plan for:
