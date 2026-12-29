@@ -62,6 +62,14 @@ async fn call(State(b): State<Bridge>, Path(what): Path<String>, body: Bytes) ->
             Err(e) => json(StatusCode::BAD_REQUEST, &e),
         };
     }
+    // Windows' own dialogs, for the folder and the program named in the environment.
+    if let Some(what) = what.strip_prefix("dev_capture_") {
+        let Some(path) = std::env::var_os(if what == "folder" { "FIRESHARE_FOLDER" } else { "FIRESHARE_GAME" }).map(PathBuf::from) else { return json(StatusCode::OK, &false) };
+        return match if what == "folder" { b.app.capture.folder(&path) } else { b.app.capture.add_game(&path) } {
+            Ok(()) => json(StatusCode::OK, &true),
+            Err(e) => json(StatusCode::BAD_REQUEST, &e),
+        };
+    }
     let args = serde_json::from_slice(&body).unwrap_or(Value::Null);
     // As in the app: what was asked for goes on, though who asked went away.
     match tokio::spawn(async move { b.app.call(&what, args).await }).await {
@@ -131,6 +139,7 @@ async fn main() {
     let app = App::new(&data, "Development", Box::<InMemory>::default(), places, Arc::new(move |name: &str, v: Value| {
         let _ = to.send((name.into(), v.to_string()));
     }));
+    tokio::spawn(app.clone().run());
     let routes = Router::new().route("/call/{what}", post(call)).route("/events", get(events)).route("/media/{*path}", get(media))
         .layer(from_fn(page_only)).with_state(Bridge { app, news, files: given.collect() });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:5175").await.unwrap();

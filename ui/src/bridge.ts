@@ -2,11 +2,14 @@
 // `cargo run -p fireshare-core --example bridge`, which does the same over HTTP.
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { listen as tauriListen } from '@tauri-apps/api/event'
-import { getCurrentWindow } from '@tauri-apps/api/window'
+import { getCurrentWindow, Window } from '@tauri-apps/api/window'
+import type { Stream } from './streams'
 
 export type Failure = { code: string; text: string; detail?: Record<string, unknown> }
-/** A clip or picture for a window of its own. `ways` are where to get it, the best first. */
-export type PopOut = { title: string; width: number; height: number; video: boolean; ways: string[]; at: number }
+/** A clip or picture for a window of its own, or a shared screen. `ways` are where to get it, the best first. */
+export type PopOut = { title: string; width: number; height: number } & ({ video: boolean; ways: string[]; at: number } | { stream: Stream })
+/** What the interface can do with a window it opened. */
+export type OutWindow = { close: () => void; onTop: (on: boolean) => Promise<void> }
 export type Picked = { file: number; name: string; size: number; kind: 'video' | 'image' | null; title?: string }
 
 const DEV = import.meta.env.DEV
@@ -66,12 +69,23 @@ export const host = {
     return r.json()
   },
   openLink: (url: string) => (DEV && !inApp ? void window.open(url, '_blank', 'noopener') : void invoke('open_link', { url })),
-  popOut: async ({ width, height, ...shown }: PopOut) => {
+  popOut: async ({ width, height, ...shown }: PopOut): Promise<OutWindow> => {
     const about = encodeURIComponent(JSON.stringify(shown))
-    if (inApp) await invoke('pop_out', { title: shown.title, about, width, height })
-    else window.open(`/popout.html#${about}`, '_blank', `popup,width=${width},height=${height}`)
+    if (!inApp) {
+      const opened = window.open(`/popout.html#${about}`, '_blank', `popup,width=${width},height=${height}`)
+      return { close: () => opened?.close(), onTop: async () => {} }
+    }
+    const label = await invoke<string>('pop_out', { title: shown.title, about, width, height })
+    // Named without looking for it: it may be closed by then, which is just as well.
+    const it = new Window(label, { skip: true } as object)
+    return { close: () => void it.close().catch(() => {}), onTop: (on) => it.setAlwaysOnTop(on) }
   },
   takeLink: () => (inApp ? invoke<string | null>('take_link') : Promise.resolve(null)),
+  /** Windows' own dialogs. False when someone thought better of it. */
+  pickRecordingsFolder: () => (DEV && !inApp ? overHttp<boolean>('dev_capture_folder', {}) : invoke<boolean>('capture_pick', { what: 'folder' })),
+  addGame: () => (DEV && !inApp ? overHttp<boolean>('dev_capture_game', {}) : invoke<boolean>('capture_pick', { what: 'game' })),
+  openRecordings: (inside: string, folder: string) => (inApp ? invoke<null>('capture_open', { inside, folder }) : Promise.resolve(null)),
+  showRecording: (id: number) => (inApp ? invoke<null>('capture_show', { id }) : Promise.resolve(null)),
   inVoice: (on: boolean) => { if (inApp) void invoke('in_voice', { on }) },
   minimize: () => { if (inApp) void getCurrentWindow().minimize() },
   maximize: () => { if (inApp) void getCurrentWindow().toggleMaximize() },

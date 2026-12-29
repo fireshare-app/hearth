@@ -174,6 +174,24 @@ async fn fetch(api: &Api, token: Option<&str>, path_and_query: &str, range: Opti
     Ok(Again::New(Media { status, headers, body, keep }))
 }
 
+/// A recording on this PC, a part at a time as from a server.
+pub(crate) async fn local(path: &std::path::Path, range: Option<&str>) -> Result<Media> {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    let gone = |_| Error::new("gone", "That recording isn't there any more.");
+    let mut file = tokio::fs::File::open(path).await.map_err(gone)?;
+    let size = file.metadata().await.map_err(gone)?.len();
+    let (from, to) = part_of(range.unwrap_or("bytes=0-")).filter(|(from, _)| *from < size).ok_or_else(|| Error::new("range", "That part can't be asked for."))?;
+    let to = to.min(size - 1);
+    file.seek(std::io::SeekFrom::Start(from)).await.map_err(gone)?;
+    let mut body = Vec::with_capacity((to - from + 1) as usize);
+    file.take(to - from + 1).read_to_end(&mut body).await.map_err(gone)?;
+    let mut headers = safe("video/mp4");
+    // The file may have become shorter since: the answer says what is really in it.
+    let said = format!("bytes {from}-{}/{size}", from + (body.len() as u64).max(1) - 1);
+    headers.insert(header::CONTENT_RANGE, HeaderValue::from_str(&said).map_err(|_| Error::new("range", ""))?);
+    Ok(Media { status: 206, headers, body, keep: None })
+}
+
 /// Media kept in a bucket: once, to another place, without the token.
 async fn follow(api: &Api, response: &Response, range: Option<&str>) -> Result<Response> {
     let circle = || Error::new("redirect", "The server sent the app in a circle.");
@@ -209,6 +227,21 @@ mod tests {
         for r in ["bytes=-5", "bytes=9-5", "bytes=0-1,4-5", "items=0-1", "bytes=a-b", ""] {
             assert_eq!(part_of(r), None, "{r}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_file_here() {
+        let file = std::env::temp_dir().join(format!("fireshare-local-{:x}.mp4", rand::random::<u64>()));
+        std::fs::write(&file, b"0123456789").unwrap();
+        for (range, body, said) in [(None, "0123456789", "bytes 0-9/10"), (Some("bytes=4-6"), "456", "bytes 4-6/10"), (Some("bytes=8-"), "89", "bytes 8-9/10")] {
+            let m = local(&file, range).await.unwrap();
+            assert_eq!((m.status, m.body.as_slice(), m.headers[header::CONTENT_RANGE].to_str().unwrap()), (206, body.as_bytes(), said));
+        }
+        for range in ["bytes=10-", "bytes=-3", "x"] {
+            assert_eq!(local(&file, Some(range)).await.err().unwrap().code, "range");
+        }
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(local(&file, None).await.err().unwrap().code, "gone");
     }
 
     #[test]

@@ -8,9 +8,9 @@ import { PinsButton, useShown, type Shown } from './Pins'
 import { PostFiles } from './PostFiles'
 import { EmojiPicker, Reactions, react } from './Reactions'
 import { RoomDialog } from './Sidebar'
-import { addFiles, can, complain, go, has, isUnread, loadOlder, loadTalk, markRead, note, pasted, sendMessage, tell, useLive } from './store'
+import { addFiles, can, complain, go, has, isUnread, loadOlder, loadTalk, markRead, note, pasted, postRecording, sendMessage, tell, useLive } from './store'
 import type { Attached, Message, Person } from './types'
-import { Avatar, Button, clock, colorOf, Confirm, cx, Empty, IconButton, Loading, Modal, Select } from './ui'
+import { Avatar, Button, clock, Confirm, cx, Empty, IconButton, Loading, Modal, nameColorOf, Select } from './ui'
 import { goWatch } from './voice'
 
 export const LINK = /https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]'}]/g
@@ -168,14 +168,14 @@ export function MessageList({ server, room, onReply, small, shown }: { server: s
                   {!follows && <button type="button" className="face" aria-label={`${m.name}'s profile`} disabled={!m.username} onClick={() => m.username && go({ at: 'profile', username: m.username })}><Avatar server={server} who={m} size={small ? 26 : 40} /></button>}
                   <div className="said">
                     {m.reply_to && <p className="answers"><Icon name="reply" size={13} />{answer && !answer.deleted ? <><b>{answer.name}</b> {answer.text?.slice(0, 120) || 'a clip'}</> : 'a message that is gone'}</p>}
-                    {!follows && !small && <p className="by"><b style={{ color: colorOf(m.username ?? m.name) }}>{m.name}</b> <time>{clock(m.at)}</time></p>}
+                    {!follows && !small && <p className="by"><b style={{ color: nameColorOf(m.username ?? m.name) }}>{m.name}</b> <time>{clock(m.at)}</time></p>}
                     {editing?.id === m.id ? (
                       <form onSubmit={(e) => { e.preventDefault(); void tell(server, { type: 'edit', id: m.id, text: editing.text }); setEditing(null) }}>
                         <input autoFocus aria-label="Edit message" maxLength={2000} value={editing.text} onChange={(e) => setEditing({ id: m.id, text: e.target.value })} onKeyDown={(e) => { if (e.key === 'Escape') setEditing(null) }} />
                       </form>
                     ) : null}
-                    {editing?.id === m.id ? m.media && <MediaCard server={server} media={m.media} />
-                      : <Said server={server} m={m} before={small && !follows && <><b title={clock(m.at)} style={{ color: colorOf(m.username ?? m.name) }}>{m.name}</b> </>} />}
+                    {editing?.id === m.id ? m.media && <MediaCard server={server} media={m.media} by={m.username} />
+                      : <Said server={server} m={m} before={small && !follows && <><b title={clock(m.at)} style={{ color: nameColorOf(m.username ?? m.name) }}>{m.name}</b> </>} />}
                     {!!m.reactions?.length && <Reactions server={server} m={m} may={reacts} onMore={(x, y) => setPicking({ id: m.id, x, y })} />}
                   </div>
                   {m.pinned && <span className="pinned" title="Pinned"><Icon name="pin" size={13} /></span>}
@@ -259,7 +259,7 @@ export function Composer({ server, room, name, reply, onReplied }: { server: str
     <PostFiles server={server} room={room} name={name} />
     <div className="composer">
       {reply && <p className="replying"><Icon name="reply" size={14} />Replying to <b>{reply.name}</b><IconButton icon="close" size={14} label="Don't reply" onClick={onReplied} /></p>}
-      {clip && <div className="with"><MediaCard server={server} media={clip} /><IconButton icon="close" label="Take off" onClick={() => setClip(null)} /></div>}
+      {clip && <div className="with"><MediaCard server={server} media={clip} compact /><IconButton icon="close" label="Take off" onClick={() => setClip(null)} /></div>}
       <div className="write">
         <IconButton icon="plus" label="Post a clip" onClick={() => setPicking(true)} />
         <textarea ref={box} rows={1} aria-label={`Message ${name}`} placeholder={`Message ${name}`} maxLength={2000} value={text}
@@ -273,7 +273,7 @@ export function Composer({ server, room, name, reply, onReplied }: { server: str
           }} />
         <IconButton icon="send" label="Send" className="go" disabled={(!text.trim() && !clip) || live.status !== 'online'} onClick={() => void send()} />
       </div>
-      {picking && <ClipPicker server={server} name={name} onUpload={can(live.me, 'upload') ? upload : undefined} onClose={() => setPicking(false)} onPick={(m) => { setClip(m); setPicking(false); box.current?.focus() }} />}
+      {picking && <ClipPicker server={server} name={name} onUpload={can(live.me, 'upload') ? upload : undefined} onRecording={can(live.me, 'upload') ? (r) => { setPicking(false); void postRecording(server, room, r.id, r.title) } : undefined} onClose={() => setPicking(false)} onPick={(m) => { setClip(m); setPicking(false); box.current?.focus() }} />}
     </div>
     </>
   )

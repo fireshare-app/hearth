@@ -69,19 +69,19 @@ fn key(text: &str) -> Option<PublicKey> {
 }
 
 fn unsigned() -> Error {
-    Error::new("update", "The download isn't a version of Fireshare its makers signed, so it wasn't kept.")
+    Error::new("update", "The download isn't a version of Hearth its makers signed, so it wasn't kept.")
 }
 
 fn check(key: &PublicKey, version: &str, signature: &str, installer: &[u8]) -> Result<()> {
     let signature = Signature::decode(&unwrapped(signature).ok_or_else(unsigned)?).map_err(|_| unsigned())?;
     key.verify(installer, &signature, false).map_err(|_| unsigned())?;
-    // Signed along with it: "timestamp:… file:Fireshare_1.2.3_x64-setup.exe".
+    // Signed along with it: "timestamp:… file:Hearth_1.2.3_x64-setup.exe".
     let file = signature.trusted_comment().split('\t').find_map(|p| p.strip_prefix("file:")).unwrap_or_default().to_string();
     if file == file_name(version) { Ok(()) } else { Err(unsigned()) }
 }
 
 fn file_name(version: &str) -> String {
-    format!("Fireshare_{}_x64-setup.exe", version.trim_start_matches('v'))
+    format!("Hearth_{}_x64-setup.exe", version.trim_start_matches('v'))
 }
 
 /// Follows redirects itself, each of which has to be to HTTPS.
@@ -154,7 +154,7 @@ impl Updates {
     /// Whether there is a newer version. One that is here already is as good as found.
     pub async fn look(&self) -> Result<()> {
         if self.key.is_none() {
-            return Err(Error::new("update", "This version of Fireshare can't update itself."));
+            return Err(Error::new("update", "This version of Hearth can't update itself."));
         }
         let _one = self.one.lock().await;
         let before = self.now.lock().unwrap().is;
@@ -241,7 +241,7 @@ impl Updates {
         }
         self.keep(&Waiting { tried: true, ..waiting })?;
         if !cfg!(windows) {
-            return Err(Error::new("update", "Only Fireshare for Windows can do that."));
+            return Err(Error::new("update", "Only Hearth for Windows can do that."));
         }
         // Shows how far it is and asks nothing, opens the app after, and keeps its shortcuts as they are.
         let mut installer = std::process::Command::new(file);
@@ -270,8 +270,8 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     // Made with `tauri signer` for this test, and the private half thrown away.
-    const PUBLIC: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDMyNEJGOUFFNzhERUFGRUUKUldUdXI5NTRydmxMTXRTTTIzUlRiNjVESTQ4cStNZGR1c0RtRGJERTJPdlhEMllweDQwM0FZME4K";
-    const SIGNATURE: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUdXI5NTRydmxMTXBxUzh1M3JNTldYL2VvVTEvUlpzSTZaZDRuSE0zT1B2ajVtaWdVK09NQ1ZIRTA3aWpQWmVNaWhjRUdvdUZjVWIyRlFNaEZ1Z0tDdTQ5V2hHMFNQUEE4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTY1Nzc4CWZpbGU6RmlyZXNoYXJlXzkuOS45X3g2NC1zZXR1cC5leGUKUEJ0SWF2Z1lSaXh6TDIxMmVCeHBkVHQzUHNPOERWQ1hDVnlHNllYNS9JQ2h3YmtvcXBJSXhCZE5SczRTVU9nc0tEUVJMWERJSkJLdlpVWUdaWmhmRFE9PQo=";
+    const PUBLIC: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNGQzE2QzMzMEM4REQ3MTMKUldRVDE0ME1NMnpCUHkwTkR2TXg3OGx3MzB4TG9MN2pjRnBpS0xQVnh6cHdBdi9TejJmOXh1R1YK";
+    const SIGNATURE: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVDE0ME1NMnpCUHd3S0VNankxMG9yRzF6M3Q4L1dYNGVNVDlYYWpsWXFyaEdUMjF5TUlJTXU2TGVwNjRCNk50RmlTZnk3R0pXblVWVXlZYlFtN0FKYjJFTVlOeHBDRWdBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTcxNDk3CWZpbGU6SGVhcnRoXzkuOS45X3g2NC1zZXR1cC5leGUKSDl6M0hNNjFHaEpJbFpaV3BEazVsN1VmMUY5TitvRitoUEpvUjVqOXl2bXE2MmF1ZzlMQmh6eWNoSkdHM29Hd3hnVjE1OUpjOGhXWnI4dzdhc3BMQWc9PQo=";
     const INSTALLER: &[u8] = b"not really an installer";
 
     /// A release over HTTP: the list, and an installer it leads to by way of a redirect.

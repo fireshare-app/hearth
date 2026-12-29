@@ -2,10 +2,11 @@
 // frame (voice/voice.ts), which does the actual talking.
 import { useSyncExternalStore } from 'react'
 import { type Chime, type Device, type Ended, type FromVoice, type Hold, QUIETEST, type Sound, type ToVoice } from '../voice/messages'
-import { call, failure, host, listen, VOICE } from './bridge'
+import { call, failure, host, listen, type OutWindow, VOICE } from './bridge'
 import type { InVoice, Message } from './types'
 import { fileOf, isOn, keepFile, loudOf, MOST } from './sounds'
 import { ask, complain, get, liveOf, note, open, saveSettings } from './store'
+import { type FromStream, STREAMS, type ToStream } from './streams'
 
 export type Sharing = { state: 'starting' | 'live'; height?: number; fps?: number; kbps?: number; dropped?: number; encoder?: string }
 export type Watching = { user: number; state: 'waiting' | 'playing' | 'reconnecting'; width?: number; height?: number }
@@ -77,7 +78,7 @@ export async function join(server: string, room: number, andWatch: number | null
   setTimeout(() => {
     if (isReady || v.state === 'off') return
     off()
-    note('The voice part of the app didn\'t start. Close Fireshare and open it again.', true)
+    note('The voice part of the app didn\'t start. Close Hearth and open it again.', true)
   }, 10000)
   await enter()
 }
@@ -133,6 +134,7 @@ function off(quiet = false) {
   there = null
   wanted = null
   if (v.sharing) void stopSharing()
+  popIn()
   say({ do: 'leave' })
   host.inVoice(false)
   set({ server: null, room: null, state: 'off', speaking: [], watching: null, ms: null, over: null, talking: false })
@@ -157,6 +159,7 @@ export function deafen(on = !v.deaf) {
 }
 function apply() {
   say({ do: 'deafen', on: v.deaf })
+  tellOut({ say: [{ do: 'deafen', on: v.deaf }] })
   say({ do: 'mute', on: silent() })
 }
 export function setVolume(user: number, value: number) {
@@ -170,6 +173,7 @@ export const volumeOf = (user: number) => volumesHere()[user] ?? 1
 /** After a change in the settings of sound or of push to talk. */
 export function soundChanged() {
   say({ do: 'sound', sound: toSend() })
+  tellOut({ say: [{ do: 'sound', sound: toSend() }] })
   apply()
 }
 export const testMic = (on: boolean) => {
@@ -180,13 +184,19 @@ export const askDevices = () => say({ do: 'devices' })
 
 const isMe = (user: number) => !!v.server && liveOf(get(), v.server).me?.id === user
 
+async function watchPass(server: string, room: number, user: number): Promise<ToVoice> {
+  const { token } = await ask<{ token: string }>(server, `/api/rooms/${room}/watch`, { method: 'POST' })
+  return { do: 'watch', url: socket(server), token, user, volume: isMe(user) ? 0 : v.watchVolume } // one's own is heard already
+}
+
 export async function watch(user: number) {
   const { server, room } = v
   if (!server || !room) return
+  popIn(user)
   set({ watching: { user, state: 'waiting' } })
   try {
-    const pass = await ask<{ token: string }>(server, `/api/rooms/${room}/watch`, { method: 'POST' })
-    if (v.watching?.user === user) say({ do: 'watch', url: socket(server), token: pass.token, user, volume: isMe(user) ? 0 : v.watchVolume }) // one's own is heard already
+    const pass = await watchPass(server, room, user)
+    if (v.watching?.user === user) say(pass)
   } catch (e) {
     set({ watching: null })
     complain(e)
@@ -201,11 +211,63 @@ export function setWatchVolume(value: number) {
   say({ do: 'watch_volume', value })
 }
 
+// ---- shared screens in windows of their own ------------------------------------------------------
+
+/** Each has a voice frame that only watches, and asks here for a pass: also again, when its line was cut. */
+const out = new Map<string, { server: string; room: number; user: number; window?: OutWindow }>()
+const streams = new BroadcastChannel(STREAMS)
+const tellOut = (m: ToStream) => streams.postMessage(m)
+
+export async function popOutScreen(user: number) {
+  const { server, room, watching } = v
+  if (!server || !room) return
+  popIn(user)
+  const { width = 1920, height = 1080 } = watching?.user === user ? watching : {}
+  const fit = Math.min(1, 1100 / width, 720 / height)
+  const own = isMe(user)
+  const name = liveOf(get(), server).people.find((p) => p.id === user)?.name ?? 'Someone'
+  const key = crypto.randomUUID()
+  out.set(key, { server, room, user })
+  try {
+    const window = await host.popOut({ title: own ? 'Your stream' : `${name}'s screen`, width: Math.round(width * fit), height: Math.round(height * fit), stream: { key, own, volume: v.watchVolume } })
+    const it = out.get(key)
+    // Voice was left while the window opened.
+    if (!it) return window.close()
+    it.window = window
+  } catch (e) {
+    out.delete(key)
+    return complain(e)
+  }
+  if (v.watching?.user === user) unwatch()
+}
+
+/** Closes the window someone's screen is in, or all of them. */
+function popIn(user?: number) {
+  for (const [key, it] of out) {
+    if (user !== undefined && it.user !== user) continue
+    out.delete(key)
+    it.window?.close()
+  }
+}
+
+async function asked({ ask: key, onTop }: FromStream) {
+  const it = out.get(key)
+  // Left as it is when it can't be done, and the button with it.
+  if (onTop !== undefined) return it?.window?.onTop(onTop).then(() => tellOut({ key, onTop }), (e) => console.warn('on top:', e))
+  if (!it) return tellOut({ key, wrong: 'Open it from the voice room again.' })
+  try {
+    const pass = await watchPass(it.server, it.room, it.user)
+    if (out.has(key)) tellOut({ key, say: [{ do: 'sound', sound: toSend() }, { do: 'deafen', on: v.deaf }, pass] })
+  } catch (e) {
+    tellOut({ key, wrong: failure(e).text })
+  }
+}
+
 // ---- sharing -----------------------------------------------------------------------------------
 
 type ShareNews = { server: string; room: number; event: { event: string; reason?: string; text?: string; width?: number; height?: number; fps?: number; kbps?: number; dropped?: number; encoder?: string } }
 
-export async function share(what: { source: object; sound: string; height: number; fps: number; cursor: boolean }) {
+export async function share(what: { source: object; sound: string; height: number | null; fps: number; cursor: boolean }) {
   if (!v.server || !v.room) return
   set({ sharing: { state: 'starting' } })
   try {
@@ -251,8 +313,8 @@ export async function setOwnSound(c: Chime, file: File | null): Promise<string |
     setTimeout(() => done('late'), 10000)
   })
   taking.delete(c)
-  if (wrong) return { bad: 'That file isn\'t a sound the app can play. Use an MP3, WAV, OGG or M4A file.', long: 'That sound is too long. Use one of up to 15 seconds.', late: 'The sound couldn\'t be tried. Close Fireshare and open it again.' }[wrong]
-  try { await keepFile(c, data) } catch { return 'The sound couldn\'t be saved, so it\'s used until you close Fireshare.' }
+  if (wrong) return { bad: 'That file isn\'t a sound the app can play. Use an MP3, WAV, OGG or M4A file.', long: 'That sound is too long. Use one of up to 15 seconds.', late: 'The sound couldn\'t be tried. Close Hearth and open it again.' }[wrong]
+  try { await keepFile(c, data) } catch { return 'The sound couldn\'t be saved, so it\'s used until you close Hearth.' }
   const { [c]: _, ...rest } = get().settings.own_sounds ?? {}
   await saveSettings({ own_sounds: file ? { ...rest, [c]: file.name } : rest })
   return null
@@ -318,6 +380,7 @@ export function begin() {
     set({ talking: down })
     apply()
   })
+  streams.addEventListener('message', ({ data: m }: MessageEvent<FromStream | ToStream>) => { if ('ask' in m) void asked(m) })
   window.addEventListener('message', (e: MessageEvent<FromVoice>) => {
     if (!frame || e.source !== frame.contentWindow || e.origin !== new URL(VOICE).origin && e.origin !== VOICE) return
     const m = e.data
@@ -358,7 +421,7 @@ export function begin() {
       case 'line': return set({ ms: m.ms, over: m.over })
       case 'mic':
         set({ mic: m.ok ? 'ok' : m.why ?? 'none' })
-        if (!m.ok) note({ blocked: 'Windows doesn\'t let Fireshare use the microphone. Allow it in Windows\' privacy settings.', busy: 'Another program is keeping the microphone to itself.', none: 'No microphone was found. You can still listen.' }[m.why ?? 'none'], true)
+        if (!m.ok) note({ blocked: 'Windows doesn\'t let Hearth use the microphone. Allow it in Windows\' privacy settings.', busy: 'Another program is keeping the microphone to itself.', none: 'No microphone was found. You can still listen.' }[m.why ?? 'none'], true)
         return
       case 'watch':
         if (v.watching?.user !== m.user) return

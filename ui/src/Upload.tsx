@@ -62,7 +62,7 @@ export function UploadPage({ server }: { server: string }) {
 /** What can be said about a file before it is sent. */
 export function Fields({ server, s }: { server: string; s: Sending }) {
   const { me } = useLive(server)
-  const games = useGames(server)
+  const games = useGames(server).data
   const { data: folders } = useLoad(() => ask<{ folders: string[]; default_folder: string | null }>(server, s.kind === 'image' ? '/api/upload/image/folders' : '/api/upload-folders'), [server, s.kind])
   const [tags, setTags] = useState<Tag[]>([])
   const fixed = s.state !== 'draft' && s.state !== 'failed'

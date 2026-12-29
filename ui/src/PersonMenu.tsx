@@ -4,7 +4,7 @@ import { Icon } from './icons'
 import { ask, complain, go, useLive } from './store'
 import type { InVoice } from './types'
 import { ContextMenu, cx } from './ui'
-import { goWatch, setVolume, useVoice, volumeOf } from './voice'
+import { goWatch, popOutScreen, setVolume, useVoice, volumeOf } from './voice'
 
 type Open = { user: number; x: number; y: number; key: number }
 let key = 0
@@ -45,6 +45,7 @@ function PersonMenu({ server, room, person, at, onClose }: { server: string; roo
         </label>
       )}
       {person.sharing && item('eye', me ? 'View your stream' : 'Watch their screen', () => goWatch(server, room, person.user))}
+      {person.sharing && here && v.state === 'on' && item('popout', me ? 'Your stream in its own window' : 'Their screen in its own window', () => void popOutScreen(person.user))}
       {who && item('user', 'Profile', () => go({ at: 'profile', username: who.username }))}
       {!me && live.me?.moderator && item('hangup', 'Remove from voice', () => void ask(server, `/api/rooms/${room}/voice/${person.user}`, { method: 'DELETE' }).catch(complain), true)}
     </ContextMenu>

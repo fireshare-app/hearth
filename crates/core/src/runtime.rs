@@ -1,6 +1,6 @@
-//! OBS, which sends a shared screen. It isn't part of the installer: the first time someone
-//! shares, the files that takes come out of OBS's own release on GitHub, some 22 MB of its
-//! 236. Every file is checked against the list built into the app (tools/obs_manifest.py),
+//! OBS, which sends a shared screen and records games. It isn't part of the installer: the
+//! first time someone does either, the files that takes come out of OBS's own release on
+//! GitHub, some 22 MB of its 236. Every file is checked against the list built into the app (tools/obs_manifest.py),
 //! so it doesn't matter who answers for that address: other files are never kept, let alone
 //! run.
 use crate::{Error, Result, api, net};
@@ -16,6 +16,7 @@ use std::time::Duration;
 const LIST: &str = include_str!("obs-33.0.3.json");
 /// Files this near each other in the archive are fetched together.
 const GAP: u64 = 128 * 1024;
+/// Holds which list the files were on: an update of the app can need more of the same OBS.
 const DONE: &str = "complete";
 
 #[derive(Deserialize)]
@@ -39,6 +40,29 @@ fn manifest() -> Manifest {
     serde_json::from_str(LIST).expect("the list is part of the app")
 }
 
+/// FFmpeg, which cuts clips. It comes the same way, from the builds FFmpeg's own site links to.
+const CUTTER: &str = include_str!("ffmpeg-9.1.json");
+
+fn cutter() -> Manifest {
+    serde_json::from_str(CUTTER).expect("the list is part of the app")
+}
+
+pub fn ffmpeg(data: &Path) -> PathBuf {
+    data.join(format!("ffmpeg-{}", cutter().version)).join("ffmpeg.exe")
+}
+
+pub fn ffmpeg_size() -> u64 {
+    cutter().files.iter().map(|f| f.packed).sum()
+}
+
+pub async fn download_ffmpeg(data: &Path, progress: impl Fn(u64) + Send + Sync) -> Result<()> {
+    let (list, place) = (cutter(), ffmpeg(data));
+    match place.parent() {
+        Some(folder) if !place.is_file() => get(&list.url, &list.files, folder, &progress).await,
+        _ => Ok(()),
+    }
+}
+
 pub fn folder(data: &Path) -> PathBuf {
     data.join(format!("obs-{}", manifest().version))
 }
@@ -52,8 +76,32 @@ pub fn needs_microsoft_runtime() -> bool {
     }
 }
 
+/// Whether sharing works. It has needed the same files since the app's first list.
 pub fn ready(data: &Path) -> bool {
     folder(data).join(DONE).is_file()
+}
+
+/// Whether everything on the list is here, which recording needs.
+pub fn complete(data: &Path) -> bool {
+    std::fs::read_to_string(folder(data).join(DONE)).is_ok_and(|mark| mark == list_mark(&manifest().files))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn list_mark(files: &[File]) -> String {
+    let mut hash = Sha256::new();
+    for f in files {
+        hash.update(format!("{} {}\n", f.path, f.sha256));
+    }
+    hex(&hash.finalize())
+}
+
+/// What an earlier list didn't have, and anything that isn't its right size.
+fn missing(data: &Path) -> Vec<File> {
+    let (folder, have) = (folder(data), ready(data));
+    manifest().files.into_iter().filter(|f| !have || !std::fs::metadata(folder.join(&f.path)).is_ok_and(|m| m.len() == f.size)).collect()
 }
 
 pub fn version() -> String {
@@ -72,8 +120,9 @@ pub fn outdated(data: &Path) -> bool {
     !ready(data) && others(data).iter().any(|p| p.join(DONE).is_file())
 }
 
-pub fn download_size() -> u64 {
-    manifest().files.iter().map(|f| f.packed).sum()
+/// How much there is to fetch. `again` is for all of it, whatever is here.
+pub fn download_size(data: &Path, again: bool) -> u64 {
+    if again { manifest().files } else { missing(data) }.iter().map(|f| f.packed).sum()
 }
 
 fn broken() -> Error {
@@ -102,12 +151,15 @@ fn unpack(f: &File, packed: &[u8]) -> Result<Vec<u8>> {
         "deflate" => { flate2::read::DeflateDecoder::new(packed).take(f.size + 1).read_to_end(&mut out).map_err(|_| broken())?; }
         _ => return Err(broken()),
     }
-    let found: String = Sha256::digest(&out).iter().map(|b| format!("{b:02x}")).collect();
+    let found = hex(&Sha256::digest(&out));
     if out.len() as u64 != f.size || found != f.sha256 { Err(broken()) } else { Ok(out) }
 }
 
-pub async fn download(data: &Path, progress: impl Fn(u64) + Send + Sync) -> Result<()> {
+pub async fn download(data: &Path, again: bool, progress: impl Fn(u64) + Send + Sync) -> Result<()> {
     let list = manifest();
+    if !again && ready(data) {
+        return add(&list, &missing(data), &folder(data), &progress).await;
+    }
     get(&list.url, &list.files, &folder(data), &progress).await?;
     for old in others(data) {
         let _ = tokio::fs::remove_dir_all(old).await;
@@ -115,22 +167,61 @@ pub async fn download(data: &Path, progress: impl Fn(u64) + Send + Sync) -> Resu
     Ok(())
 }
 
-async fn get(url: &str, files: &[File], to: &Path, progress: &(impl Fn(u64) + Send + Sync)) -> Result<()> {
-    let disk = |_| Error::new("disk", "OBS could not be saved. Check that there is room on the disk.");
+fn disk(_: std::io::Error) -> Error {
+    Error::new("disk", "OBS could not be saved. Check that there is room on the disk.")
+}
+
+/// Puts the files that are missing beside the ones here, which may be in use by a share.
+async fn add(list: &Manifest, files: &[File], to: &Path, progress: &(impl Fn(u64) + Send + Sync)) -> Result<()> {
     let new = to.with_extension("new");
     let _ = tokio::fs::remove_dir_all(&new).await;
-    tokio::fs::create_dir_all(&new).await.map_err(disk)?;
+    let result = async {
+        if !files.is_empty() {
+            fetch(&list.url, files, &new, progress).await?;
+        }
+        for f in files {
+            let place = to.join(&f.path);
+            if let Some(folder) = place.parent() {
+                tokio::fs::create_dir_all(folder).await.map_err(disk)?;
+            }
+            tokio::fs::rename(new.join(&f.path), place).await.map_err(|_| Error::new("obs", "OBS is being used, so nothing was added to it. Stop sharing and try again."))?;
+        }
+        tokio::fs::write(to.join(DONE), list_mark(&list.files)).await.map_err(disk)
+    }.await;
+    let _ = tokio::fs::remove_dir_all(&new).await;
+    result
+}
+
+async fn get(url: &str, files: &[File], to: &Path, progress: &(impl Fn(u64) + Send + Sync)) -> Result<()> {
+    let new = to.with_extension("new");
+    let _ = tokio::fs::remove_dir_all(&new).await;
+    let result = async {
+        fetch(url, files, &new, progress).await?;
+        tokio::fs::write(new.join(DONE), list_mark(files)).await.map_err(disk)?;
+        replace(&new, to).await
+    }.await;
+    if result.is_err() {
+        let _ = tokio::fs::remove_dir_all(&new).await;
+    }
+    result
+}
+
+/// The files, each checked, in a folder of their own.
+async fn fetch(url: &str, files: &[File], new: &Path, progress: &(impl Fn(u64) + Send + Sync)) -> Result<()> {
+    tokio::fs::create_dir_all(new).await.map_err(disk)?;
     let got = Arc::new(AtomicU64::new(0));
     // GitHub hands the download over to its file store.
     let place = follow(url).await?;
     let one = |files: Vec<File>| {
-        let (new, got, place) = (new.clone(), got.clone(), place.clone());
+        let (new, place) = (new.to_path_buf(), place.clone());
+        let got = &got;
         async move {
             let first = files[0].offset;
             let last = files.last().map_or(0, |f| f.offset + f.packed);
             let mut tries = 0;
+            // A large one in pieces, so that there is something to see of it.
             let body = loop {
-                match range(&place, first, last).await {
+                match pieces(&place, first, last, &|n| progress(got.fetch_add(n, Ordering::Relaxed) + n)).await {
                     Ok(body) => break body,
                     Err(e) if tries == 2 => return Err(e),
                     Err(_) => tries += 1,
@@ -147,22 +238,11 @@ async fn get(url: &str, files: &[File], to: &Path, progress: &(impl Fn(u64) + Se
                     tokio::fs::create_dir_all(folder).await.map_err(disk)?;
                 }
                 tokio::fs::write(path, out).await.map_err(disk)?;
-                progress(got.fetch_add(f.packed, Ordering::Relaxed) + f.packed);
             }
             Ok(())
         }
     };
-    let result: Result<Vec<()>> = stream::iter(stretches(files).into_iter().map(&one)).buffer_unordered(4).try_collect().await;
-    if let Err(e) = result {
-        let _ = tokio::fs::remove_dir_all(&new).await;
-        return Err(e);
-    }
-    tokio::fs::write(new.join(DONE), b"").await.map_err(disk)?;
-    let result = replace(&new, to).await;
-    if result.is_err() {
-        let _ = tokio::fs::remove_dir_all(&new).await;
-    }
-    result
+    stream::iter(stretches(files).into_iter().map(&one)).buffer_unordered(4).try_collect::<Vec<()>>().await.map(|_| ())
 }
 
 /// Puts the new one where the old one is. The old one is moved away whole or not at all, so
@@ -206,6 +286,18 @@ async fn follow(url: &str) -> Result<url::Url> {
     Err(lost())
 }
 
+async fn pieces(at: &url::Url, from: u64, to: u64, got: &(impl Fn(u64) + Send + Sync)) -> Result<Vec<u8>> {
+    const PIECE: u64 = 4 * 1024 * 1024;
+    let mut all = stream::iter((from..to).step_by(PIECE as usize)).map(|a| range(at, a, (a + PIECE).min(to))).buffered(4);
+    let mut out = Vec::with_capacity((to - from) as usize);
+    while let Some(piece) = all.next().await {
+        let piece = piece?;
+        got(piece.len() as u64);
+        out.extend_from_slice(&piece);
+    }
+    Ok(out)
+}
+
 async fn range(at: &url::Url, from: u64, to: u64) -> Result<Vec<u8>> {
     let r = client()?.get(at.clone()).header(http::header::RANGE, format!("bytes={from}-{}", to - 1)).send().await.map_err(net::failed)?;
     if r.status().as_u16() != 206 {
@@ -230,12 +322,21 @@ mod tests {
             assert!(!f.path.contains("hook") && !f.path.contains("inject"), "{}", f.path);
             assert_eq!(f.sha256.len(), 64);
         }
-        for need in ["bin/64bit/obs.dll", "core/obs-webrtc/obs-webrtc.dll", "core/win-capture/win-capture.dll", "data/libobs/default.effect"] {
+        for need in ["bin/64bit/obs.dll", "core/obs-webrtc/obs-webrtc.dll", "core/win-capture/win-capture.dll", "data/libobs/default.effect",
+                     "core/obs-outputs/obs-outputs.dll", "core/obs-filters/obs-filters.dll", "bin/64bit/obs-ffmpeg-mux.exe"] {
             assert!(m.files.iter().any(|f| f.path == need), "{need}");
         }
         let parts = stretches(&m.files);
         assert_eq!(parts.iter().map(Vec::len).sum::<usize>(), m.files.len());
         assert!(parts.len() < 30, "{}", parts.len());
+    }
+
+    #[test]
+    fn the_cutter() {
+        let m = cutter();
+        assert!(m.url.starts_with("https://github.com/GyanD/codexffmpeg/releases/download/9.1/"));
+        assert!(m.files.iter().any(|f| f.path == "ffmpeg.exe" && f.sha256 == "ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07"));
+        assert!(m.files.iter().all(|f| !f.path.contains(['/', '\\', ':'])));
     }
 
     /// A made-up archive over HTTP: "one" and "two", with room between.
@@ -258,7 +359,7 @@ mod tests {
 
     #[tokio::test]
     async fn only_the_right_files_are_kept() {
-        let hash = |b: &[u8]| Sha256::digest(b).iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let hash = |b: &[u8]| hex(&Sha256::digest(b));
         let file = |path: &str, offset, text: &[u8]| File { path: path.into(), offset, packed: text.len() as u64, size: text.len() as u64, method: "stored".into(), sha256: hash(text) };
         let files = [file("bin/one.dll", 4, b"one"), file("data/two.txt", 10, b"two")];
         let to = std::env::temp_dir().join(format!("fireshare-obs-{:x}", rand::random::<u64>()));
@@ -274,6 +375,15 @@ mod tests {
         let e = get(&archive(b"....one...twO..").await, &files, &to, &|_| ()).await.unwrap_err();
         assert_eq!(e.code, "obs");
         assert!(to.join(DONE).is_file() && !to.with_extension("new").exists());
+        // A longer list, from an update: what is here stays as it is, and only the rest comes.
+        std::fs::remove_file(to.join("data/two.txt")).unwrap();
+        std::fs::write(to.join("bin/one.dll"), "mine").unwrap();
+        let list = Manifest { version: "1".into(), url: archive(b"....one...two..").await, files: files.to_vec() };
+        add(&list, &files[1..], &to, &|_| ()).await.unwrap();
+        assert_eq!((std::fs::read(to.join("bin/one.dll")).unwrap(), std::fs::read(to.join("data/two.txt")).unwrap()), (b"mine".to_vec(), b"two".to_vec()));
+        assert_eq!(std::fs::read_to_string(to.join(DONE)).unwrap(), list_mark(&files));
+        assert_ne!(list_mark(&files), list_mark(&files[..1]));
+        assert!(!to.with_extension("new").exists());
         std::fs::remove_dir_all(&to).unwrap();
     }
 
@@ -290,6 +400,11 @@ mod tests {
         std::fs::create_dir_all(folder(&data)).unwrap();
         std::fs::write(folder(&data).join(DONE), "").unwrap();
         assert!(!outdated(&data));
+        // From before the list had a mark: it shares, and there is more to fetch to record.
+        assert!(ready(&data) && !complete(&data));
+        assert_eq!(download_size(&data, false), download_size(&data, true));
+        std::fs::write(folder(&data).join(DONE), list_mark(&manifest().files)).unwrap();
+        assert!(complete(&data));
         std::fs::remove_dir_all(&data).unwrap();
     }
 }

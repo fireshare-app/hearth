@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Make crates/core/src/obs-<version>.json: which files of OBS's own release the app
-downloads the first time someone shares their screen, where in the archive each one is, and
+downloads the first time someone shares their screen or records, where in the archive each one is, and
 what its contents must be.
 
     python3 tools/obs_manifest.py OBS-Studio-33.0.3-Windows-x64.zip
 
-Only what sharing loads is on the list. Left out on purpose:
+Only what sharing and recording load is on the list. Left out on purpose:
 - OBS's window, its browser, scripting and websocket plugins;
 - the game capture's injection files (graphics-hook, inject-helper): windows and screens are
   captured with Windows' own Graphics Capture, and nothing is ever put into a game.
@@ -18,26 +18,42 @@ import json
 import pathlib
 import re
 import struct
-import subprocess
 import sys
-import tempfile
 import zipfile
 
 VERSION = '33.0.3'
 URL = f'https://github.com/obsproject/obs-studio/releases/download/{VERSION}/OBS-Studio-{VERSION}-Windows-x64.zip'
 SHA256 = '18a68c325adbda6f6082d5281021a8d1e35a6432842800618e8690b71925c107'
-PLUGINS = ('win-capture', 'win-wasapi', 'obs-ffmpeg', 'obs-nvenc', 'obs-qsv11', 'obs-x264', 'obs-webrtc')
-START = ['bin/64bit/' + n for n in ('obs.dll', 'libobs-d3d11.dll', 'libobs-winrt.dll', 'obs-amf-test.exe', 'obs-nvenc-test.exe', 'obs-qsv-test.exe')]
+PLUGINS = ('win-capture', 'win-wasapi', 'obs-ffmpeg', 'obs-nvenc', 'obs-qsv11', 'obs-x264', 'obs-webrtc', 'obs-outputs', 'obs-filters')
+START = ['bin/64bit/' + n for n in (
+    'obs.dll', 'libobs-d3d11.dll', 'libobs-winrt.dll', 'obs-ffmpeg-mux.exe', 'obs-amf-test.exe', 'obs-nvenc-test.exe', 'obs-qsv-test.exe',
+)]
 METHODS = {zipfile.ZIP_STORED: 'stored', zipfile.ZIP_DEFLATED: 'deflate'}
 
 
 def imports(archive, name):
-    """The DLLs a program names in its import table."""
-    with tempfile.NamedTemporaryFile(suffix='.dll') as f:
-        f.write(archive.read(name))
-        f.flush()
-        out = subprocess.run(['objdump', '-p', f.name], capture_output=True, text=True, check=True).stdout
-    return {n.lower() for n in re.findall(r'DLL Name: (\S+)', out)}
+    """The DLLs a program names in its import table, and in the one for those it loads later."""
+    data = archive.read(name)
+    pe = struct.unpack_from('<I', data, 0x3c)[0]
+    assert data[pe:pe + 4] == b'PE\0\0' and struct.unpack_from('<H', data, pe + 24)[0] == 0x20b, name
+    count, optional = struct.unpack_from('<H', data, pe + 6)[0], struct.unpack_from('<H', data, pe + 20)[0]
+    sections = [struct.unpack_from('<4I', data, pe + 24 + optional + 40 * i + 8) for i in range(count)]
+
+    def at(rva):
+        for size, start, raw_size, raw in sections:
+            if start <= rva < start + max(size, raw_size):
+                return raw + rva - start
+        raise ValueError(f'{name}: nothing at {rva:x}')
+
+    found = set()
+    for table, entry, field in ((1, 20, 12), (13, 32, 4)):
+        rva = struct.unpack_from('<I', data, pe + 24 + 112 + 8 * table)[0]
+        row = at(rva) if rva else None
+        while row and (dll := struct.unpack_from('<I', data, row + field)[0]):
+            start = at(dll)
+            found.add(data[start:data.index(b'\0', start)].decode('ascii').lower())
+            row += entry
+    return found
 
 
 def main(path):
@@ -73,7 +89,7 @@ def main(path):
                           'size': info.file_size, 'method': METHODS[info.compress_type],
                           'sha256': hashlib.sha256(archive.read(name)).hexdigest()})
     out = pathlib.Path(__file__).parents[1] / f'crates/core/src/obs-{VERSION}.json'
-    out.write_text(json.dumps({'version': VERSION, 'url': URL, 'archive': path.stat().st_size, 'files': files}, indent=1) + '\n')
+    out.write_text(json.dumps({'version': VERSION, 'url': URL, 'archive': path.stat().st_size, 'files': files}, indent=1) + '\n', newline='\n')
     print(f"{len(files)} files, {sum(f['packed'] for f in files) / 1e6:.1f} MB to download, {sum(f['size'] for f in files) / 1e6:.1f} MB on disk")
     print('From Windows itself:', ', '.join(sorted(d for d in outside if not d.startswith('api-ms-'))))
 

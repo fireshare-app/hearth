@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-capture-pick"
+description = "Enables the capture_pick command without any pre-configured scope."
+commands.allow = ["capture_pick"]
+
+[[permission]]
+identifier = "deny-capture-pick"
+description = "Denies the capture_pick command without any pre-configured scope."
+commands.deny = ["capture_pick"]

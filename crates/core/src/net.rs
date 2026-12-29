@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 use url::Url;
 
-pub const AGENT: &str = concat!("Fireshare/", env!("CARGO_PKG_VERSION"));
+pub const AGENT: &str = concat!("Hearth/", env!("CARGO_PKG_VERSION"));
 
 /// What a name is allowed to turn out to be. Names are looked up and judged in one place, so
 /// there is no moment between the check and the connection in which one could change.

@@ -1,4 +1,4 @@
-# Fireshare for Windows: build plan for v1
+# Hearth: build plan for v1
 
 Written 2026-12-28, and updated the same day once version 1 was written. Paths starting with `fireshare:` are in the
 [fireshare](https://github.com/fireshare-app/fireshare) repository; everything else is in this one.
@@ -60,7 +60,7 @@ search, reactions, webcams, end-to-end encryption, the video editor (the app ope
 
 | Decision | Choice | Why |
 | --- | --- | --- |
-| Name | Fireshare | You chose it. This repository is `fireshare-desktop` |
+| Name | Hearth, since 2026-12-29. It was Fireshare until then | You chose it. This repository is `fireshare-desktop`, and the settings, sign-ins and `fireshare://` links keep the first name, so nobody loses them |
 | Interface | Tauri 2: Rust core, React interface in WebView2 | You chose it. Reuses the web client's theme, cards and player |
 | New people | An invite creates an account on the spot | You chose it. Needs the limits in [Invites](#invites-and-instant-accounts) |
 | Who can invite | Admins, plus anyone an admin gives `invite_people` | You chose it. No preset includes it |
@@ -71,7 +71,7 @@ search, reactions, webcams, end-to-end encryption, the video editor (the app ope
 | Code signing | None for now | You chose it. See [what that means](#release-security) for updates |
 | Voice server | LiveKit, bundled in the container | See below |
 | Chat service | A new Python process beside the live service | Same database, models and moderation rules; keeps working with live streaming off |
-| Off or on by default | Off. `ENABLE_ROOMS=true` starts it | Voice needs a port published in the same compose file, so it's one edit |
+| Off or on by default | Off. `ENABLE_HEARTH=true` starts it | Voice needs a port published in the same compose file, so it's one edit |
 | Licence of the app | GPL-3.0 | It reuses Fireshare's GPL client code, which has outside contributors |
 
 **Why LiveKit.** Voice for more than a few people needs a media server that receives each person's audio once and
@@ -89,7 +89,7 @@ server in Rust is further still from shipping.
 ┌───────────────────────────────┐               ┌──────────────────────────────────────────┐
 │ Interface (WebView2, React)   │               │ nginx :80                                │
 │   no tokens, no direct network│               │  ├ /api/, /_content/ ─► Flask (exists)   │
-│          ▲ checked commands   │   HTTPS/WSS   │  ├ /_rooms/ ─► rooms service :5006 (new) │
+│          ▲ checked commands   │   HTTPS/WSS   │  ├ /_hearth/ ─► its service :5006 (new)  │
 │ Rust core                     │ ────────────► │  └ /_voice/ ─► LiveKit :7880 (new)       │
 │  ├ sign-in, tokens, API proxy │               │                                          │
 │  ├ uploads                    │  UDP 7882     │ LiveKit media                            │
@@ -158,7 +158,7 @@ The owner adds this to their compose file and restarts:
       - "7882:7882/udp"   # voice and screen sharing
       - "7881:7881"       # fallback when UDP is blocked
     environment:
-      - ENABLE_ROOMS=true
+      - ENABLE_HEARTH=true
 ```
 
 Then they forward both ports on the router. The Rooms settings page has a **connection check** that says exactly what's
@@ -169,7 +169,7 @@ check runs from an admin's app and states which network it tested from. A test f
 
 - Voice and screen sharing aren't expected to work through a tunnel such as Cloudflare Tunnel. This is a docs note only; we
   don't build around it.
-- In a Docker bridge network LiveKit can't see the machine's address. It looks up the public one, and `ROOMS_PUBLIC_IP`
+- In a Docker bridge network LiveKit can't see the machine's address. It looks up the public one, and `HEARTH_PUBLIC_IP`
   overrides it. People on the same LAN need `ROOMS_LAN_IP` or a router that supports hairpin NAT.
 
 ### Upload bandwidth
@@ -210,7 +210,7 @@ The older plan had us write all four, and relied on a LiveKit feature still mark
 ### How it fits the app
 
 - **Controlled from Rust directly**, through the OBS functions we need and no others.
-- **In its own small program, `fireshare-share.exe`.** If OBS or a graphics driver crashes, voice and chat carry on. It also keeps OBS's
+- **In its own small program, `hearth-share.exe`.** If OBS or a graphics driver crashes, voice and chat carry on. It also keeps OBS's
   WebRTC code apart from LiveKit's.
 - **Licence:** OBS is GPL version 2 or later, which fits an app under GPL-3.0.
 - **Size:** 22 MB, fetched the first time someone shares. The files come straight out of OBS's own release, and each is checked against a
@@ -225,7 +225,7 @@ The older plan had us write all four, and relied on a LiveKit feature still mark
   borderless mode. The code for game capture isn't even downloaded.
 - **Sharing a whole screen shows everything on it**, notifications too. The picker says so, and the app's own "You're sharing" bar is
   kept out of the picture.
-- **Sharing a whole screen could echo.** OBS can capture one app's sound or everything, but not "everything except Fireshare", so friends
+- **Sharing a whole screen could echo.** OBS can capture one app's sound or everything, but not "everything except Hearth", so friends
   would hear themselves. Instead, the app adds each program that's making sound, one by one, and leaves itself out.
 - **OBS doesn't adjust to a poor connection over WHIP.** Lowering the bitrate by itself is still to do. Until then, pick a lower quality.
 - **OBS doesn't answer requests for a fresh picture**, so someone joining waits for the next keyframe. We send one every second.
@@ -279,7 +279,7 @@ decrypted on their server. The docs must say so. Malware already running as the 
 | Connection | Encrypted | Who is let in | Limits |
 | --- | --- | --- | --- |
 | App → API | HTTPS | Device token in `Authorization` | Per account and address |
-| App → `/_rooms/` | WSS | Device token in the upgrade header, checked before accepting | 5 per account, 16 KB a message, dropped if idle |
+| App → `/_hearth/` | WSS | Device token in the upgrade header, checked before accepting | 5 per account, 16 KB a message, dropped if idle |
 | App → `/_voice/rtc` | WSS | LiveKit token for one room, valid 2 minutes | One voice room per account |
 | OBS helper → `/_voice/whip/v1` | HTTPS | A separate send-only token for one room, valid 2 minutes | One share per account |
 | App ↔ media, UDP 7882 and TCP 7881 | DTLS-SRTP, always on in WebRTC | Only after the signalling above | Server-wide bandwidth cap |
@@ -420,7 +420,7 @@ use too.
 - So the download page shows the warning people will see, gives the installer's SHA-256, and links only to our own release page.
   Fewer, larger releases also help.
 - **If this hurts adoption**, SignPath Foundation signs qualifying open-source projects for free. It
-  [signs Segra](https://signpath.org/projects/segra.tv/), a similar GPL app built on OBS, so Fireshare has a fair chance. Azure Artifact Signing costs about
+  [signs Segra](https://signpath.org/projects/segra.tv/), a similar GPL app built on OBS, so Hearth has a fair chance. Azure Artifact Signing costs about
   $10 a month, for individuals in the US and Canada. Adding either later changes only the release job.
 - Releases are built by GitHub Actions from a tag, with pinned actions and locked dependencies. `npm audit` runs on every
   change; `cargo audit` and `cargo deny` are still to add.

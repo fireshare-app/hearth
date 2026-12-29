@@ -1,4 +1,4 @@
-//! Fireshare's window: what fireshare-core does, with an interface in front of it.
+//! Hearth's window: what fireshare-core does, with an interface in front of it.
 //!
 //! Three kinds of content are kept apart in it.
 //! - The interface (ui/src), at the app's own address. It may call the commands below.
@@ -7,7 +7,11 @@
 //! - Pictures and videos from servers, at fsmedia:, which are never documents.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod clipboard;
+#[cfg(windows)]
+mod drag;
+mod idle;
 mod keys;
+mod note;
 mod protocols;
 mod windows;
 
@@ -16,8 +20,9 @@ use fireshare_core::share::Places;
 use fireshare_core::store::SystemSecrets;
 use fireshare_core::{Error, address};
 use serde_json::Value;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_deep_link::DeepLinkExt as _;
 use tauri_plugin_dialog::DialogExt as _;
@@ -86,10 +91,10 @@ fn in_voice(app: AppHandle, on: bool) {
     app.state::<keys::Keys>().in_voice(on);
 }
 
-/// A clip or picture in a window of its own. Not on the main thread, which has to be free for
+/// A clip, picture or shared screen in a window of its own. Not on the main thread, which has to be free for
 /// a window to be made.
 #[tauri::command]
-async fn pop_out(app: AppHandle, title: String, about: String, width: f64, height: f64) -> Result<(), Error> {
+async fn pop_out(app: AppHandle, title: String, about: String, width: f64, height: f64) -> Result<String, Error> {
     windows::pop_out(&app, &title, &about, width, height)
 }
 
@@ -98,10 +103,59 @@ async fn stop_sharing(core: State<'_, Core>) -> Result<(), Error> {
     core.call("share_stop", Value::Null).await.map(|_| ())
 }
 
+/// The folder recordings go to, or a program that is a game, from Windows' own dialog. False
+/// when nothing was chosen.
+#[tauri::command]
+async fn capture_pick(app: AppHandle, core: State<'_, Core>, what: String) -> Result<bool, Error> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let done = move |path| {
+        let _ = tx.send(path);
+    };
+    let folder = what == "folder";
+    if folder {
+        app.dialog().file().set_directory(core.capture.root()).pick_folder(done);
+    } else {
+        app.dialog().file().set_title("Choose the program that starts the game").add_filter("Programs", &["exe"]).pick_file(done);
+    }
+    let picked = tauri::async_runtime::spawn_blocking(move || rx.recv().ok().flatten()).await.ok().flatten().and_then(|p| p.into_path().ok());
+    let Some(path) = picked else { return Ok(false) };
+    if folder { core.capture.folder(&path) } else { core.capture.add_game(&path) }.map(|()| true)
+}
+
+/// Opens one of the folders recordings are in: "sessions" or "clips", and a game's in those.
+#[tauri::command]
+fn capture_open(app: AppHandle, core: State<'_, Core>, inside: String, folder: String) -> Result<(), Error> {
+    let missing = || Error::new("folder", "That folder isn't there.");
+    let mut path = core.capture.root();
+    if !["", "sessions", "clips"].contains(&inside.as_str()) || folder.contains(['/', '\\', ':']) || folder == ".." {
+        return Err(missing());
+    }
+    for part in [inside, folder].iter().filter(|p| !p.is_empty()) {
+        path.push(part);
+    }
+    // Made with the first recording.
+    while !path.is_dir() {
+        if !path.pop() {
+            return Err(missing());
+        }
+    }
+    app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|_| missing())
+}
+
+#[tauri::command]
+fn capture_show(app: AppHandle, core: State<'_, Core>, id: u64) -> Result<(), Error> {
+    app.opener().reveal_item_in_dir(core.capture.path(id)?).map_err(|_| Error::new("file", "That file isn't there any more."))
+}
+
 /// An invite only fills in the screen that asks. Anything else that opens the app just opens
 /// it: a web page can send any link here.
 fn opened_with(app: &AppHandle, urls: impl IntoIterator<Item = String>) {
     windows::show(app);
+    let urls: Vec<String> = urls.into_iter().collect();
+    // From the app's own notification. It opens a page of the app, and does nothing there.
+    if let Some(page) = urls.iter().find_map(|u| u.strip_prefix("fireshare://capture/")).map(|p| p.trim_end_matches('/')) && ["sessions", "storage"].contains(&page) {
+        let _ = app.emit_to("main", "capture_page", page);
+    }
     if let Some(url) = urls.into_iter().find(|u| address::invite(u).is_ok()) {
         *app.state::<Link>().0.lock().unwrap() = Some(url);
         let _ = app.emit_to("main", "link", ());
@@ -130,7 +184,7 @@ fn main() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--quiet"])))
         .register_asynchronous_uri_scheme_protocol("fsmedia", protocols::media)
         .register_uri_scheme_protocol("fsvoice", |_, request| protocols::voice(&request))
-        .invoke_handler(tauri::generate_handler![call, pick_files, paste_files, paste_picture, open_link, take_link, in_voice, pop_out, stop_sharing])
+        .invoke_handler(tauri::generate_handler![call, pick_files, paste_files, paste_picture, open_link, take_link, in_voice, pop_out, stop_sharing, capture_pick, capture_open, capture_show])
         .setup(|app| {
             let handle = app.handle().clone();
             let emit = {
@@ -139,17 +193,20 @@ fn main() {
                     if event == "share" {
                         windows::follow_share(&handle, &payload["event"]);
                     }
+                    if event == "capture" {
+                        windows::follow_capture(&handle, &payload);
+                    }
                     let _ = handle.emit_to("main", event, payload);
                 })
             };
-            let beside = std::env::current_exe()?.with_file_name(if cfg!(windows) { "fireshare-share.exe" } else { "fireshare-share" });
+            let beside = std::env::current_exe()?.with_file_name(if cfg!(windows) { "hearth-share.exe" } else { "hearth-share" });
             let places = Places {
                 helper: beside, data: app.path().app_local_data_dir()?,
                 obs: if cfg!(debug_assertions) { std::env::var_os("FIRESHARE_OBS").map(Into::into) } else { None },
             };
             // What the account's list of devices calls this one. Not the PC's name, which is
             // often the name of whoever owns it.
-            let core = App::new(&app.path().app_config_dir()?, "Fireshare for Windows", Box::new(SystemSecrets), places, emit);
+            let core = App::new(&app.path().app_config_dir()?, "Hearth for Windows", Box::new(SystemSecrets), places, emit);
             // Not when a link opened it, which would be lost.
             let quiet = std::env::args().any(|a| a == "--quiet");
             if core.setting("auto_update") == true && std::env::args().skip(1).all(|a| a == "--quiet") && core.updates.install_waiting(quiet) {
@@ -159,6 +216,7 @@ fn main() {
             app.manage(core);
             app.manage(Link::default());
             app.manage(keys::Keys::new(handle.clone()));
+            idle::watch(handle.clone());
             windows::open(app)?;
             follow_settings(&handle);
             #[cfg(debug_assertions)]
@@ -170,6 +228,19 @@ fn main() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("Fireshare could not start");
-    app.run(|_, _| {});
+        .expect("Hearth could not start");
+    let ending = AtomicBool::new(false);
+    app.run(move |app, event| {
+        // What is being recorded is saved before the app ends.
+        if let RunEvent::ExitRequested { api, code, .. } = event && app.state::<Core>().capture.is_live() {
+            api.prevent_exit();
+            if !ending.swap(true, Ordering::Relaxed) {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    app.state::<Core>().capture.finish().await;
+                    app.exit(code.unwrap_or(0));
+                });
+            }
+        }
+    });
 }

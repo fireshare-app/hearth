@@ -347,13 +347,13 @@ async function setSound(s: Sound) {
   const before = sound
   sound = s
   test?.through?.hold(s.hold)
+  // Also in the window of a shared screen, whose frame is in no voice.
+  if (before.speaker !== s.speaker) {
+    for (const room of [voice, watching?.room]) await room?.switchActiveDevice('audiooutput', s.speaker || 'default').catch(() => {})
+  }
   if (!voice) return
   const mic = voice.localParticipant.getTrackPublication(Track.Source.Microphone)?.track as LocalAudioTrack | undefined
   hold(mic, s.hold)
-  if (before.speaker !== s.speaker) {
-    await voice.switchActiveDevice('audiooutput', s.speaker || 'default').catch(() => {})
-    await watching?.room.switchActiveDevice('audiooutput', s.speaker || 'default').catch(() => {})
-  }
   if (before.mic !== s.mic || before.echo !== s.echo || before.noise !== s.noise || before.gain !== s.gain) {
     if (!mic) return openMic(voice)
     try {
