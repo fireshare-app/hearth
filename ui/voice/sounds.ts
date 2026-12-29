@@ -1,6 +1,6 @@
 // The app's own sounds. They play here because only this page knows the speakers that were chosen.
 import type { Chime } from './messages'
-import connected from './sounds/voice-connected.mp3?inline'
+import connected from './sounds/voice-connected.wav?inline'
 import disconnected from './sounds/voice-disconnected.mp3?inline'
 import joined from './sounds/someone-joined.mp3?inline'
 import message from './sounds/new-message.mp3?inline'
@@ -10,7 +10,7 @@ import { SOUNDS, tones } from './tones'
 const LONGEST = 15
 
 /** From inside the script: the page may load no files, only play what it holds. */
-const held = (data: string) => URL.createObjectURL(new Blob([Uint8Array.from(atob(data.slice(data.indexOf(',') + 1)), (c) => c.charCodeAt(0))], { type: 'audio/mpeg' }))
+const held = (data: string) => URL.createObjectURL(new Blob([Uint8Array.from(atob(data.slice(data.indexOf(',') + 1)), (c) => c.charCodeAt(0))], { type: data.slice(5, data.indexOf(';')) }))
 
 const RECORDED = { message, connected, disconnected, joined }
 const isRecorded = (c: Chime): c is keyof typeof RECORDED => Object.hasOwn(RECORDED, c)
