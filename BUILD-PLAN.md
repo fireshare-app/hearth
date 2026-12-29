@@ -458,7 +458,7 @@ use too.
 3. **Rooms in the browser**, then private rooms, search and reactions.
 4. **Clip that**: save the last 90 seconds of a friend's share to the library. It fits Fireshare better than anything on this list.
 5. **Record your own games**, as Segra does, with a "save the last 30 seconds" key that uploads to Fireshare. OBS has this built in, so
-   most of the work will already be done.
+   most of the work will already be done. It has a plan of its own: [CAPTURE-PLAN.md](CAPTURE-PLAN.md).
 6. **Go live from the app** to the existing Live page, by sending the share to MediaMTX.
 
 ## Risks
