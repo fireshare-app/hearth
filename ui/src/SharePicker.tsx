@@ -13,10 +13,26 @@ const keyOf = (s: Source) => (s.kind === 'window' ? `w${s.handle}` : `s${s.id}`)
 
 const QUALITY = [{ height: 720, fps: 30 }, { height: 720, fps: 60 }, { height: 1080, fps: 30 }, { height: 1080, fps: 60 }, { height: 1440, fps: 60 }]
 
-export function SharePicker({ onClose }: { onClose: () => void }) {
-  const [ready, setReady] = useState<{ ready: boolean; size: number; needs_runtime?: boolean } | null>(null)
+/** The parts of OBS that share a screen, as they are on this PC. */
+export type Obs = { ready: boolean; size: number; needs_runtime?: boolean; version: string; outdated: boolean; busy: boolean }
+
+/** Fetches them. `have` is how much is here, while that goes on. */
+export function useObsDownload(onDone: () => void) {
+  const [have, setHave] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const check = () => { setError(null); call<{ ready: boolean; size: number }>('share_ready').then(setReady, (e) => setError(failure(e).text)) }
+  useEffect(() => listen<{ have: number }>('share_setup', (e) => setHave(e.have)), [])
+  const fetch = async (again = false) => {
+    setError(null)
+    setHave((h) => h ?? 0)
+    try { await call('share_setup', { again }); onDone() } catch (e) { setError(failure(e).text) } finally { setHave(null) }
+  }
+  return { have, error, fetch }
+}
+
+export function SharePicker({ onClose }: { onClose: () => void }) {
+  const [ready, setReady] = useState<Obs | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const check = () => { setError(null); call<Obs>('share_ready').then(setReady, (e) => setError(failure(e).text)) }
   useEffect(check, [])
   const room = useStore((s) => liveOf(s, voice().server).rooms.find((r) => r.id === voice().room)?.name)
   return (
@@ -33,20 +49,13 @@ export function SharePicker({ onClose }: { onClose: () => void }) {
 }
 
 function Setup({ size, onDone }: { size: number; onDone: () => void }) {
-  const [have, setHave] = useState<number | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  useEffect(() => listen<{ have: number }>('share_setup', (e) => setHave(e.have)), [])
-  const get = async () => {
-    setError(null)
-    setHave(0)
-    try { await call('share_setup'); onDone() } catch (e) { setError(failure(e).text) } finally { setHave(null) }
-  }
+  const { have, error, fetch } = useObsDownload(onDone)
   return (
     <div className="stack">
       <p>Fireshare sends your screen with parts of OBS Studio, the free recording program. They are downloaded once, {bytes(size)}, from OBS's own releases, and checked before they're used. An OBS you already have isn't touched.</p>
       {have !== null && <progress max={size} value={have} aria-label="Download" />}
       {error && <p className="error" role="alert">{error}</p>}
-      <footer><Button look="main" icon="upload" busy={have !== null} onClick={get}>Download</Button></footer>
+      <footer><Button look="main" icon="upload" busy={have !== null} onClick={() => void fetch()}>Download</Button></footer>
     </div>
   )
 }

@@ -148,10 +148,17 @@ impl App {
                 }
                 Ok(Value::Null)
             }
-            "share_ready" => Ok(json!({"ready": self.share.places().ready(), "size": runtime::download_size(), "needs_runtime": runtime::needs_microsoft_runtime(), "live": self.share.is_live().await})),
+            "share_ready" => Ok(json!({"ready": self.share.places().ready(), "size": runtime::download_size(), "needs_runtime": runtime::needs_microsoft_runtime(), "live": self.share.is_live().await,
+                                      "version": runtime::version(), "outdated": runtime::outdated(&self.share.places().data), "busy": self.fetching.try_lock().is_err()})),
+            // `again` is for one that is here already, and has something wrong with it.
             "share_setup" => {
                 let _one = self.fetching.lock().await;
-                if !self.share.places().ready() {
+                let again = a["again"] == true;
+                if again && self.share.is_live().await {
+                    return Err(Error::new("obs", "You're sharing your screen. Stop that first."));
+                }
+                if again || !self.share.places().ready() {
+                    self.share.close_picker().await;
                     let (emit, size) = (self.emit.clone(), runtime::download_size());
                     self.share.places().set_up(move |have| emit("share_setup", json!({"have": have, "size": size}))).await?;
                 }

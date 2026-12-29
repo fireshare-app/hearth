@@ -56,6 +56,22 @@ pub fn ready(data: &Path) -> bool {
     folder(data).join(DONE).is_file()
 }
 
+pub fn version() -> String {
+    manifest().version
+}
+
+/// The folders of other versions, and what a download that was cut off left.
+fn others(data: &Path) -> Vec<PathBuf> {
+    let ours = folder(data);
+    std::fs::read_dir(data).into_iter().flatten().flatten().map(|f| f.path())
+        .filter(|p| *p != ours && p.is_dir() && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("obs-"))).collect()
+}
+
+/// Whether the one here is from an app before this one, which came with another OBS.
+pub fn outdated(data: &Path) -> bool {
+    !ready(data) && others(data).iter().any(|p| p.join(DONE).is_file())
+}
+
 pub fn download_size() -> u64 {
     manifest().files.iter().map(|f| f.packed).sum()
 }
@@ -92,7 +108,11 @@ fn unpack(f: &File, packed: &[u8]) -> Result<Vec<u8>> {
 
 pub async fn download(data: &Path, progress: impl Fn(u64) + Send + Sync) -> Result<()> {
     let list = manifest();
-    get(&list.url, &list.files, &folder(data), &progress).await
+    get(&list.url, &list.files, &folder(data), &progress).await?;
+    for old in others(data) {
+        let _ = tokio::fs::remove_dir_all(old).await;
+    }
+    Ok(())
 }
 
 async fn get(url: &str, files: &[File], to: &Path, progress: &(impl Fn(u64) + Send + Sync)) -> Result<()> {
@@ -138,8 +158,33 @@ async fn get(url: &str, files: &[File], to: &Path, progress: &(impl Fn(u64) + Se
         return Err(e);
     }
     tokio::fs::write(new.join(DONE), b"").await.map_err(disk)?;
-    let _ = tokio::fs::remove_dir_all(to).await;
-    tokio::fs::rename(&new, to).await.map_err(disk)
+    let result = replace(&new, to).await;
+    if result.is_err() {
+        let _ = tokio::fs::remove_dir_all(&new).await;
+    }
+    result
+}
+
+/// Puts the new one where the old one is. The old one is moved away whole or not at all, so
+/// there is one that works also when Windows won't let go of it.
+async fn replace(new: &Path, to: &Path) -> Result<()> {
+    let old = to.with_extension("old");
+    let _ = tokio::fs::remove_dir_all(&old).await;
+    let mut tries = 0;
+    while to.exists() && tokio::fs::rename(to, &old).await.is_err() {
+        // The program that was just ended holds on to its files for a moment.
+        tries += 1;
+        if tries == 10 {
+            return Err(Error::new("obs", "OBS is being used, so it wasn't replaced. Stop sharing and try again."));
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    if tokio::fs::rename(new, to).await.is_err() {
+        let _ = tokio::fs::rename(&old, to).await;
+        return Err(Error::new("disk", "OBS could not be saved. Try again."));
+    }
+    let _ = tokio::fs::remove_dir_all(&old).await;
+    Ok(())
 }
 
 fn client() -> Result<reqwest::Client> {
@@ -219,10 +264,32 @@ mod tests {
         let to = std::env::temp_dir().join(format!("fireshare-obs-{:x}", rand::random::<u64>()));
         get(&archive(b"....one...two..").await, &files, &to, &|_| ()).await.unwrap();
         assert_eq!((std::fs::read(to.join("bin/one.dll")).unwrap(), std::fs::read(to.join("data/two.txt")).unwrap()), (b"one".to_vec(), b"two".to_vec()));
-        std::fs::remove_dir_all(&to).unwrap();
-        // One byte off, and nothing of it is left.
+        // Again, over one that something was wrong with.
+        std::fs::write(to.join("bin/one.dll"), "bad").unwrap();
+        std::fs::write(to.join("stray"), "").unwrap();
+        get(&archive(b"....one...two..").await, &files, &to, &|_| ()).await.unwrap();
+        assert_eq!(std::fs::read(to.join("bin/one.dll")).unwrap(), b"one");
+        assert!(!to.join("stray").exists() && !to.with_extension("old").exists());
+        // One byte off, and nothing of it is left. What was there stays.
         let e = get(&archive(b"....one...twO..").await, &files, &to, &|_| ()).await.unwrap_err();
         assert_eq!(e.code, "obs");
-        assert!(!to.exists() && !to.with_extension("new").exists());
+        assert!(to.join(DONE).is_file() && !to.with_extension("new").exists());
+        std::fs::remove_dir_all(&to).unwrap();
+    }
+
+    #[test]
+    fn an_older_one_is_known() {
+        let data = std::env::temp_dir().join(format!("fireshare-old-obs-{:x}", rand::random::<u64>()));
+        let old = data.join("obs-1.0");
+        std::fs::create_dir_all(&old).unwrap();
+        assert!(!outdated(&data), "one that was never finished");
+        std::fs::write(old.join(DONE), "").unwrap();
+        std::fs::create_dir_all(data.join("pictures")).unwrap();
+        assert!(outdated(&data));
+        assert_eq!(others(&data), [old]);
+        std::fs::create_dir_all(folder(&data)).unwrap();
+        std::fs::write(folder(&data).join(DONE), "").unwrap();
+        assert!(!outdated(&data));
+        std::fs::remove_dir_all(&data).unwrap();
     }
 }
