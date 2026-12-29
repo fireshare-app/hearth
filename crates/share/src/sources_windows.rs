@@ -7,6 +7,11 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::ptr::null_mut;
+use windows::Win32::Devices::Display::{
+    DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL, DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER, DISPLAYCONFIG_MODE_INFO,
+    DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SDR_WHITE_LEVEL, DISPLAYCONFIG_SOURCE_DEVICE_NAME, DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes,
+    QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
+};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, TRUE};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::*;
@@ -206,6 +211,52 @@ pub fn size(source: &Source) -> Option<(u32, u32)> {
 /// The first graphics card, which OBS uses too. Windows Graphics Capture works across them.
 pub fn adapter(_source: &Source) -> u32 {
     0
+}
+
+/// How bright Windows shows plain white on the screen this is on, in nits: the "SDR content
+/// brightness" of its HDR settings. With it, what isn't HDR looks to others as it does here.
+pub fn white(source: &Source) -> Option<f32> {
+    unsafe {
+        let monitor = match source {
+            Source::Window { handle } => MonitorFromWindow(hwnd(*handle), MONITOR_DEFAULTTONEAREST),
+            Source::Screen { id } => MonitorFromRect(&screens().into_iter().find(|(s, _)| s.id == *id)?.1, MONITOR_DEFAULTTONEAREST),
+        };
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        if !GetMonitorInfoW(monitor, (&raw mut info).cast()).as_bool() {
+            return None;
+        }
+        let (mut paths, mut modes) = (0, 0);
+        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths, &mut modes).0 != 0 {
+            return None;
+        }
+        let mut all = vec![DISPLAYCONFIG_PATH_INFO::default(); paths as usize];
+        let mut rest = vec![DISPLAYCONFIG_MODE_INFO::default(); modes as usize];
+        if QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut paths, all.as_mut_ptr(), &mut modes, rest.as_mut_ptr(), None).0 != 0 {
+            return None;
+        }
+        all.iter().take(paths as usize).find_map(|path| {
+            let mut name = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
+                header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                    r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, size: size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32,
+                    adapterId: path.sourceInfo.adapterId, id: path.sourceInfo.id,
+                },
+                ..Default::default()
+            };
+            if DisplayConfigGetDeviceInfo((&raw mut name).cast()) != 0 || name.viewGdiDeviceName != info.szDevice {
+                return None;
+            }
+            let mut level = DISPLAYCONFIG_SDR_WHITE_LEVEL {
+                header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                    r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL, size: size_of::<DISPLAYCONFIG_SDR_WHITE_LEVEL>() as u32,
+                    adapterId: path.targetInfo.adapterId, id: path.targetInfo.id,
+                },
+                ..Default::default()
+            };
+            // In thousandths of 80 nits.
+            (DisplayConfigGetDeviceInfo((&raw mut level).cast()) == 0 && level.SDRWhiteLevel > 0).then_some(level.SDRWhiteLevel as f32 * 80.0 / 1000.0)
+        })
+    }
 }
 
 pub fn still_there(source: &Source) -> bool {

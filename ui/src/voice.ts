@@ -4,6 +4,7 @@ import { useSyncExternalStore } from 'react'
 import type { Chime, Device, Ended, FromVoice, Sound, ToVoice } from '../voice/messages'
 import { call, failure, host, listen, VOICE } from './bridge'
 import type { InVoice, Message } from './types'
+import { fileOf, isOn, keepFile, loudOf, MOST } from './sounds'
 import { ask, complain, get, liveOf, note, open, saveSettings } from './store'
 
 export type Sharing = { state: 'starting' | 'live'; height?: number; fps?: number; kbps?: number; dropped?: number; encoder?: string }
@@ -54,10 +55,18 @@ const socket = (server: string) => {
   return s ? `${s.origin.replace(/^http/, 'ws')}/_voice` : ''
 }
 
-export async function join(server: string, room: number) {
+/** Whose screen to show once in the room. */
+let wanted: number | null = null
+
+export async function join(server: string, room: number, andWatch: number | null = null) {
   if (isUnsafe) return note(UNSAFE, true)
-  if (v.server === server && v.room === room && v.state !== 'off') return
+  if (v.server === server && v.room === room && v.state !== 'off') {
+    wanted = andWatch ?? wanted
+    if (v.state === 'on') watchWanted()
+    return
+  }
   if (v.state !== 'off') await leave(true)
+  wanted = andWatch
   set({ server, room, state: 'joining', speaking: [], ms: null, over: null, mic: 'ok', watching: null })
   tries = 0
   setTimeout(() => {
@@ -68,10 +77,25 @@ export async function join(server: string, room: number) {
   await enter()
 }
 
+function watchWanted() {
+  const user = wanted
+  wanted = null
+  if (!user || !v.server || !v.room || v.watching?.user === user) return
+  const person = liveOf(get(), v.server).voice[v.room]?.find((p) => p.user === user)
+  if (person && !person.sharing) return note('They stopped sharing.')
+  void watch(user)
+}
+
+/** From wherever it is asked: goes to the room, gets into it if need be, and shows the screen. */
+export function goWatch(server: string, room: number, user: number) {
+  open(server, { at: 'voice', room })
+  void join(server, room, user)
+}
+
 let tries = 0
 /** Whether this room was got into, and who else is in it as far as was last heard. */
 let was = false
-let there: number[] | null = null
+let there: InVoice[] | null = null
 async function enter() {
   const { server, room } = v
   if (!server || !room) return
@@ -102,6 +126,7 @@ function off(quiet = false) {
   if (!quiet && was) chime('disconnected')
   was = false
   there = null
+  wanted = null
   if (v.sharing) void stopSharing()
   say({ do: 'leave' })
   host.inVoice(false)
@@ -116,10 +141,12 @@ export async function leave(quiet = false) {
 }
 
 export function mute(on = !v.muted) {
+  if (on !== v.muted) chime(on ? 'muted' : 'unmuted')
   set({ muted: on, deaf: on ? v.deaf : false })
   apply()
 }
 export function deafen(on = !v.deaf) {
+  if (on !== v.deaf) chime(on ? 'deafened' : 'undeafened')
   set({ deaf: on })
   apply()
 }
@@ -146,13 +173,15 @@ export const testMic = (on: boolean) => {
 }
 export const askDevices = () => say({ do: 'devices' })
 
+const isMe = (user: number) => !!v.server && liveOf(get(), v.server).me?.id === user
+
 export async function watch(user: number) {
   const { server, room } = v
   if (!server || !room) return
   set({ watching: { user, state: 'waiting' } })
   try {
     const pass = await ask<{ token: string }>(server, `/api/rooms/${room}/watch`, { method: 'POST' })
-    if (v.watching?.user === user) say({ do: 'watch', url: socket(server), token: pass.token, user, volume: v.watchVolume })
+    if (v.watching?.user === user) say({ do: 'watch', url: socket(server), token: pass.token, user, volume: isMe(user) ? 0 : v.watchVolume }) // one's own is heard already
   } catch (e) {
     set({ watching: null })
     complain(e)
@@ -186,10 +215,13 @@ export const stopSharing = () => call('share_stop').catch(complain)
 function shareNews({ event: e }: ShareNews) {
   switch (e.event) {
     case 'starting': return set({ sharing: { state: 'starting', encoder: e.encoder } })
-    case 'live': return set({ sharing: { state: 'live', height: e.height, fps: e.fps, encoder: e.encoder } })
+    case 'live':
+      if (v.sharing?.state !== 'live') chime('live')
+      return set({ sharing: { state: 'live', height: e.height, fps: e.fps, encoder: e.encoder } })
     case 'stats': if (v.sharing) set({ sharing: { ...v.sharing, kbps: e.kbps, dropped: e.dropped } }); return
     case 'log': return console.info('share:', e.text)
     case 'stopped':
+      if (v.sharing?.state === 'live') chime('ended')
       set({ sharing: null })
       if (e.reason !== 'asked') note(e.text || 'Sharing stopped.', e.reason !== 'source_closed')
   }
@@ -197,10 +229,52 @@ function shareNews({ event: e }: ShareNews) {
 
 // ---- sounds --------------------------------------------------------------------------------------
 
-const chime = (chime: Chime) => {
-  if (get().settings[chime === 'message' ? 'message_sounds' : 'voice_sounds'] !== false) say({ do: 'play', chime, speaker: soundOf().speaker })
+export const playSound = (chime: Chime) => say({ do: 'play', chime, volume: loudOf(), speaker: soundOf().speaker })
+const chime = (c: Chime) => { if (isOn(c)) playSound(c) }
+const others = (all: Record<number, InVoice[]>) => ((v.room && all[v.room]) || []).filter((p) => !isMe(p.user))
+
+/** Whoever waits to hear if the frame takes a sound. */
+const taking = new Map<Chime, (wrong: 'bad' | 'long' | null) => void>()
+/** Puts someone's own file in place of a sound, or with null the app's again. Null when done, else why not. */
+export async function setOwnSound(c: Chime, file: File | null): Promise<string | null> {
+  if (file && file.size > MOST) return 'That file is too large. Use one of up to 5 MB.'
+  const data = file && await file.arrayBuffer().catch(() => null)
+  if (file && !data) return 'That file can\'t be read.'
+  const wrong = await new Promise<'bad' | 'long' | null | 'late'>((done) => {
+    taking.set(c, done)
+    say({ do: 'own_sound', chime: c, data })
+    setTimeout(() => done('late'), 10000)
+  })
+  taking.delete(c)
+  if (wrong) return { bad: 'That file isn\'t a sound the app can play. Use an MP3, WAV, OGG or M4A file.', long: 'That sound is too long. Use one of up to 15 seconds.', late: 'The sound couldn\'t be tried. Close Fireshare and open it again.' }[wrong]
+  try { await keepFile(c, data) } catch { return 'The sound couldn\'t be saved, so it\'s used until you close Fireshare.' }
+  const { [c]: _, ...rest } = get().settings.own_sounds ?? {}
+  await saveSettings({ own_sounds: file ? { ...rest, [c]: file.name } : rest })
+  return null
 }
-const others = (all: Record<number, InVoice[]>) => ((v.room && all[v.room]) || []).map((p) => p.user).filter((u) => u !== (v.server && liveOf(get(), v.server).me?.id))
+async function ownSounds() {
+  for (const c of Object.keys(get().settings.own_sounds ?? {}) as Chime[]) {
+    const data = await fileOf(c).catch(() => null)
+    if (data) say({ do: 'own_sound', chime: c, data })
+  }
+}
+
+type Sent = { is: string; error?: { detail?: { error?: unknown } } }
+/** A video the server had already is no failure: it is posted all the same. */
+const uploadNews = ({ is, error }: Sent) => { if (is === 'done') chime('uploaded'); else if (is === 'failed' && error?.detail?.error !== 'duplicate') chime('upload_failed') }
+
+/** What is different about the others in the room, a sound for each kind of it. */
+function hearOf(old: InVoice[], now: InVoice[]) {
+  const both = now.flatMap((p) => { const o = old.find((x) => x.user === p.user); return o ? [[o, p] as const] : [] })
+  if (now.length > both.length) chime('joined')
+  if (old.length > both.length) chime('left')
+  if (both.some(([o, p]) => !o.sharing && p.sharing)) chime('someone_live')
+  if (both.some(([o, p]) => o.sharing && !p.sharing)) chime('someone_ended')
+  // The server says who watches, and not whom. With one screen to watch there is no doubt.
+  if (v.sharing?.state !== 'live' || [...old, ...now].some((p) => p.sharing)) return
+  if (both.some(([o, p]) => !o.watching && p.watching)) chime('watched')
+  if (both.some(([o, p]) => o.watching && !p.watching)) chime('unwatched')
+}
 
 let last = 0
 type News = { server: string; is: string; message?: { type: string; message?: Message; voice?: Record<number, InVoice[]> } }
@@ -218,8 +292,7 @@ function roomsNews({ server, is, message: m }: News) {
   }
   if ((m.type === 'hello' || m.type === 'voice') && server === v.server && was) {
     const now = others(m.voice ?? {})
-    if (there && now.some((u) => !there!.includes(u))) chime('joined')
-    if (there?.some((u) => !now.includes(u))) chime('disconnected')
+    if (there) hearOf(there, now)
     there = now
   }
 }
@@ -234,7 +307,12 @@ const ENDED: Record<Ended, string> = {
 export function begin() {
   listen<News>('rooms', roomsNews)
   listen<ShareNews>('share', shareNews)
-  listen<boolean>('talk', (down) => { set({ talking: down }); apply() })
+  listen<Sent>('upload', uploadNews)
+  listen<boolean>('talk', (down) => {
+    if (down !== v.talking && v.state === 'on' && usesKey() && !v.muted && !v.deaf) chime(down ? 'talk_on' : 'talk_off')
+    set({ talking: down })
+    apply()
+  })
   window.addEventListener('message', (e: MessageEvent<FromVoice>) => {
     if (!frame || e.source !== frame.contentWindow || e.origin !== new URL(VOICE).origin && e.origin !== VOICE) return
     const m = e.data
@@ -243,6 +321,7 @@ export function begin() {
         isReady = true
         waiting.forEach(say)
         waiting = []
+        void ownSounds()
         return askDevices()
       case 'unsafe':
         isUnsafe = true
@@ -258,11 +337,16 @@ export function begin() {
             there = v.server ? others(liveOf(get(), v.server).voice) : null
             chime('connected')
           }
-          return set({ state: 'on' })
+          set({ state: 'on' })
+          return watchWanted()
         }
         if (m.state !== 'ended') return set({ state: 'reconnecting' })
         set({ watching: null, speaking: [] })
-        if (m.why === 'lost' || (m.why === 'failed' && tries > 0)) return again()
+        if (m.why === 'lost' || (m.why === 'failed' && tries > 0)) {
+          if (was) chime('lost')
+          was = false
+          return again()
+        }
         off()
         return note(ENDED[m.why], true)
       case 'speaking': return set({ speaking: m.users })
@@ -275,10 +359,11 @@ export function begin() {
         if (v.watching?.user !== m.user) return
         if (m.state !== 'ended') return set({ watching: { user: m.user, state: m.state, width: m.width, height: m.height } })
         set({ watching: null })
-        if (m.why !== 'removed') note(m.why === 'over' ? 'They stopped sharing.' : 'The shared screen was cut off.', m.why !== 'over')
+        if (m.why !== 'removed' && !(m.why === 'over' && isMe(m.user))) note(m.why === 'over' ? 'They stopped sharing.' : 'The shared screen was cut off.', m.why !== 'over')
         return
       case 'devices': return set({ mics: m.mics, speakers: m.speakers })
       case 'level': return set({ level: m.value })
+      case 'own_sound': return taking.get(m.chime)?.(m.wrong)
     }
   })
 }

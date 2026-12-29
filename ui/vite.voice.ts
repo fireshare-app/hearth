@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite'
 
-// The voice frame: three files with fixed names, which src-tauri/src/protocols.rs serves.
+// The voice frame: four files with fixed names, which src-tauri/src/protocols.rs serves.
 export default defineConfig({
   cacheDir: '../node_modules/.vite-voice',
   root: 'voice',
@@ -13,6 +13,6 @@ export default defineConfig({
     target: 'chrome120',
     assetsInlineLimit: 0,
     modulePreload: { polyfill: false },
-    rollupOptions: { output: { entryFileNames: 'voice.js', assetFileNames: 'voice.[ext]', codeSplitting: false } },
+    rollupOptions: { output: { entryFileNames: 'voice.js', assetFileNames: (file) => (file.names.some((n) => n.endsWith('.js')) ? 'noise.js' : 'voice.[ext]'), codeSplitting: false } },
   },
 })

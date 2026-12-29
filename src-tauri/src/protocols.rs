@@ -6,8 +6,9 @@ use tauri::{Manager, Runtime, UriSchemeContext, UriSchemeResponder};
 
 /// fsmedia: a server's pictures and videos, fetched with its token by the core.
 pub fn media<R: Runtime>(context: UriSchemeContext<'_, R>, request: Request<Vec<u8>>, responder: UriSchemeResponder) {
-    // The window that shows media, and no other.
-    if context.webview_label() != "main" {
+    // The windows that show media, and no other.
+    let label = context.webview_label();
+    if label != "main" && !label.starts_with(crate::windows::POPOUT) {
         return responder.respond(plain(StatusCode::FORBIDDEN));
     }
     let core = context.app_handle().state::<Core>().inner().clone();
@@ -40,15 +41,17 @@ fn plain(status: StatusCode) -> Response<Vec<u8>> {
 }
 
 /// Where the voice frame may connect: servers over HTTPS and WebSockets. Not http:, which is
-/// how Tauri's own commands are reached on Windows.
-const VOICE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src https: wss: ws:; media-src blob: mediastream:; \
+/// how Tauri's own commands are reached on Windows. The program that takes noise out of the
+/// microphone is WebAssembly, which is all 'wasm-unsafe-eval' lets in.
+const VOICE_CSP: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src https: wss: ws:; media-src blob: mediastream:; \
                          base-uri 'none'; form-action 'none'; frame-ancestors tauri://localhost http://tauri.localhost";
 
-/// fsvoice: the voice frame's three files, from inside the app.
+/// fsvoice: the voice frame's four files, from inside the app.
 pub fn voice(request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let (kind, body): (&str, &[u8]) = match request.uri().path() {
         "/" | "/index.html" => ("text/html; charset=utf-8", include_bytes!("../../ui/dist/voice/index.html")),
         "/voice.js" => ("text/javascript; charset=utf-8", include_bytes!("../../ui/dist/voice/voice.js")),
+        "/noise.js" => ("text/javascript; charset=utf-8", include_bytes!("../../ui/dist/voice/noise.js")),
         "/voice.css" => ("text/css; charset=utf-8", include_bytes!("../../ui/dist/voice/voice.css")),
         _ => return plain(StatusCode::NOT_FOUND),
     };

@@ -60,6 +60,11 @@ unsafe extern "C" fn on_stop(data: P, call: P) {
     let _ = tx.send(Signal::Stopped(code as c_int));
 }
 
+/// How bright plain white is on an HDR screen, and the brightest there is, in nits: what OBS
+/// takes when nobody says.
+const HDR_WHITE: f32 = 300.0;
+const HDR_PEAK: f32 = 1000.0;
+
 struct Failure(Stopped, String);
 
 fn failed(text: impl Into<String>) -> Failure {
@@ -106,6 +111,10 @@ fn share(root: &Path, start: &Start, commands: Receiver<Command>, say: &impl Fn(
         if code != 0 {
             return Err(failed(format!("OBS could not use the graphics card (code {code}).")));
         }
+        // OBS leaves both at zero and divides by the first to show an HDR screen, which comes
+        // out black. Its own window sets them here too.
+        let white = sources::white(&start.source).unwrap_or(HDR_WHITE).clamp(80.0, 1000.0);
+        (obs.obs_set_video_levels)(white, HDR_PEAK);
     }
     let loaded = obs.load_modules(&layout, MODULES);
     for (name, ok) in MODULES.iter().zip(&loaded) {

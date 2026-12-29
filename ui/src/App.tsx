@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { host, listen, VOICE } from './bridge'
+import { useEffect, useLayoutEffect, useState } from 'react'
+import { host, listen } from './bridge'
 import { DropHint } from './Drop'
 import { QuickFind } from './Find'
 import { Icon } from './icons'
@@ -8,12 +8,13 @@ import logo from './logo.png'
 import { ProfilePage } from './Profile'
 import { SettingsPage } from './Settings'
 import { Rail, Sidebar } from './Sidebar'
+import { Stage } from './Stage'
 import { get, type Page, set, useLive, useStore } from './store'
 import { TextRoom } from './TextRoom'
 import { cx, IconButton, Loading } from './ui'
 import { UploadPage } from './Upload'
-import { setFrame, useVoice } from './voice'
 import { VoiceRoom } from './VoiceRoom'
+import { Viewer } from './Viewer'
 import { Welcome } from './Welcome'
 
 function TitleBar({ find }: { find?: () => void }) {
@@ -54,33 +55,6 @@ function Home({ server }: { server: string }) {
   return <Videos server={server} />
 }
 
-/** The voice frame stays for as long as the app does: taking it out would end the call. It is
- *  laid over the place a watched screen goes, and out of sight otherwise. */
-function VoiceFrame() {
-  const ref = useRef<HTMLIFrameElement>(null)
-  const { watching } = useVoice()
-  useEffect(() => { setFrame(ref.current); return () => setFrame(null) }, [])
-  useEffect(() => {
-    let last = ''
-    let id = 0
-    const place = () => {
-      const f = ref.current
-      const spot = document.getElementById('watch-spot')
-      const r = spot && !document.querySelector('dialog[open]') ? spot.getBoundingClientRect() : null
-      const next = r ? `${r.left}px ${r.top}px ${r.width}px ${r.height}px` : ''
-      if (f && next !== last) {
-        last = next
-        f.classList.toggle('shown', !!r)
-        if (r) Object.assign(f.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` })
-      }
-      id = requestAnimationFrame(place)
-    }
-    if (watching) place()
-    return () => { cancelAnimationFrame(id); ref.current?.classList.remove('shown') }
-  }, [watching])
-  return <iframe ref={ref} id="voice-frame" title="Shared screen" src={`${VOICE}/index.html`} allow="microphone; autoplay; speaker-selection; fullscreen" />
-}
-
 export function App() {
   const started = useStore((s) => s.started)
   const server = useStore((s) => s.servers.find((x) => x.id === s.server))
@@ -111,7 +85,8 @@ export function App() {
           : welcome ? <Welcome key={adding ? `${adding.key ?? ''} ${adding.text}` : server?.id ?? 'first'} text={adding?.text ?? ''} again={adding ? adding.again : server} />
             : <><Sidebar server={server!} /><Screen server={server!.id} page={page} /></>}
       </div>
-      <VoiceFrame />
+      <Stage />
+      <Viewer />
       <DropHint />
       {finding && server && <QuickFind server={server.id} onClose={() => setFinding(false)} />}
       <div className="notes" role="status" aria-live="polite">{said && <div key={said.key} className={cx('note', said.bad && 'bad')}><Icon name={said.bad ? 'warn' : 'check'} size={17} />{said.text}</div>}</div>

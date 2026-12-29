@@ -1,14 +1,15 @@
 // Everything the screens show, and what changes it.
 import { useSyncExternalStore } from 'react'
 import { call, failure, type Failure, host, listen, type Picked, thumb } from './bridge'
+import type { Chime } from '../voice/messages'
 import { forgetKept } from './kept'
-import type { InVoice, Me, Message, Person, Room, Server } from './types'
+import type { Attached, InVoice, Me, Message, Person, Room, Server } from './types'
 
 export type Page =
   | { at: 'text'; room: number } | { at: 'voice'; room: number } | { at: 'videos' } | { at: 'video'; id: string }
   | { at: 'images' } | { at: 'image'; id: string } | { at: 'profile'; username: string } | { at: 'upload' }
   | { at: 'settings'; tab: SettingsTab } | { at: 'home' }
-export type SettingsTab = 'voice' | 'devices' | 'app' | 'server' | 'rooms'
+export type SettingsTab = 'voice' | 'sounds' | 'devices' | 'app' | 'server' | 'rooms'
 
 export type Talk = { list: Message[]; quoted: Record<number, Message>; more: boolean; loaded: boolean }
 export type Live = {
@@ -39,8 +40,12 @@ export type Settings = {
   last_server?: string
   sound?: { mic?: string; speaker?: string; echo: boolean; noise: boolean; gain: boolean }
   push_to_talk?: boolean; push_to_talk_key?: number; push_to_talk_name?: string
-  /** On unless turned off. */
+  /** From before each sound had a switch: what they said holds until that one is touched. */
   message_sounds?: boolean; voice_sounds?: boolean
+  sounds?: Partial<Record<Chime, boolean>>; sound_volume?: number
+  /** The names of someone's own files. */
+  own_sounds?: Partial<Record<Chime, string>>
+  chat_width?: number
   volumes?: Record<string, Record<number, number>>
   close_quits?: boolean; start_with_windows?: boolean
   share?: { height: number; fps: number }
@@ -58,11 +63,13 @@ export type State = {
   live: Record<string, Live>
   sending: Sending[]
   settings: Settings
+  /** What is open over the app, and whether it is to fill the screen. */
+  viewing: { server: string; media: Attached; full: boolean } | null
   note: { text: string; bad: boolean; key: number } | null
 }
 
 let state: State = {
-  started: false, servers: [], server: null, page: { at: 'home' }, from: null, adding: null, live: {}, sending: [], settings: {}, note: null,
+  started: false, servers: [], server: null, page: { at: 'home' }, from: null, adding: null, live: {}, sending: [], settings: {}, viewing: null, note: null,
 }
 const watchers = new Set<() => void>()
 

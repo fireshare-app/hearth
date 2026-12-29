@@ -1,13 +1,14 @@
-import { type ButtonHTMLAttributes, useState } from 'react'
+import { type ButtonHTMLAttributes, type KeyboardEvent, useRef, useState } from 'react'
+import { EditProfile } from './EditProfile'
 import { Icon } from './icons'
 import { InviteDialog } from './Invite'
-import { ask, can, go, isUnread, liveOf, open, type Page, set, useLive, useStore } from './store'
+import { ask, can, go, isUnread, liveOf, open, type Page, set, setLive, tell, useLive, useStore } from './store'
 import { usePersonMenu } from './PersonMenu'
 import { DeleteRoom, useRoomTools } from './RoomTools'
 import { SharePicker } from './SharePicker'
-import type { InVoice, Room, Server } from './types'
-import { Avatar, Button, cx, IconButton, Modal, ServerIcon, TextField } from './ui'
-import { deafen, join, leave, mute, showVoice, stopSharing, useVoice } from './voice'
+import type { InVoice, Room, Server, Status } from './types'
+import { Avatar, Button, ContextMenu, cx, IconButton, Modal, ServerIcon, TextField } from './ui'
+import { deafen, goWatch, join, leave, mute, showVoice, stopSharing, useVoice } from './voice'
 
 export function Rail() {
   const servers = useStore((s) => s.servers)
@@ -48,7 +49,12 @@ function PersonInVoice({ server, room, person }: { server: string; room: number;
   const name = who?.name ?? 'Someone'
   return (
     <>
-      <div className="voice-person" {...on(person.user)}>
+      <div className={cx('voice-person', person.sharing && 'sharing')} {...on(person.user)}
+        {...(person.sharing && {
+          title: person.user === live.me?.id ? 'View your stream' : `Watch ${name}'s stream`,
+          onClick: () => goWatch(server, room, person.user),
+          onKeyDown: (e: KeyboardEvent) => { if (e.key === 'Enter') goWatch(server, room, person.user) },
+        })}>
         <Avatar server={server} who={who ?? { name }} size={22} speaking={here && v.speaking.includes(person.user)} />
         <span>{name}</span>
         {person.muted && <Icon name="micOff" size={15} />}
@@ -120,6 +126,51 @@ export function RoomDialog({ server, room, kind, onClose }: { server: string; ro
   )
 }
 
+const STATUSES: { value: Status; name: string; about: string; dot: 'online' | 'away' | 'hidden' }[] = [
+  { value: 'online', name: 'Online', about: '', dot: 'online' },
+  { value: 'away', name: 'Away', about: '', dot: 'away' },
+  { value: 'invisible', name: 'Appear offline', about: 'Voice rooms still show you', dot: 'hidden' },
+]
+
+/** Who one is here, and with a click what that shows and can be made. */
+function MyArea({ server }: { server: Server }) {
+  const { me, status } = useLive(server.id)
+  const ref = useRef<HTMLButtonElement>(null)
+  const [at, setAt] = useState<{ x: number; y: number; above: true } | null>(null)
+  const [editing, setEditing] = useState(false)
+  const closed = useRef(0)
+  const mine = STATUSES.find((s) => s.value === me?.status) ?? STATUSES[0]
+  const online = status === 'online'
+  const choose = (value: Status) => {
+    setAt(null)
+    if (me) setLive(server.id, { me: { ...me, status: value } })
+    void tell(server.id, { type: 'status', status: value })
+  }
+  const show = () => {
+    const r = ref.current!.getBoundingClientRect()
+    // The click that closed it was on this button too.
+    if (Date.now() - closed.current > 250) setAt({ x: r.left, y: r.top - 8, above: true })
+  }
+  return (
+    <>
+      <button ref={ref} type="button" className="myself" disabled={!me} aria-haspopup="menu" title="Status and profile" onClick={show}>
+        {me && <Avatar server={server.id} who={me} size={34} dot={online && mine.dot} />}
+        <span><b>{me?.name ?? server.username}</b><small>{online ? mine.name : status === 'no_rooms' ? 'Signed in' : 'Connecting…'}</small></span>
+      </button>
+      {at && me && (
+        <ContextMenu at={at} label={me.name} onClose={() => { closed.current = Date.now(); setAt(null) }}>
+          {online && me.status && <div className="statuses">{STATUSES.map((s) => (
+            <button key={s.value} type="button" role="menuitemradio" aria-checked={s === mine} onClick={() => choose(s.value)}><i className={cx('status', s.dot)} /><span>{s.name}{s.about && <small>{s.about}</small>}</span>{s === mine && <Icon name="check" size={16} />}</button>
+          ))}</div>}
+          <button type="button" role="menuitem" onClick={() => { setAt(null); setEditing(true) }}><Icon name="pencil" size={17} />Change name or picture</button>
+          <button type="button" role="menuitem" onClick={() => { setAt(null); go({ at: 'profile', username: me.username }) }}><Icon name="user" size={17} />My profile</button>
+        </ContextMenu>
+      )}
+      {editing && me && <EditProfile server={server.id} username={me.username} onClose={() => setEditing(false)} />}
+    </>
+  )
+}
+
 export function Sidebar({ server }: { server: Server }) {
   const live = useLive(server.id)
   const v = useVoice()
@@ -162,8 +213,7 @@ export function Sidebar({ server }: { server: Server }) {
         {live.status === 'offline' && <p className="offline" role="status">Reconnecting to {server.name}…</p>}
         <VoicePanel />
         <div className="me">
-          {me && <Avatar server={server.id} who={me} size={34} online={live.status === 'online'} />}
-          <div><b>{me?.name ?? server.username}</b><small>{live.status === 'online' ? 'Online' : live.status === 'no_rooms' ? 'Signed in' : 'Connecting…'}</small></div>
+          <MyArea key={server.id} server={server} />
           <IconButton icon={v.muted ? 'micOff' : 'mic'} label={v.muted ? 'Unmute' : 'Mute'} className={cx(v.muted && 'red')} onClick={() => mute()} />
           <IconButton icon={v.deaf ? 'deaf' : 'headphones'} label={v.deaf ? 'Hear again' : 'Stop hearing others'} className={cx(v.deaf && 'red')} onClick={() => deafen()} />
           <IconButton icon="gear" label="Settings" onClick={() => go({ at: 'settings', tab: 'voice' })} />

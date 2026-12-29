@@ -12,6 +12,7 @@
     "allow-open-link",
     "allow-take-link",
     "allow-in-voice",
+    "allow-pop-out",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "core:window:allow-minimize",

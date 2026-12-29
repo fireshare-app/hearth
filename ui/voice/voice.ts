@@ -3,12 +3,13 @@
 // what a server sends into it can't reach the app's commands, and it holds nothing but a pass
 // into one room that is good for two minutes.
 import {
-  DisconnectReason, type LocalTrackPublication, type Participant, type RemoteParticipant, type RemoteTrack,
+  DisconnectReason, type LocalAudioTrack, type LocalTrackPublication, type Participant, type RemoteParticipant, type RemoteTrack,
   type RemoteTrackPublication, Room, RoomEvent, Track,
 } from 'livekit-client'
 import './voice.css'
 import type { Device, Ended, FromVoice, Sound, ToVoice } from './messages'
-import { play } from './sounds'
+import { Clean, clean, type Cleaner } from './noise'
+import { play, setOwn } from './sounds'
 
 const APP = ['http://tauri.localhost', 'tauri://localhost', ...(import.meta.env.DEV || import.meta.env.MODE === 'bridge' ? ['http://127.0.0.1:5173'] : [])]
 const parentOrigin = location.ancestorOrigins?.[0]
@@ -32,13 +33,18 @@ const why = (reason?: DisconnectReason): Ended =>
   reason === DisconnectReason.PARTICIPANT_REMOVED || reason === DisconnectReason.ROOM_DELETED ? 'removed'
     : reason === DisconnectReason.DUPLICATE_IDENTITY ? 'elsewhere' : 'lost'
 
+/** Whether RNNoise runs here. Until it is known not to, it is what takes noise out. */
+let cleans = true
 const capture = () => ({
-  deviceId: sound.mic || undefined, echoCancellation: sound.echo, noiseSuppression: sound.noise, autoGainControl: sound.gain,
+  deviceId: sound.mic || undefined, echoCancellation: sound.echo, noiseSuppression: sound.noise && !cleans, autoGainControl: sound.gain,
+  // On by default, and it takes noise out whatever the line above says.
+  voiceIsolation: false,
 })
 
-function newRoom() {
+/** `mixed` for sound that can be made louder than it comes in, which an audio element can't. */
+function newRoom(mixed: boolean) {
   return new Room({
-    adaptiveStream: false, dynacast: false, disconnectOnPageLeave: true,
+    adaptiveStream: false, dynacast: false, disconnectOnPageLeave: true, webAudioMix: mixed,
     audioCaptureDefaults: capture(),
     audioOutput: sound.speaker ? { deviceId: sound.speaker } : undefined,
     // Silence isn't sent, and each packet carries the one before in case it gets lost.
@@ -63,10 +69,29 @@ function hear(room: Room) {
   for (const p of room.remoteParticipants.values()) for (const pub of p.trackPublications.values()) take(pub as RemoteTrackPublication, p)
 }
 
+/** Puts RNNoise on the microphone, or takes it off, as the settings say. */
+async function filter(mic: LocalAudioTrack) {
+  const on = sound.noise && cleans
+  if (on === !!mic.getProcessor()) return
+  if (!on) return mic.stopProcessor()
+  try {
+    await mic.setProcessor(new Clean())
+  } catch (e) {
+    console.warn('voice: the browser takes the noise out, as RNNoise can\'t:', e)
+    cleans = false
+    await mic.restartTrack(capture())
+  }
+}
+
 async function openMic(room: Room) {
   try {
-    await room.localParticipant.setMicrophoneEnabled(true, capture())
-    if (muted) await room.localParticipant.setMicrophoneEnabled(false)
+    const [mic] = await room.localParticipant.createTracks({ audio: capture() }) as LocalAudioTrack[]
+    await filter(mic)
+    if (voice !== room) return mic.stop()
+    if (muted) await mic.mute()
+    await room.localParticipant.publishTrack(mic)
+    // Changed while it was being opened.
+    if (muted !== mic.isMuted) await setMuted(muted)
     say({ is: 'mic', ok: true })
   } catch (e) {
     const name = (e as Error)?.name
@@ -77,7 +102,7 @@ async function openMic(room: Room) {
 async function join(m: Extract<ToVoice, { do: 'join' }>) {
   await leave()
   ;({ sound, muted, deaf, volumes } = m)
-  const room = newRoom()
+  const room = newRoom(true)
   voice = room
   const current = () => voice === room
   room.on(RoomEvent.Reconnecting, () => current() && say({ is: 'voice', state: 'reconnecting' }))
@@ -99,6 +124,7 @@ async function join(m: Extract<ToVoice, { do: 'join' }>) {
   }
   if (!current()) return void room.disconnect()
   hear(room)
+  if (sound.speaker) await room.switchActiveDevice('audiooutput', sound.speaker).catch(() => {})
   startEars()
   say({ is: 'voice', state: 'connected' })
   await openMic(room)
@@ -193,7 +219,7 @@ function listenIn() {
 async function watch(m: Extract<ToVoice, { do: 'watch' }>) {
   unwatch()
   watchVolume = m.volume
-  const room = newRoom()
+  const room = newRoom(false)
   const mine = { room, user: m.user }
   watching = mine
   const current = () => watching === mine
@@ -259,7 +285,7 @@ setInterval(line, 3000)
 
 // ---- devices --------------------------------------------------------------------------------
 
-let test: { stream: MediaStream; context: AudioContext; timer: number } | null = null
+let test: { stream: MediaStream; context: AudioContext; timer: number; cleaner: Cleaner | null } | null = null
 
 async function devices() {
   const all = await navigator.mediaDevices.enumerateDevices().catch(() => [])
@@ -274,10 +300,16 @@ async function startTest(s?: Sound) {
   if (s) sound = s
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { ...capture(), deviceId: sound.mic ? { ideal: sound.mic } : undefined } })
-    const context = new AudioContext()
-    const { meter } = meterOf(context, stream)
+    // What is measured is what the others would hear.
+    const cleaner = sound.noise && cleans ? await clean(stream.getAudioTracks()[0]).catch(() => null) : null
+    const context = cleaner?.context ?? new AudioContext()
+    const { meter, source } = meterOf(context, stream)
+    if (cleaner) {
+      source.disconnect()
+      cleaner.out.connect(meter)
+    }
     const timer = window.setInterval(() => say({ is: 'level', value: Math.min(1, Math.max(0, (loudness(meter) + 60) / 50)) }), 33)
-    test = { stream, context, timer }
+    test = { stream, context, timer, cleaner }
     // Names of devices are only given to a page that was let at one.
     await devices()
   } catch (e) {
@@ -289,7 +321,8 @@ function stopTest() {
   if (!test) return
   clearInterval(test.timer)
   test.stream.getTracks().forEach((t) => t.stop())
-  void test.context.close()
+  if (test.cleaner) test.cleaner.stop()
+  else void test.context.close()
   test = null
 }
 
@@ -302,10 +335,14 @@ async function setSound(s: Sound) {
     await watching?.room.switchActiveDevice('audiooutput', s.speaker || 'default').catch(() => {})
   }
   if (before.mic !== s.mic || before.echo !== s.echo || before.noise !== s.noise || before.gain !== s.gain) {
-    const mic = voice.localParticipant.getTrackPublication(Track.Source.Microphone)?.track
-    if (mic && 'restartTrack' in mic) {
-      await (mic as { restartTrack(o: object): Promise<void> }).restartTrack(capture()).catch(() => say({ is: 'mic', ok: false, why: 'none' }))
-    } else await openMic(voice)
+    const mic = voice.localParticipant.getTrackPublication(Track.Source.Microphone)?.track as LocalAudioTrack | undefined
+    if (!mic) return openMic(voice)
+    try {
+      await mic.restartTrack(capture())
+      await filter(mic)
+    } catch {
+      say({ is: 'mic', ok: false, why: 'none' })
+    }
   }
 }
 
@@ -317,13 +354,14 @@ async function handle(m: ToVoice) {
     case 'leave': return leave()
     case 'mute': return setMuted(m.on)
     case 'deafen': deaf = m.on; setVolumes(); setWatchVolume(); return
-    case 'volume': volumes[m.user] = Math.min(1, Math.max(0, m.value)); return setVolumes()
+    case 'volume': volumes[m.user] = Math.min(2, Math.max(0, m.value)); return setVolumes()
     case 'sound': return setSound(m.sound)
     case 'watch': return watch(m)
     case 'unwatch': return unwatch()
     case 'watch_volume': watchVolume = Math.min(1, Math.max(0, m.value)); return setWatchVolume()
     case 'devices': return devices()
-    case 'play': return play(m.chime, m.speaker)
+    case 'play': return play(m.chime, m.volume, m.speaker)
+    case 'own_sound': return say({ is: 'own_sound', chime: m.chime, wrong: await setOwn(m.chime, m.data) })
     case 'test': return m.on ? startTest(m.sound) : stopTest()
   }
 }

@@ -5,6 +5,8 @@ import { listen as tauriListen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 
 export type Failure = { code: string; text: string; detail?: Record<string, unknown> }
+/** A clip or picture for a window of its own. `ways` are where to get it, the best first. */
+export type PopOut = { title: string; width: number; height: number; video: boolean; ways: string[]; at: number }
 export type Picked = { file: number; name: string; size: number; kind: 'video' | 'image' | null; title?: string }
 
 const DEV = import.meta.env.DEV
@@ -64,6 +66,11 @@ export const host = {
     return r.json()
   },
   openLink: (url: string) => (DEV && !inApp ? void window.open(url, '_blank', 'noopener') : void invoke('open_link', { url })),
+  popOut: async ({ width, height, ...shown }: PopOut) => {
+    const about = encodeURIComponent(JSON.stringify(shown))
+    if (inApp) await invoke('pop_out', { title: shown.title, about, width, height })
+    else window.open(`/popout.html#${about}`, '_blank', `popup,width=${width},height=${height}`)
+  },
   takeLink: () => (inApp ? invoke<string | null>('take_link') : Promise.resolve(null)),
   inVoice: (on: boolean) => { if (inApp) void invoke('in_voice', { on }) },
   minimize: () => { if (inApp) void getCurrentWindow().minimize() },

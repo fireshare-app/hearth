@@ -1,31 +1,59 @@
-import { useEffect, useState } from 'react'
+import { type PointerEvent, useEffect, useState } from 'react'
 import { Icon } from './icons'
 import { usePersonMenu } from './PersonMenu'
 import { RoomDialog } from './Sidebar'
 import { SharePicker } from './SharePicker'
-import { can, isUnread, useLive, useStore } from './store'
+import { toggleFull } from './Stage'
+import { can, get, isUnread, saveSettings, useLive, useStore } from './store'
 import { Composer, MessageList } from './TextRoom'
 import { Avatar, Button, cx, Empty, IconButton } from './ui'
-import { deafen, join, leave, mute, setWatchVolume, stopSharing, unwatch, useVoice, watch } from './voice'
+import { deafen, goWatch, join, leave, mute, stopSharing, unwatch, useVoice } from './voice'
 
-function Controls({ server }: { server: string }) {
+/** `over` a screen that fills this one, where there is no choosing what to share. */
+export function Controls({ server, over }: { server: string; over?: boolean }) {
   const v = useVoice()
   const { me } = useLive(server)
   const [picking, setPicking] = useState(false)
   return (
+    <>
     <div className="controls">
       <IconButton icon={v.muted ? 'micOff' : 'mic'} size={22} label={v.muted ? 'Unmute' : 'Mute'} className={cx(v.muted && 'off')} onClick={() => mute()} />
       <IconButton icon={v.deaf ? 'deaf' : 'headphones'} size={22} label={v.deaf ? 'Hear again' : 'Stop hearing others'} className={cx(v.deaf && 'off')} onClick={() => deafen()} />
-      {can(me, 'share_screen') && <IconButton icon="share" size={22} label={v.sharing ? 'Stop sharing' : 'Share your screen'} className={cx(v.sharing && 'on')} disabled={v.state !== 'on'} onClick={() => (v.sharing ? void stopSharing() : setPicking(true))} />}
+      {can(me, 'share_screen') && (!over || v.sharing) && <IconButton icon="share" size={22} label={v.sharing ? 'Stop sharing' : 'Share your screen'} className={cx(v.sharing && 'on')} disabled={v.state !== 'on'} onClick={() => (v.sharing ? void stopSharing() : setPicking(true))} />}
       <IconButton icon="hangup" size={24} label="Leave voice" className="hangup" onClick={() => void leave()} />
-      {picking && <SharePicker onClose={() => setPicking(false)} />}
     </div>
+    {picking && <SharePicker onClose={() => setPicking(false)} />}
+    </>
+  )
+}
+
+const NARROW = 240
+const WIDE = 640
+/** What the servers, the sidebar and the room itself need. As in style.css. */
+const REST = 700
+
+/** The chat's left edge, to drag or to move with the arrow keys. */
+function Edge({ width, onWidth, onDone }: { width: number; onWidth: (w: number) => void; onDone: (w: number) => void }) {
+  const fit = (w: number) => Math.round(Math.max(Math.min(w, WIDE, innerWidth - REST), NARROW))
+  const at = (e: PointerEvent) => fit(e.currentTarget.parentElement!.getBoundingClientRect().right - e.clientX)
+  return (
+    <div className="edge" role="separator" aria-orientation="vertical" aria-label="Width of the chat" aria-valuemin={NARROW} aria-valuemax={WIDE} aria-valuenow={width} tabIndex={0}
+      onPointerDown={(e) => { if (e.button === 0) { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId) } }}
+      onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) onWidth(at(e)) }}
+      onPointerUp={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) onDone(at(e)) }}
+      onDoubleClick={() => { onWidth(300); onDone(300) }}
+      onKeyDown={(e) => {
+        const by = { ArrowLeft: 20, ArrowRight: -20 }[e.key]
+        if (by) { e.preventDefault(); onWidth(fit(width + by)); onDone(fit(width + by)) }
+      }} />
   )
 }
 
 function SideChat({ server, room, name }: { server: string; room: number; name: string }) {
+  const [width, setWidth] = useState(get().settings.chat_width ?? 300)
   return (
-    <aside className="side-chat">
+    <aside className="side-chat" style={{ width }}>
+      <Edge width={width} onWidth={setWidth} onDone={(chat_width) => void saveSettings({ chat_width })} />
       <header><h2>Room chat</h2></header>
       <MessageList server={server} room={room} small />
       <Composer server={server} room={room} name={name} />
@@ -52,22 +80,21 @@ export function VoiceRoom({ server, room: id }: { server: string; room: number }
 
   if (here && v.watching) {
     const { user, state, height } = v.watching
-    const count = people.filter((p) => p.watching).length
+    const own = user === live.me?.id
+    const count = people.filter((p) => p.watching && !(own && p.user === user)).length
+    const seen = own ? (count ? `${count} watching` : 'nobody watching yet') : `${count || 1} watching`
     return (
       <>
       <main className="page watch">
         <header className="page-head">
           <IconButton icon="back" label="Back to the room" onClick={unwatch} />
-          <Avatar server={server} who={faceOf(user)} size={34} />
-          <div><h1>{nameOf(user)} is sharing</h1><p>{state === 'playing' ? [height && `${height}p`, `${count || 1} watching`].filter(Boolean).join(', ') : state === 'waiting' ? 'Connecting…' : 'Reconnecting…'}</p></div>
+          <Avatar server={server} who={faceOf(user)} size={32} />
+          <div><h1>{own ? 'Your stream' : `${nameOf(user)} is sharing`}</h1><p>{state === 'playing' ? [height && `${height}p`, seen].filter(Boolean).join(', ') : state === 'waiting' ? 'Connecting…' : 'Reconnecting…'}</p></div>
           {chatButton}
-          <IconButton icon="full" label="Full screen" onClick={() => void document.getElementById('voice-frame')?.requestFullscreen()} />
+          <IconButton icon="full" label="Full screen" onClick={toggleFull} />
         </header>
         <div id="watch-spot">{state === 'waiting' && <div className="loading" />}</div>
-        <div className="below">
-          <label className="slider"><Icon name="speaker" />Shared sound<input type="range" min={0} max={1} step={0.05} value={v.watchVolume} onChange={(e) => setWatchVolume(+e.target.value)} /></label>
-          <Controls server={server} />
-        </div>
+        <Controls server={server} />
       </main>
       {chat && <SideChat server={server} room={id} name={room.name} />}
       </>
@@ -78,7 +105,7 @@ export function VoiceRoom({ server, room: id }: { server: string; room: number }
     <main className="page voice">
       <header className="page-head">
         <Icon name="speaker" /><h1>{room.name}</h1><p />
-        {here && v.state === 'on' && <span className={cx('line', v.over === 'tcp' && 'poor')} title={v.over === 'tcp' ? 'Voice goes over TCP, because UDP port 7882 can\'t be reached. It may stutter.' : undefined}><Icon name="signal" size={16} />{v.over === 'tcp' ? 'Slow route' : 'Good connection'}{v.ms != null && `, ${v.ms} ms`}</span>}
+        {here && v.state === 'on' && <span className={cx('line', v.over === 'tcp' && 'poor')} title={v.over === 'tcp' ? 'Voice goes over TCP, because UDP port 7882 can\'t be reached. It may stutter.' : undefined}><Icon name="signal" size={16} /><span>{v.over === 'tcp' ? 'Slow route' : 'Good connection'}{v.ms != null && ','}</span>{v.ms != null && `${v.ms} ms`}</span>}
         {can(live.me, 'manage_rooms') && <IconButton icon="gear" label="Room settings" onClick={() => setEditing(true)} />}
         {chatButton}
       </header>
@@ -87,12 +114,12 @@ export function VoiceRoom({ server, room: id }: { server: string; room: number }
           {people.map((p) => {
             const me = p.user === live.me?.id
             return (
-              <div key={p.user} {...on(p.user)} className={cx('tile', here && v.speaking.includes(p.user) && 'speaking')}>
-                <Avatar server={server} who={faceOf(p.user)} size={96} />
+              <div key={p.user} {...on(p.user)} className={cx('tile', here && v.speaking.includes(p.user) && 'speaking', p.sharing && 'sharing')}>
+                <Avatar server={server} who={faceOf(p.user)} size={people.length > 4 ? 84 : 112} />
+                {p.sharing && <IconButton icon="eye" size={22} className="watch-button" label={me ? 'View your stream' : `Watch ${nameOf(p.user)}'s stream`} onClick={() => goWatch(server, id, p.user)} />}
                 {p.sharing && <b className="live">LIVE</b>}
-                {p.sharing && !me && here && v.state === 'on' && <Button look="main" icon="eye" className="watch-button" onClick={() => void watch(p.user)}>Watch</Button>}
-                {me && v.sharing && <p className="yours">{v.sharing.state === 'live' ? `You're sharing in ${v.sharing.height}p${v.sharing.kbps ? `, ${(v.sharing.kbps / 1000).toFixed(1)} Mbps` : ''}${v.sharing.encoder ? `, encoded by ${v.sharing.encoder}` : ''}` : 'Starting to share…'}</p>}
-                <span className="tag">{nameOf(p.user)}{p.muted && <Icon name="micOff" size={15} />}</span>
+                {me && v.sharing && <p className="yours" title={v.sharing.encoder && `Encoded by ${v.sharing.encoder}`}>{v.sharing.state === 'live' ? [`${v.sharing.height}p`, v.sharing.kbps && `${(v.sharing.kbps / 1000).toFixed(1)} Mbps`].filter(Boolean).join(', ') : 'Starting to share…'}</p>}
+                <span className="tag">{nameOf(p.user)}{p.muted && <Icon name="micOff" size={16} />}</span>
               </div>
             )
           })}

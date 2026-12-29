@@ -80,6 +80,7 @@ library! {
     obs_reset_video: fn(*mut VideoInfo) -> c_int;
     obs_reset_audio: fn(*const AudioInfo) -> bool;
     obs_get_video: fn() -> P;
+    obs_set_video_levels: fn(f32, f32);
     obs_get_audio: fn() -> P;
     obs_open_module: fn(*mut P, S, S) -> c_int;
     obs_init_module: fn(P) -> bool;
