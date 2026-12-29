@@ -8,6 +8,7 @@ pub mod api;
 pub mod app;
 pub mod media;
 pub mod net;
+pub mod pictures;
 pub mod rooms;
 pub mod runtime;
 pub mod share;

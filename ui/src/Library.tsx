@@ -104,10 +104,10 @@ function Browse<T>({ title, all, error, reload, about, render, icon }: { title: 
   )
 }
 
-export const useGames = (server: string) => useLoad(() => ask<Game[]>(server, '/api/games'), [server]).data
+export const useGames = (server: string) => useLoad(() => ask<Game[]>(server, '/api/games'), [server], `${server}/games`).data
 
 export function Videos({ server }: { server: string }) {
-  const { data, error, reload } = useLoad(() => ask<{ videos: Video[] }>(server, '/api/videos', { query: { sort: 'updated_at desc' } }).then((r) => r.videos.filter((v) => v.available)), [server])
+  const { data, error, reload } = useLoad(() => ask<{ videos: Video[] }>(server, '/api/videos', { query: { sort: 'updated_at desc' } }).then((r) => r.videos.filter((v) => v.available)), [server], `${server}/videos`)
   const games = useGames(server)
   return <Browse title="Videos" icon="video" all={data} error={error} reload={reload}
     about={(v) => ({ title: v.info.title ?? '', game: v.game_name ?? null, tags: v.tags, at: v.recorded_at ?? v.created_at ?? '', views: v.view_count, who: v.uploader?.name })}
@@ -115,7 +115,7 @@ export function Videos({ server }: { server: string }) {
 }
 
 export function Images({ server }: { server: string }) {
-  const { data, error, reload } = useLoad(() => ask<{ images: Image[] }>(server, '/api/images').then((r) => r.images), [server])
+  const { data, error, reload } = useLoad(() => ask<{ images: Image[] }>(server, '/api/images').then((r) => r.images), [server], `${server}/images`)
   return <Browse title="Images" icon="image" all={data} error={error} reload={reload}
     about={(i) => ({ title: i.info.title ?? '', game: i.game?.name ?? null, tags: i.tags, at: i.created_at ?? '', views: i.view_count, who: i.uploader?.name })}
     render={(images) => <ImageGrid server={server} images={images} />} />
