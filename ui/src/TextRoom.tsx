@@ -295,8 +295,8 @@ export function TextRoom({ server, room: id }: { server: string; room: number })
           <IconButton icon="people" label={people ? 'Hide people' : 'Show people'} className={cx(people && 'blue')} onClick={() => setPeople(!people)} />
         </header>
         <MessageList server={server} room={id} onReply={setReply} shown={shown} />
-        <Composer server={server} room={id} name={`#${room.name}`} reply={reply} onReplied={() => setReply(null)} />
         <Typing server={server} room={id} />
+        <Composer server={server} room={id} name={`#${room.name}`} reply={reply} onReplied={() => setReply(null)} />
       </main>
       {people && <People server={server} />}
       {editing && <RoomDialog server={server} room={room} kind="text" onClose={() => setEditing(false)} />}

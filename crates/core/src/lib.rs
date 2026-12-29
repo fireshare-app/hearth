@@ -13,6 +13,7 @@ pub mod rooms;
 pub mod runtime;
 pub mod share;
 pub mod store;
+pub mod update;
 pub mod upload;
 
 /// What went wrong, in words to show.

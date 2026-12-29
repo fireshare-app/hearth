@@ -5,7 +5,7 @@ import { Icon } from './icons'
 import { isGif, Picture, picturesOf } from './Picture'
 import { ask, set } from './store'
 import type { Attached, Image, Video } from './types'
-import { Button, duration, IconButton, Loading, Modal, Tabs, useLoad } from './ui'
+import { Button, duration, IconButton, Loading, Modal, SlidingTitle, Tabs, useLoad } from './ui'
 import { isLocked, popOut } from './Viewer'
 
 export function MediaCard({ server, media: m }: { server: string; media: Attached }) {
@@ -27,9 +27,9 @@ export function MediaCard({ server, media: m }: { server: string; media: Attache
   }
   return (
     <div className="media wide">
-    <button type="button" className="media-card" onClick={() => view()}>
+    <button type="button" className="media-card slides" onClick={() => view()}>
       <span className="picture"><img src={thumb(server, m)} alt="" loading="lazy" /><i><Icon name="play" size={18} /></i><b>{duration(data.info.duration)}</b></span>
-      <span className="about"><b>{data.info.title}</b>{data.game_name && <small>{data.game_name}</small>}<small><Icon name="eye" size={14} />{data.view_count} views</small></span>
+      <span className="about"><SlidingTitle>{data.info.title}</SlidingTitle>{data.game_name && <small>{data.game_name}</small>}<small><Icon name="eye" size={14} />{data.view_count} views</small></span>
     </button>
     {over}
     </div>

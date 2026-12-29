@@ -1168,11 +1168,13 @@ name = "fireshare-core"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "fireshare-share",
  "flate2",
  "futures-util",
  "http",
  "keyring",
+ "minisign-verify",
  "rand",
  "reqwest 0.12.28",
  "serde",
@@ -2259,6 +2261,12 @@ dependencies = [
  "mime",
  "unicase",
 ]
+
+[[package]]
+name = "minisign-verify"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "beec7eed7f5c4e28fcd0d431e33deda1cc005573e05cf652d00039e7a8877075"
 
 [[package]]
 name = "miniz_oxide"

@@ -9,7 +9,9 @@ export type Page =
   | { at: 'text'; room: number } | { at: 'voice'; room: number } | { at: 'videos' } | { at: 'video'; id: string }
   | { at: 'images' } | { at: 'image'; id: string } | { at: 'profile'; username: string } | { at: 'upload' }
   | { at: 'settings'; tab: SettingsTab } | { at: 'home' }
-export type SettingsTab = 'voice' | 'sounds' | 'devices' | 'app' | 'server' | 'rooms'
+export type SettingsTab = 'devices' | 'server' | 'rooms'
+/** The app's own settings. */
+export type PrefsTab = 'general' | 'voice' | 'sounds' | 'updates'
 
 export type Talk = { list: Message[]; quoted: Record<number, Message>; more: boolean; loaded: boolean }
 export type Live = {
@@ -49,7 +51,7 @@ export type Settings = {
   own_sounds?: Partial<Record<Chime, string>>
   chat_width?: number
   volumes?: Record<string, Record<number, number>>
-  close_quits?: boolean; start_with_windows?: boolean
+  close_quits?: boolean; start_with_windows?: boolean; auto_update?: boolean
   share?: { height: number; fps: number }
 }
 
@@ -58,6 +60,8 @@ export type State = {
   servers: Server[]
   server: string | null
   page: Page
+  /** The app's settings, while those are open and not a server. */
+  prefs: PrefsTab | null
   /** Where the clip or picture on screen was opened from. */
   from: Page | null
   /** Adding a server, and the invite or address that was opened with. */
@@ -71,7 +75,7 @@ export type State = {
 }
 
 let state: State = {
-  started: false, servers: [], server: null, page: { at: 'home' }, from: null, adding: null, live: {}, sending: [], settings: {}, viewing: null, note: null,
+  started: false, servers: [], server: null, page: { at: 'home' }, prefs: null, from: null, adding: null, live: {}, sending: [], settings: {}, viewing: null, note: null,
 }
 const watchers = new Set<() => void>()
 
@@ -156,11 +160,12 @@ export async function connect(id: string) {
 }
 
 export function open(server: string, page: Page = { at: 'home' }) {
-  set({ server, page, from: null, adding: null })
+  set({ server, page, prefs: null, from: null, adding: null })
   void saveSettings({ last_server: server })
 }
 const isMedia = (p: Page) => p.at === 'video' || p.at === 'image'
-export const go = (page: Page) => set((s) => ({ page, from: !isMedia(page) ? null : isMedia(s.page) ? s.from : s.page }))
+export const go = (page: Page) => set((s) => ({ page, prefs: null, from: !isMedia(page) ? null : isMedia(s.page) ? s.from : s.page }))
+export const openPrefs = (prefs: PrefsTab = 'general') => set({ prefs, adding: null })
 /** From a clip or picture to where it was opened. */
 export const back = () => set((s) => ({ page: s.from ?? { at: s.page.at === 'image' ? 'images' : 'videos' }, from: null }))
 

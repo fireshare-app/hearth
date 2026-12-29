@@ -40,3 +40,39 @@ jobs:
           name: Fireshare for Windows
           path: target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
+
+  # For a tag: signs the installer and drafts a release with it. Apps are told of it once
+  # someone publishes the draft. See "Releases" in BUILDING.md.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN: ${{ github.run_id }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Get the installer
+        shell: pwsh
+        run: |
+          npm.cmd ci --prefix ui --ignore-scripts
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          gh run download $env:RUN --repo $env:REPO --name 'Fireshare for Windows' --dir out
+          exit $LASTEXITCODE
+      - name: Sign it and draft the release
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: ./tools/release.ps1 -Folder out -Tag $env:TAG -Repo $env:REPO

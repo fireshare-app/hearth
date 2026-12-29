@@ -30,10 +30,14 @@ struct Link(Mutex<Option<String>>);
 
 #[tauri::command]
 async fn call(app: AppHandle, core: State<'_, Core>, what: String, args: Value) -> Result<Value, Error> {
-    let saved = what == "settings_save";
+    let (saved, installing) = (what == "settings_save", what == "update_install");
     let result = core.call(&what, args).await;
     if saved && result.is_ok() {
         follow_settings(&app);
+    }
+    // The installer is running, and waits for the app to end.
+    if installing && result.is_ok() {
+        app.exit(0);
     }
     result
 }
@@ -146,6 +150,12 @@ fn main() {
             // What the account's list of devices calls this one. Not the PC's name, which is
             // often the name of whoever owns it.
             let core = App::new(&app.path().app_config_dir()?, "Fireshare for Windows", Box::new(SystemSecrets), places, emit);
+            // Not when a link opened it, which would be lost.
+            let quiet = std::env::args().any(|a| a == "--quiet");
+            if core.setting("auto_update") == true && std::env::args().skip(1).all(|a| a == "--quiet") && core.updates.install_waiting(quiet) {
+                std::process::exit(0);
+            }
+            tauri::async_runtime::spawn(core.clone().run());
             app.manage(core);
             app.manage(Link::default());
             app.manage(keys::Keys::new(handle.clone()));
