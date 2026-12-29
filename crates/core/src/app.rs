@@ -1,0 +1,385 @@
+//! What the interface can have done, by name, and what it is told of. The window
+//! (src-tauri) passes these on; tests and the development bridge do too.
+use crate::address::{self, Address};
+use crate::api::{Api, SignIn};
+use crate::rooms::{self, Rooms};
+use crate::share::{Places, Share};
+use crate::store::{Secrets, Server, Servers};
+use crate::upload::{self, Details};
+use crate::{Error, Result, media, runtime};
+use fireshare_share::protocol::{Event, Sound, Source, Start};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+pub type Emit = Arc<dyn Fn(&str, Value) + Send + Sync>;
+
+pub struct App {
+    data: PathBuf,
+    device: String,
+    servers: Servers,
+    apis: Mutex<HashMap<String, Api>>,
+    rooms: Mutex<HashMap<String, Rooms>>,
+    /// The files someone chose or dropped here, by a number: the interface never names a path.
+    files: Mutex<HashMap<u64, PathBuf>>,
+    uploads: Mutex<HashMap<u64, tokio::task::AbortHandle>>,
+    /// Uploads take turns, a file at a time.
+    turn: Arc<tokio::sync::Semaphore>,
+    share: Arc<Share>,
+    fetching: tokio::sync::Mutex<()>,
+    settings: Mutex<Value>,
+    count: AtomicU64,
+    emit: Emit,
+}
+
+fn args<T: DeserializeOwned>(v: Value) -> Result<T> {
+    serde_json::from_value(v).map_err(|e| Error::new("args", format!("The app asked itself for something odd: {e}")))
+}
+
+#[derive(Deserialize)]
+struct OnServer { server: String }
+#[derive(Deserialize)]
+struct Login { address: String, #[serde(default)] plain_ok: bool, username: String, password: String }
+#[derive(Deserialize)]
+struct Code { address: String, #[serde(default)] plain_ok: bool, step: String, code: String }
+#[derive(Deserialize)]
+struct Join { link: String, #[serde(default)] plain_ok: bool, username: String, password: String, #[serde(default)] display_name: String }
+#[derive(Deserialize)]
+struct Ask { server: String, method: String, path: String, #[serde(default)] query: Vec<(String, String)>, body: Option<Value> }
+#[derive(Deserialize)]
+struct SendRooms { server: String, message: Value }
+#[derive(Deserialize)]
+struct Upload { server: String, file: u64, #[serde(default)] details: Details }
+#[derive(Deserialize)]
+struct ShareTo { server: String, room: u64, source: Source, sound: Sound, height: u32, fps: u32, #[serde(default)] cursor: bool }
+
+impl App {
+    pub fn new(data: &Path, device: &str, secrets: Box<dyn Secrets>, places: Places, emit: Emit) -> Arc<App> {
+        let settings = std::fs::read(data.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+        Arc::new(App {
+            data: data.into(), device: device.into(), servers: Servers::open(&data.join("servers.json"), secrets),
+            apis: Default::default(), rooms: Default::default(), files: Default::default(), uploads: Default::default(),
+            turn: Arc::new(tokio::sync::Semaphore::new(1)), share: Arc::new(Share::new(places)), fetching: Default::default(),
+            settings: Mutex::new(settings), count: AtomicU64::new(1), emit,
+        })
+    }
+
+    pub async fn call(self: &Arc<Self>, what: &str, a: Value) -> Result<Value> {
+        match what {
+            "servers" => Ok(self.servers.list().iter().map(|s| self.about(s)).collect()),
+            "look" => self.look(a["text"].as_str().unwrap_or_default()).await,
+            "sign_in" => {
+                let a: Login = args(a)?;
+                let api = self.stranger(&a.address, a.plain_ok)?;
+                let done = api.sign_in(&a.username, &a.password, &self.device).await?;
+                self.signed_in(api, done).await
+            }
+            "sign_in_code" => {
+                let a: Code = args(a)?;
+                let api = self.stranger(&a.address, a.plain_ok)?;
+                let done = api.sign_in_code(&a.step, &a.code, &self.device).await?;
+                self.signed_in(api, done).await
+            }
+            "join" => {
+                let a: Join = args(a)?;
+                let invite = address::invite(&a.link)?;
+                let api = self.stranger(&invite.server.origin(), a.plain_ok)?;
+                let done = api.accept(&invite.code, &a.username, &a.password, &a.display_name, &self.device).await?;
+                self.signed_in(api, done).await
+            }
+            "sign_out" => {
+                let a: OnServer = args(a)?;
+                self.rooms.lock().unwrap().remove(&a.server);
+                let token = self.servers.token(&a.server);
+                let api = self.api(&a.server);
+                // Gone here whatever the server says; told, so the token is worth nothing.
+                self.servers.remove(&a.server)?;
+                self.apis.lock().unwrap().remove(&a.server);
+                let told = match (token, api) { (Ok(token), Ok(api)) => api.sign_out(&token).await.is_ok(), _ => true };
+                Ok(json!({"told": told}))
+            }
+            "ask" => {
+                let a: Ask = args(a)?;
+                let (api, token) = self.known(&a.server)?;
+                let result = api.ask(&token, &a.method, &a.path, &a.query, a.body.as_ref()).await;
+                self.watched(&a.server, &token, result)
+            }
+            "rooms_open" => {
+                let a: OnServer = args(a)?;
+                self.open_rooms(&a.server)?;
+                Ok(Value::Null)
+            }
+            "rooms_send" => {
+                let a: SendRooms = args(a)?;
+                Ok(self.rooms.lock().unwrap().get(&a.server).is_some_and(|r| r.send(a.message)).into())
+            }
+            "upload" => self.upload(args(a)?),
+            "upload_stop" => {
+                if let Some(task) = a["id"].as_u64().and_then(|id| self.uploads.lock().unwrap().remove(&id)) {
+                    task.abort();
+                }
+                Ok(Value::Null)
+            }
+            "share_ready" => Ok(json!({"ready": self.share.places().ready(), "size": runtime::download_size(), "needs_runtime": runtime::needs_microsoft_runtime(), "live": self.share.is_live().await})),
+            "share_setup" => {
+                let _one = self.fetching.lock().await;
+                if !self.share.places().ready() {
+                    let (emit, size) = (self.emit.clone(), runtime::download_size());
+                    runtime::download(&self.data, move |have| emit("share_setup", json!({"have": have, "size": size}))).await?;
+                }
+                Ok(Value::Null)
+            }
+            "share_sources" => Ok(json!(self.share.sources().await?)),
+            "share_preview" => Ok(json!(self.share.preview(args(a["source"].clone())?).await?)),
+            "share_close" => {
+                self.share.close_picker().await;
+                Ok(Value::Null)
+            }
+            "share_start" => self.start_share(args(a)?).await,
+            "share_stop" => {
+                self.share.stop().await;
+                Ok(Value::Null)
+            }
+            "settings" => Ok(self.settings.lock().unwrap().clone()),
+            "settings_save" => self.save_settings(a),
+            _ => Err(Error::new("args", "The app can't do that.")),
+        }
+    }
+
+    fn about(&self, s: &Server) -> Value {
+        json!({"id": s.id, "name": s.name, "username": s.username, "shown": s.address.shown(), "origin": s.address.origin(),
+               "encrypted": s.address.is_encrypted(), "signed_in": self.servers.token(&s.id).is_ok()})
+    }
+
+    /// What is behind an invite or an address someone typed, before anything is sent there
+    /// but the question.
+    async fn look(&self, text: &str) -> Result<Value> {
+        let invite = if text.contains('#') || text.trim_start().starts_with("fireshare:") { Some(address::invite(text)?) } else { None };
+        let mut server = match &invite { Some(i) => i.server.clone(), None => Address::parse(text)? };
+        let mut info = Api::new(server.clone())?.info().await;
+        // Typed without https:// or http://, and at home, where many a server has only the
+        // latter. The one signing in sees that it isn't encrypted, and has to agree to it.
+        if info.as_ref().is_err_and(|e| e.code == "offline") && invite.is_none() && !text.contains("://") && server.is_private() {
+            let plain = Address::parse(&format!("http://{}", text.trim()))?;
+            if let Ok(found) = Api::new(plain.clone())?.info().await {
+                (server, info) = (plain, Ok(found));
+            }
+        }
+        let info = info?;
+        let api = Api::new(server.clone())?;
+        // The code is as good as an account: it isn't sent in the open just to have a look.
+        let from = match &invite { Some(i) if server.is_encrypted() => Some(api.look(&i.code).await?), _ => None };
+        let known = self.servers.list().into_iter().find(|s| s.address == server);
+        Ok(json!({"kind": if invite.is_some() { "invite" } else { "server" }, "origin": server.origin(), "shown": server.shown(),
+                  "encrypted": server.is_encrypted(), "info": info, "from": from.as_ref().and_then(|f| f["from"].as_str()),
+                  "expires_at": from.as_ref().and_then(|f| f["expires_at"].as_str()),
+                  "known": known.filter(|k| self.servers.token(&k.id).is_ok()).map(|k| k.id)}))
+    }
+
+    /// A server about to be sent a password. Without HTTPS that takes a yes of its own.
+    fn stranger(&self, address: &str, plain_ok: bool) -> Result<Api> {
+        let address = Address::parse(address)?;
+        if !address.is_encrypted() && !plain_ok {
+            return Err(Error::new("needs_yes", "The connection to this server isn't encrypted. Anyone on the same network could read your password."));
+        }
+        Api::new(address)
+    }
+
+    async fn signed_in(self: &Arc<Self>, api: Api, done: SignIn) -> Result<Value> {
+        let (token, me) = match done {
+            SignIn::NeedsCode { step } => return Ok(json!({"needs_code": true, "step": step})),
+            SignIn::Done { token, me } => (token, me),
+        };
+        let name = api.info().await.map(|i| i.name).unwrap_or_else(|_| api.address.shown());
+        let before = self.servers.list().into_iter().find(|s| s.address == api.address).and_then(|s| self.servers.token(&s.id).ok());
+        let server = self.servers.add(api.address.clone(), &name, me["username"].as_str().unwrap_or_default(), &token)?;
+        if let Some(before) = before {
+            // Signed in again over an old sign-in, which would otherwise stay good unseen.
+            let _ = tokio::time::timeout(Duration::from_secs(5), api.sign_out(&before)).await;
+        }
+        self.rooms.lock().unwrap().remove(&server.id);
+        self.apis.lock().unwrap().insert(server.id.clone(), api);
+        Ok(json!({"server": self.about(&server)}))
+    }
+
+    fn api(&self, id: &str) -> Result<Api> {
+        let server = self.servers.get(id)?;
+        let mut apis = self.apis.lock().unwrap();
+        if let Some(api) = apis.get(id) {
+            return Ok(api.clone());
+        }
+        let api = Api::new(server.address)?;
+        apis.insert(id.into(), api.clone());
+        Ok(api)
+    }
+
+    fn known(&self, id: &str) -> Result<(Api, String)> {
+        Ok((self.api(id)?, self.servers.token(id)?))
+    }
+
+    /// Passes a result on, having seen to it when it says this device was signed out. By then
+    /// there may be a new sign-in, which the old one's end is nothing to.
+    fn watched<T>(&self, id: &str, token: &str, result: Result<T>) -> Result<T> {
+        if result.as_ref().is_err_and(|e| e.code == "signed_out") {
+            self.over(id, token);
+        }
+        result
+    }
+
+    fn over(&self, id: &str, token: &str) {
+        if self.servers.token(id).is_ok_and(|t| t == token) {
+            self.servers.forget_token(id);
+            self.rooms.lock().unwrap().remove(id);
+            (self.emit)("signed_out", json!({"server": id}));
+        }
+    }
+
+    fn open_rooms(self: &Arc<Self>, id: &str) -> Result<()> {
+        let (api, token) = self.known(id)?;
+        let (app, server, mine) = (Arc::downgrade(self), id.to_string(), token.clone());
+        let connection = Rooms::connect(api.address, token, move |event| {
+            let Some(app) = app.upgrade() else { return };
+            let payload = match event {
+                rooms::Event::Message(m) => json!({"server": server, "is": "message", "message": m}),
+                rooms::Event::Online => json!({"server": server, "is": "online"}),
+                rooms::Event::Offline => json!({"server": server, "is": "offline"}),
+                rooms::Event::NoRooms => json!({"server": server, "is": "no_rooms"}),
+                rooms::Event::SignedOut => return app.over(&server, &mine),
+            };
+            (app.emit)("rooms", payload);
+        });
+        self.rooms.lock().unwrap().insert(id.into(), connection);
+        Ok(())
+    }
+
+    /// Files chosen in the window's dialog or dropped on it.
+    pub fn add_files(&self, paths: impl IntoIterator<Item = PathBuf>) -> Value {
+        let mut files = self.files.lock().unwrap();
+        paths.into_iter().take(200).filter_map(|path| {
+            let kind = upload::kind_of(&path);
+            let about = std::fs::metadata(&path).ok().filter(|m| m.is_file())?;
+            let name = path.file_name()?.to_string_lossy().into_owned();
+            let number = self.count.fetch_add(1, Ordering::Relaxed);
+            if kind.is_some() {
+                files.insert(number, path);
+            }
+            Some(json!({"file": number, "name": name, "size": about.len(), "kind": kind}))
+        }).collect()
+    }
+
+    fn upload(self: &Arc<Self>, a: Upload) -> Result<Value> {
+        let path = self.files.lock().unwrap().get(&a.file).cloned().ok_or_else(|| Error::new("file", "Choose that file again."))?;
+        let (api, token) = self.known(&a.server)?;
+        let id = self.count.fetch_add(1, Ordering::Relaxed);
+        let app = self.clone();
+        // Held until the task is on the list, so it can't come off it first.
+        let mut uploads = self.uploads.lock().unwrap();
+        let task = tokio::spawn(async move {
+            let _turn = app.turn.clone().acquire_owned().await;
+            let last = Mutex::new(Instant::now() - Duration::from_secs(1));
+            let emit = app.emit.clone();
+            let progress: upload::Progress = Arc::new(move |sent| {
+                let mut last = last.lock().unwrap();
+                if last.elapsed() >= Duration::from_millis(200) {
+                    *last = Instant::now();
+                    emit("upload", json!({"id": id, "is": "going", "sent": sent}));
+                }
+            });
+            (app.emit)("upload", json!({"id": id, "is": "going", "sent": 0}));
+            let result = upload::send(&api, &token, &path, &a.details, progress).await;
+            let said = match app.watched(&a.server, &token, result) {
+                Ok(()) => json!({"id": id, "is": "done"}),
+                Err(e) => json!({"id": id, "is": "failed", "error": e}),
+            };
+            app.uploads.lock().unwrap().remove(&id);
+            (app.emit)("upload", said);
+        });
+        uploads.insert(id, task.abort_handle());
+        Ok(id.into())
+    }
+
+    async fn start_share(self: &Arc<Self>, a: ShareTo) -> Result<Value> {
+        let (api, token) = self.known(&a.server)?;
+        if !self.share.places().ready() {
+            return Err(Error::new("share", "Sharing isn't set up yet."));
+        }
+        if self.share.is_live().await {
+            return Err(Error::new("share", "You're already sharing."));
+        }
+        let leave = self.watched(&a.server, &token, api.share(&token, a.room).await)?;
+        let pass = leave["token"].as_str().ok_or_else(|| Error::new("server", "The server gave no leave to share."))?;
+        let most = |key: &str, default: u64| leave["limits"][key].as_u64().unwrap_or(default) as u32;
+        let height = a.height.min(most("height", 1080)).clamp(240, 1440);
+        let fps = a.fps.min(most("fps", 60)).clamp(15, 60);
+        let kbps = bitrate(height, fps).min(most("mbps", 8).clamp(1, 50) * 1000);
+        let start = Start {
+            source: a.source, sound: a.sound, height, fps, kbps, cursor: a.cursor,
+            // The app's own idea of where that is, not the server's.
+            url: api.address.join("/_voice/whip/v1")?.into(), token: pass.into(), app_pid: std::process::id(),
+        };
+        self.share.close_picker().await;
+        let (emit, server, room) = (self.emit.clone(), a.server.clone(), a.room);
+        let app = Arc::downgrade(self);
+        self.share.start(start, Arc::new(move |event| {
+            if let Event::Stopped { .. } = &event {
+                // A share that was cut off may still stand on the server, and keep a new one out.
+                if let (Some(app), Ok(api), Some(token)) = (app.upgrade(), Api::new(api.address.clone()), Some(token.clone())) {
+                    tokio::spawn(async move { app.clear_share(&api, &token, room).await });
+                }
+            }
+            emit("share", json!({"server": server, "room": room, "event": event}));
+        })).await?;
+        Ok(json!({"height": height, "fps": fps, "kbps": kbps}))
+    }
+
+    async fn clear_share(&self, api: &Api, token: &str, room: u64) {
+        if let Ok(me) = api.ask(token, "GET", "/api/app/me", &[], None).await && let Some(id) = me["id"].as_u64() {
+            let _ = api.ask(token, "DELETE", &format!("/api/rooms/{room}/voice/{id}"), &[("only".into(), "share".into())], None).await;
+        }
+    }
+
+    /// One thing at a time: what isn't named stays as it was, and null takes it out.
+    fn save_settings(&self, new: Value) -> Result<Value> {
+        let mut settings = self.settings.lock().unwrap();
+        let mut next = settings.clone();
+        if let (Some(all), Some(new)) = (next.as_object_mut(), new.as_object()) {
+            for (k, v) in new {
+                if v.is_null() { all.remove(k); } else { all.insert(k.clone(), v.clone()); }
+            }
+        }
+        let text = serde_json::to_vec_pretty(&next).unwrap_or_default();
+        if text.len() > 64 * 1024 {
+            return Err(Error::new("args", "Those settings are too large."));
+        }
+        let failed = |_| Error::new("store", "The settings could not be saved.");
+        std::fs::create_dir_all(&self.data).map_err(failed)?;
+        let file = self.data.join("settings.json");
+        std::fs::write(file.with_extension("new"), text).map_err(failed)?;
+        std::fs::rename(file.with_extension("new"), &file).map_err(failed)?;
+        *settings = next.clone();
+        Ok(next)
+    }
+
+    pub fn setting(&self, key: &str) -> Value {
+        self.settings.lock().unwrap()[key].clone()
+    }
+
+    /// `where_` is "/<server>/<path on it>?<query>".
+    pub async fn media(&self, where_: &str, range: Option<&str>) -> Result<media::Media> {
+        let (id, path) = where_.trim_start_matches('/').split_once('/').ok_or_else(|| Error::new("path", "Which server?"))?;
+        let (api, token) = self.known(id)?;
+        let result = media::get(&api, &token, &format!("/{path}"), range).await;
+        self.watched(id, &token, result)
+    }
+}
+
+/// Kilobits a second for a picture of games: about 6 Mbps at 1080p30 and 9 at 60.
+fn bitrate(height: u32, fps: u32) -> u32 {
+    let base = match height { 0..=720 => 3000, 721..=1080 => 6000, _ => 10000 };
+    if fps > 30 { base * 3 / 2 } else { base }
+}

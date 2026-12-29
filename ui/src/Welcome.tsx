@@ -1,0 +1,128 @@
+// Getting into a server: an invite or an address, then a new account or one that is there.
+import { type FormEvent, useState } from 'react'
+import { call, failure, host } from './bridge'
+import { Icon } from './icons'
+import logo from './logo.png'
+import { joined, open, set, useStore } from './store'
+import type { Server } from './types'
+import { Button, Check, ServerIcon, Tabs, TextField } from './ui'
+
+type Found = {
+  kind: 'invite' | 'server'; origin: string; shown: string; encrypted: boolean; from: string | null; known: string | null
+  info: { name: string; rooms: boolean; voice: boolean; account_requests: boolean }
+}
+
+export function Welcome({ text: first, again }: { text: string; again?: Server }) {
+  const [text, setText] = useState(first)
+  const [found, setFound] = useState<Found | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const any = useStore((s) => s.servers.some((x) => x.signed_in))
+
+  if (again) {
+    return <Account text={again.origin} again={again.username} found={{ kind: 'server', origin: again.origin, shown: again.shown, encrypted: again.encrypted, from: null, known: null, info: { name: again.name, rooms: true, voice: true, account_requests: false } }} />
+  }
+  if (found) return <Account text={text} found={found} back={() => setFound(null)} />
+
+  const look = async (e: FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setError(null)
+    try {
+      const f = await call<Found>('look', { text: text.trim() })
+      if (f.known && f.kind === 'server') return open(f.known)
+      setFound(f)
+    } catch (e) {
+      setError(failure(e).text)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <main className="page middle">
+      <form className="welcome" onSubmit={look}>
+        <img src={logo} alt="" width={56} />
+        <h1>Connect to a server</h1>
+        <p className="lead">Paste the invite a friend sent you, or type your own server's address.</p>
+        <TextField label="Invite link or server address" autoFocus value={text} error={error} spellCheck={false} autoComplete="off" placeholder="clips.example.com"
+          onChange={(e) => { setText(e.target.value); setError(null) }}
+          hint={first ? 'You opened this invite from a link. Continue only if you know who sent it.' : undefined} />
+        <Button look="main" type="submit" busy={busy} disabled={!text.trim()}>Continue</Button>
+        <p className="hint">No server yet? <button type="button" className="as-link" onClick={() => host.openLink('https://github.com/fireshare-app/fireshare')}>See how to set one up</button></p>
+        {any && <Button look="quiet" onClick={() => set({ adding: null })}>Back</Button>}
+      </form>
+    </main>
+  )
+}
+
+type Answer = { server?: Server; needs_code?: boolean; step?: string }
+
+function Account({ text, found, again, back }: { text: string; found: Found; again?: string; back?: () => void }) {
+  const [way, setWay] = useState<'new' | 'have'>(found.kind === 'invite' ? 'new' : 'have')
+  const [username, setUsername] = useState(again ?? '')
+  const [password, setPassword] = useState('')
+  const [twice, setTwice] = useState('')
+  const [step, setStep] = useState<string | null>(null)
+  const [code, setCode] = useState('')
+  const [plain, setPlain] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<{ text: string; field?: string } | null>(null)
+  const at = (field: string) => (error?.field === field ? error.text : null)
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    setError(null)
+    if (way === 'new' && password !== twice) return setError({ text: 'The two passwords aren\'t the same.', field: 'twice' })
+    setBusy(true)
+    try {
+      const common = { address: found.origin, plain_ok: plain }
+      const answer = step ? await call<Answer>('sign_in_code', { ...common, step, code })
+        : way === 'new' ? await call<Answer>('join', { link: text.trim(), plain_ok: plain, username, password })
+          : await call<Answer>('sign_in', { ...common, username, password })
+      if (answer.needs_code) return setStep(answer.step ?? null)
+      if (answer.server) await joined(answer.server)
+    } catch (e) {
+      const f = failure(e)
+      if (f.detail?.restart) setStep(null)
+      setError({ text: f.text, field: typeof f.detail?.field === 'string' ? f.detail.field : undefined })
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <main className="page middle">
+      <form className="welcome" onSubmit={submit}>
+        <div className="joining">
+          <ServerIcon name={found.info.name} size={56} />
+          <div>
+            <h1>{way === 'new' ? 'Join' : 'Sign in to'} {found.info.name}</h1>
+            <p className={found.encrypted ? 'secure' : 'insecure'}><Icon name={found.encrypted ? 'lock' : 'unlocked'} size={14} />{found.shown}</p>
+          </div>
+        </div>
+        {found.from && <p className="lead">{found.from} invited you.</p>}
+        {step ? (
+          <TextField label="Code from your authenticator app" autoFocus inputMode="numeric" autoComplete="one-time-code" maxLength={8} value={code} onChange={(e) => setCode(e.target.value)} />
+        ) : (
+          <>
+            {found.kind === 'invite' && <Tabs boxed value={way} onChange={(w) => { setWay(w); setError(null) }} options={[{ value: 'new', name: 'New account' }, { value: 'have', name: 'I have an account' }]} />}
+            <TextField label="Username" autoFocus={!again} autoComplete="off" spellCheck={false} value={username} error={at('username')} onChange={(e) => setUsername(e.target.value)} />
+            <TextField label="Password" type="password" autoFocus={!!again} value={password} error={at('password')} onChange={(e) => setPassword(e.target.value)}
+              hint={way === 'new' ? 'At least 8 characters. Don\'t reuse one from another site.' : undefined} />
+            {way === 'new' && <TextField label="Password again" type="password" value={twice} error={at('twice')} onChange={(e) => setTwice(e.target.value)} />}
+          </>
+        )}
+        {!found.encrypted && (
+          <div className="card warn">
+            <Check on={plain} onChange={setPlain} title="Connect without encryption" hint="Anyone on the same network could read your password and messages. Only do this on your own network." />
+          </div>
+        )}
+        {error && !error.field && <p className="error" role="alert">{error.text}</p>}
+        <Button look="main" type="submit" busy={busy} disabled={(!found.encrypted && !plain) || (step ? !code.trim() : !username || !password)}>
+          {step ? 'Sign in' : way === 'new' ? 'Create account and join' : 'Sign in'}
+        </Button>
+        <p className="hint">Your account lives on this server. Its owner manages it, and nothing is sent to anyone else.</p>
+        {(back || again) && <Button look="quiet" onClick={back ?? (() => set({ adding: { text: '' } }))}>{back ? 'Back' : 'Use another server'}</Button>}
+      </form>
+    </main>
+  )
+}

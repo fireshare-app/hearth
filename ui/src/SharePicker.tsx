@@ -1,0 +1,132 @@
+// Choosing what to share: one window, or a whole screen with everything on it.
+import { useEffect, useState } from 'react'
+import { call, failure, host, listen } from './bridge'
+import { Icon } from './icons'
+import { get, liveOf, saveSettings, useStore } from './store'
+import { bytes, Button, Check, cx, Loading, Modal, Tabs } from './ui'
+import { share, voice } from './voice'
+
+type Win = { handle: number; title: string; program: string; minimized: boolean }
+type Scr = { id: string; name: string; width: number; height: number; primary: boolean }
+type Source = { kind: 'window'; handle: number } | { kind: 'screen'; id: string }
+const keyOf = (s: Source) => (s.kind === 'window' ? `w${s.handle}` : `s${s.id}`)
+
+const QUALITY = [{ height: 720, fps: 30 }, { height: 720, fps: 60 }, { height: 1080, fps: 30 }, { height: 1080, fps: 60 }, { height: 1440, fps: 60 }]
+
+export function SharePicker({ onClose }: { onClose: () => void }) {
+  const [ready, setReady] = useState<{ ready: boolean; size: number; needs_runtime?: boolean } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const check = () => { setError(null); call<{ ready: boolean; size: number }>('share_ready').then(setReady, (e) => setError(failure(e).text)) }
+  useEffect(check, [])
+  const room = useStore((s) => liveOf(s, voice().server).rooms.find((r) => r.id === voice().room)?.name)
+  return (
+    <Modal wide title={`Share to ${room ?? 'the room'}`} onClose={onClose}>
+      {!ready ? <Loading error={error} retry={check} />
+        : ready.needs_runtime ? (
+          <div className="stack">
+            <p>Sharing needs a part of Windows that isn't on this PC yet: Microsoft's Visual C++ runtime. Install it, then come back here.</p>
+            <footer><Button onClick={check}>I installed it</Button><Button look="main" icon="external" onClick={() => host.openLink('https://aka.ms/vs/17/release/vc_redist.x64.exe')}>Get it from Microsoft</Button></footer>
+          </div>
+        ) : ready.ready ? <Pick onClose={onClose} /> : <Setup size={ready.size} onDone={check} />}
+    </Modal>
+  )
+}
+
+function Setup({ size, onDone }: { size: number; onDone: () => void }) {
+  const [have, setHave] = useState<number | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => listen<{ have: number }>('share_setup', (e) => setHave(e.have)), [])
+  const get = async () => {
+    setError(null)
+    setHave(0)
+    try { await call('share_setup'); onDone() } catch (e) { setError(failure(e).text); setHave(null) }
+  }
+  return (
+    <div className="stack">
+      <p>Fireshare sends your screen with parts of OBS Studio, the free recording program. They are downloaded once, {bytes(size)}, from OBS's own releases, and checked before they're used. An OBS you already have isn't touched.</p>
+      {have !== null && <progress max={size} value={have} aria-label="Download" />}
+      {error && <p className="error" role="alert">{error}</p>}
+      <footer><Button look="main" icon="upload" busy={have !== null} onClick={get}>Download</Button></footer>
+    </div>
+  )
+}
+
+function Pick({ onClose }: { onClose: () => void }) {
+  const most = liveOf(get(), voice().server).share
+  const offers = QUALITY.filter((q) => q.height <= most.height && q.fps <= most.fps)
+  const liked = get().settings.share
+  const [tab, setTab] = useState<'window' | 'screen'>('window')
+  const [found, setFound] = useState<{ windows: Win[]; screens: Scr[] } | null>(null)
+  const [pictures, setPictures] = useState<Record<string, string>>({})
+  const [picked, setPicked] = useState<Source | null>(null)
+  const [quality, setQuality] = useState(offers.find((q) => q.height === liked?.height && q.fps === liked.fps) ?? offers[offers.length - 1])
+  const [sound, setSound] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const load = () => { setError(null); call<{ windows: Win[]; screens: Scr[] }>('share_sources').then(setFound, (e) => setError(failure(e).text)) }
+  useEffect(() => { load(); return () => void call('share_close') }, [])
+
+  const list: { source: Source; name: string; about: string }[] = !found ? [] : tab === 'window'
+    ? found.windows.map((w) => ({ source: { kind: 'window', handle: w.handle }, name: w.title, about: w.program + (w.minimized ? ', minimized' : '') }))
+    : found.screens.map((s) => ({ source: { kind: 'screen', id: s.id }, name: s.name, about: `${s.width} × ${s.height}${s.primary ? ', main screen' : ''}` }))
+
+  // One picture at a time, so a PC with many windows isn't held up.
+  useEffect(() => {
+    let here = true
+    void (async () => {
+      for (const { source } of list) {
+        if (!here || pictures[keyOf(source)]) continue
+        const image = await call<string | null>('share_preview', { source }).catch(() => null)
+        if (here && image?.startsWith('data:image/')) setPictures((p) => ({ ...p, [keyOf(source)]: image }))
+      }
+    })()
+    return () => { here = false }
+  }, [found, tab])
+
+  const start = async () => {
+    if (!picked || !quality) return
+    setBusy(true)
+    setError(null)
+    void saveSettings({ share: quality })
+    try {
+      await share({ source: picked, sound: !sound ? 'none' : picked.kind === 'window' ? 'program' : 'everything', ...quality, cursor: true })
+      onClose()
+    } catch (e) { setError(failure(e).text); setBusy(false) }
+  }
+  const mbps = quality ? Math.min(most.mbps, (quality.height <= 720 ? 3 : quality.height <= 1080 ? 6 : 10) * (quality.fps > 30 ? 1.5 : 1)) : 0
+  return (
+    <>
+      <Tabs value={tab} onChange={(t) => { setTab(t); setPicked(null) }} options={[{ value: 'window', name: 'Apps' }, { value: 'screen', name: 'Screens' }]} />
+      {!found ? <Loading error={error} retry={load} /> : (
+        <div className="sources" role="radiogroup" aria-label="What to share">
+          {!list.length && <p className="hint">No {tab === 'window' ? 'open windows were' : 'screens were'} found.</p>}
+          {list.map(({ source, name, about }) => {
+            const on = !!picked && keyOf(picked) === keyOf(source)
+            return (
+              <button key={keyOf(source)} type="button" role="radio" aria-checked={on} className={cx(on && 'on')} onClick={() => setPicked(source)}>
+                <span className="picture">{pictures[keyOf(source)] ? <img src={pictures[keyOf(source)]} alt="" /> : <Icon name="screen" size={28} />}</span>
+                <b>{name}{on && <Icon name="check" size={16} />}</b><small>{about}</small>
+              </button>
+            )
+          })}
+        </div>
+      )}
+      <div className="share-options">
+        <div>
+          <h3>Quality</h3>
+          <div className="row">{offers.map((q) => <Button key={`${q.height}${q.fps}`} className={cx(q === quality && 'on')} aria-pressed={q === quality} onClick={() => setQuality(q)}>{q.height}p, {q.fps} fps</Button>)}</div>
+        </div>
+        {tab === 'window'
+          ? <Check on={sound} onChange={setSound} title="Share the sound of this app" hint="Only this app. Your other apps stay private." />
+          : <Check on={sound} onChange={setSound} title="Share this PC's sound" hint="Everything you hear, except your friends' voices." />}
+      </div>
+      {tab === 'screen' && <p className="card warn"><Icon name="warn" size={18} />Everyone watching sees everything on this screen, notifications and messages too.</p>}
+      {error && found && <p className="error" role="alert">{error}</p>}
+      <footer className="split">
+        <p className="hint">Uses about {Math.round(mbps * 10) / 10} Mbps of your upload, and the same from the server for each person watching.</p>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button look="main" icon="share" busy={busy} disabled={!picked || !quality} onClick={start}>Start sharing</Button>
+      </footer>
+    </>
+  )
+}

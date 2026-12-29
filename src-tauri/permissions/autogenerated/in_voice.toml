@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-in-voice"
+description = "Enables the in_voice command without any pre-configured scope."
+commands.allow = ["in_voice"]
+
+[[permission]]
+identifier = "deny-in-voice"
+description = "Denies the in_voice command without any pre-configured scope."
+commands.deny = ["in_voice"]

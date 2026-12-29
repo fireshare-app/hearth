@@ -1,0 +1,287 @@
+// The voice frame. It alone talks to a server's voice (LiveKit): it plays everyone, sends the
+// microphone, and shows a shared screen. It is a page of its own on an address of its own, so
+// what a server sends into it can't reach the app's commands, and it holds nothing but a pass
+// into one room that is good for two minutes.
+import {
+  DisconnectReason, type LocalTrackPublication, type Participant, type RemoteParticipant, type RemoteTrack,
+  type RemoteTrackPublication, Room, RoomEvent, Track,
+} from 'livekit-client'
+import './voice.css'
+import type { Device, Ended, FromVoice, Sound, ToVoice } from './messages'
+
+const APP = ['http://tauri.localhost', 'tauri://localhost', ...(import.meta.env.DEV || import.meta.env.MODE === 'bridge' ? ['http://127.0.0.1:5173'] : [])]
+const parentOrigin = location.ancestorOrigins?.[0]
+const app = APP.find((o) => o === parentOrigin)
+const say = (m: FromVoice) => { if (app) parent.postMessage(m, app) }
+
+const screen = document.getElementById('screen') as HTMLVideoElement
+const VOICE = /^u([1-9]\d*)$/
+const SHARE = /^u([1-9]\d*)-share$/
+const uid = (p: Participant, shape = VOICE) => Number(shape.exec(p.identity)?.[1] ?? 0)
+
+let voice: Room | null = null
+let watching: { room: Room; user: number } | null = null
+let sound: Sound = { echo: true, noise: true, gain: true }
+let muted = false
+let deaf = false
+let volumes: Record<number, number> = {}
+let watchVolume = 1
+
+const why = (reason?: DisconnectReason): Ended =>
+  reason === DisconnectReason.PARTICIPANT_REMOVED || reason === DisconnectReason.ROOM_DELETED ? 'removed'
+    : reason === DisconnectReason.DUPLICATE_IDENTITY ? 'elsewhere' : 'lost'
+
+const capture = () => ({
+  deviceId: sound.mic || undefined, echoCancellation: sound.echo, noiseSuppression: sound.noise, autoGainControl: sound.gain,
+})
+
+function newRoom() {
+  return new Room({
+    adaptiveStream: false, dynacast: false, disconnectOnPageLeave: true,
+    audioCaptureDefaults: capture(),
+    audioOutput: sound.speaker ? { deviceId: sound.speaker } : undefined,
+    // Silence isn't sent, and each packet carries the one before in case it gets lost.
+    publishDefaults: { dtx: true, red: true, audioPreset: { maxBitrate: 48_000 } },
+  })
+}
+
+// ---- voice ------------------------------------------------------------------------------
+
+/** Everyone's voice, and nothing of the screens people share: those are for who watches. */
+function hear(room: Room) {
+  const take = (pub: RemoteTrackPublication, p: RemoteParticipant) => {
+    if (uid(p) && pub.source === Track.Source.Microphone) pub.setSubscribed(true)
+  }
+  room.on(RoomEvent.TrackPublished, take)
+  room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, _pub, p) => {
+    if (track.kind !== Track.Kind.Audio) return
+    track.attach()
+    p.setVolume(deaf ? 0 : volumes[uid(p)] ?? 1)
+  })
+  room.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack) => track.detach().forEach((e) => e.remove()))
+  for (const p of room.remoteParticipants.values()) for (const pub of p.trackPublications.values()) take(pub as RemoteTrackPublication, p)
+}
+
+async function openMic(room: Room) {
+  try {
+    await room.localParticipant.setMicrophoneEnabled(true, capture())
+    if (muted) await room.localParticipant.setMicrophoneEnabled(false)
+    say({ is: 'mic', ok: true })
+  } catch (e) {
+    const name = (e as Error)?.name
+    say({ is: 'mic', ok: false, why: name === 'NotAllowedError' ? 'blocked' : name === 'NotReadableError' ? 'busy' : 'none' })
+  }
+}
+
+async function join(m: Extract<ToVoice, { do: 'join' }>) {
+  await leave()
+  ;({ sound, muted, deaf, volumes } = m)
+  const room = newRoom()
+  voice = room
+  const current = () => voice === room
+  room.on(RoomEvent.Reconnecting, () => current() && say({ is: 'voice', state: 'reconnecting' }))
+  room.on(RoomEvent.Reconnected, () => current() && say({ is: 'voice', state: 'connected' }))
+  room.on(RoomEvent.ActiveSpeakersChanged, (all) => current() && say({ is: 'speaking', users: all.map((p) => uid(p)).filter(Boolean) }))
+  room.on(RoomEvent.Disconnected, (reason) => {
+    if (!current()) return
+    voice = null
+    unwatch()
+    say({ is: 'voice', state: 'ended', why: why(reason) })
+  })
+  try {
+    await room.connect(m.url, m.token, { autoSubscribe: false })
+  } catch {
+    if (current()) {
+      voice = null
+      say({ is: 'voice', state: 'ended', why: 'failed' })
+    }
+    return
+  }
+  if (!current()) return void room.disconnect()
+  hear(room)
+  say({ is: 'voice', state: 'connected' })
+  await openMic(room)
+}
+
+async function leave() {
+  const room = voice
+  voice = null
+  unwatch()
+  await room?.disconnect()
+}
+
+async function setMuted(on: boolean) {
+  muted = on
+  const mic = voice?.localParticipant.getTrackPublication(Track.Source.Microphone) as LocalTrackPublication | undefined
+  if (mic) await (on ? mic.mute() : mic.unmute())
+  else if (voice && !on) await openMic(voice)
+}
+
+function setVolumes() {
+  for (const p of voice?.remoteParticipants.values() ?? []) if (uid(p)) p.setVolume(deaf ? 0 : volumes[uid(p)] ?? 1)
+}
+
+// ---- watching -----------------------------------------------------------------------------
+
+async function watch(m: Extract<ToVoice, { do: 'watch' }>) {
+  unwatch()
+  watchVolume = m.volume
+  const room = newRoom()
+  const mine = { room, user: m.user }
+  watching = mine
+  const current = () => watching === mine
+  const tell = (state: 'waiting' | 'playing' | 'reconnecting') => {
+    if (current()) say({ is: 'watch', state, user: m.user, width: screen.videoWidth || undefined, height: screen.videoHeight || undefined })
+  }
+  const end = (reason: Ended | 'over') => {
+    if (!current()) return
+    unwatch()
+    say({ is: 'watch', state: 'ended', user: m.user, why: reason })
+  }
+  const take = (pub: RemoteTrackPublication, p: RemoteParticipant) => { if (uid(p, SHARE) === m.user) pub.setSubscribed(true) }
+  room.on(RoomEvent.TrackPublished, take)
+  room.on(RoomEvent.TrackSubscribed, (track) => {
+    if (track.kind === Track.Kind.Video) track.attach(screen)
+    else {
+      track.attach()
+      setWatchVolume()
+    }
+  })
+  room.on(RoomEvent.TrackUnsubscribed, (track) => track.detach().forEach((e) => { if (e !== screen) e.remove() }))
+  room.on(RoomEvent.ParticipantDisconnected, (p) => { if (uid(p, SHARE) === m.user) end('over') })
+  room.on(RoomEvent.Reconnecting, () => tell('reconnecting'))
+  room.on(RoomEvent.Reconnected, () => tell('playing'))
+  room.on(RoomEvent.Disconnected, (reason) => end(why(reason)))
+  screen.onplaying = screen.onresize = () => tell('playing')
+  tell('waiting')
+  try {
+    await room.connect(m.url, m.token, { autoSubscribe: false })
+  } catch {
+    return end('failed')
+  }
+  if (!current()) return void room.disconnect()
+  for (const p of room.remoteParticipants.values()) for (const pub of p.trackPublications.values()) take(pub as RemoteTrackPublication, p)
+}
+
+function setWatchVolume() {
+  for (const p of watching?.room.remoteParticipants.values() ?? []) if (uid(p, SHARE)) p.setVolume(deaf ? 0 : watchVolume)
+}
+
+function unwatch() {
+  const old = watching
+  watching = null
+  screen.onplaying = screen.onresize = null
+  void old?.room.disconnect()
+  screen.srcObject = null
+}
+
+// ---- how the line is ----------------------------------------------------------------------
+
+/** How long a word takes to the server and back, and whether it goes the good way (UDP). */
+async function line() {
+  const pc = (voice as unknown as { engine?: { pcManager?: { publisher?: { getStats(): Promise<RTCStatsReport> } } } })?.engine?.pcManager?.publisher
+  if (!pc) return
+  const stats = await pc.getStats().catch(() => null)
+  stats?.forEach((s) => {
+    if (s.type !== 'candidate-pair' || s.state !== 'succeeded' || !s.nominated) return
+    const local = stats.get(s.localCandidateId)
+    say({ is: 'line', ms: s.currentRoundTripTime == null ? null : Math.round(s.currentRoundTripTime * 1000), over: local?.protocol ?? null })
+  })
+}
+setInterval(line, 3000)
+
+// ---- devices --------------------------------------------------------------------------------
+
+let test: { stream: MediaStream; context: AudioContext; timer: number } | null = null
+
+async function devices() {
+  const all = await navigator.mediaDevices.enumerateDevices().catch(() => [])
+  const of = (kind: MediaDeviceKind): Device[] =>
+    all.filter((d) => d.kind === kind && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications' && d.label)
+      .map((d) => ({ id: d.deviceId, name: d.label.replace(/ \([0-9a-f]{4}:[0-9a-f]{4}\)$/, '') }))
+  say({ is: 'devices', mics: of('audioinput'), speakers: of('audiooutput') })
+}
+
+async function startTest(s?: Sound) {
+  stopTest()
+  if (s) sound = s
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { ...capture(), deviceId: sound.mic ? { ideal: sound.mic } : undefined } })
+    const context = new AudioContext()
+    const meter = context.createAnalyser()
+    meter.fftSize = 1024
+    context.createMediaStreamSource(stream).connect(meter)
+    const wave = new Float32Array(meter.fftSize)
+    const timer = window.setInterval(() => {
+      meter.getFloatTimeDomainData(wave)
+      const db = 20 * Math.log10(Math.sqrt(wave.reduce((sum, v) => sum + v * v, 0) / wave.length) + 1e-6)
+      say({ is: 'level', value: Math.min(1, Math.max(0, (db + 60) / 50)) })
+    }, 60)
+    test = { stream, context, timer }
+    // Names of devices are only given to a page that was let at one.
+    await devices()
+  } catch (e) {
+    say({ is: 'mic', ok: false, why: (e as Error)?.name === 'NotAllowedError' ? 'blocked' : 'none' })
+  }
+}
+
+function stopTest() {
+  if (!test) return
+  clearInterval(test.timer)
+  test.stream.getTracks().forEach((t) => t.stop())
+  void test.context.close()
+  test = null
+}
+
+async function setSound(s: Sound) {
+  const before = sound
+  sound = s
+  if (!voice) return
+  if (before.speaker !== s.speaker) {
+    await voice.switchActiveDevice('audiooutput', s.speaker || 'default').catch(() => {})
+    await watching?.room.switchActiveDevice('audiooutput', s.speaker || 'default').catch(() => {})
+  }
+  if (before.mic !== s.mic || before.echo !== s.echo || before.noise !== s.noise || before.gain !== s.gain) {
+    const mic = voice.localParticipant.getTrackPublication(Track.Source.Microphone)?.track
+    if (mic && 'restartTrack' in mic) {
+      await (mic as { restartTrack(o: object): Promise<void> }).restartTrack(capture()).catch(() => say({ is: 'mic', ok: false, why: 'none' }))
+    } else await openMic(voice)
+  }
+}
+
+// ---- messages -------------------------------------------------------------------------------
+
+async function handle(m: ToVoice) {
+  switch (m.do) {
+    case 'join': return join(m)
+    case 'leave': return leave()
+    case 'mute': return setMuted(m.on)
+    case 'deafen': deaf = m.on; setVolumes(); setWatchVolume(); return
+    case 'volume': volumes[m.user] = Math.min(1, Math.max(0, m.value)); return setVolumes()
+    case 'sound': return setSound(m.sound)
+    case 'watch': return watch(m)
+    case 'unwatch': return unwatch()
+    case 'watch_volume': watchVolume = Math.min(1, Math.max(0, m.value)); return setWatchVolume()
+    case 'devices': return devices()
+    case 'test': return m.on ? startTest(m.sound) : stopTest()
+  }
+}
+
+// On Windows, Tauri puts the way to its commands into every frame. This one's address isn't
+// among those they answer to. Should that ever stop being so, there is no voice until it is
+// put right.
+const tauri = (window as unknown as { __TAURI_INTERNALS__?: { invoke(c: string, a: object): Promise<unknown> } }).__TAURI_INTERNALS__
+let safe = true
+
+window.addEventListener('message', (e: MessageEvent<ToVoice>) => {
+  if (!safe || !app || e.source !== parent || e.origin !== app || typeof e.data?.do !== 'string') return
+  handle(e.data).catch((error) => console.error('voice:', error))
+})
+navigator.mediaDevices?.addEventListener('devicechange', devices)
+
+tauri?.invoke('call', { what: 'servers', args: {} }).then(() => {
+  safe = false
+  void leave()
+  say({ is: 'unsafe' })
+}, () => {})
+setTimeout(() => { if (safe) say({ is: 'ready' }) }, tauri ? 300 : 0)

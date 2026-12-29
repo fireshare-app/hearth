@@ -1,0 +1,455 @@
+{
+ "version": "33.0.3",
+ "url": "https://github.com/obsproject/obs-studio/releases/download/33.0.3/OBS-Studio-33.0.3-Windows-x64.zip",
+ "archive": 235774237,
+ "files": [
+  {
+   "path": "bin/64bit/avcodec-62.dll",
+   "offset": 128,
+   "packed": 13922251,
+   "size": 37985040,
+   "method": "deflate",
+   "sha256": "f33398fccfc88c3ce6c1432282c696ce3dc53dd37ab67d94664e36d90881a959"
+  },
+  {
+   "path": "bin/64bit/avdevice-62.dll",
+   "offset": 13922434,
+   "packed": 40236,
+   "size": 84240,
+   "method": "deflate",
+   "sha256": "44452a7ba3138786490389c51b2763d9e6ba9724c6c70d20215694754a1a0d76"
+  },
+  {
+   "path": "bin/64bit/avfilter-11.dll",
+   "offset": 13962725,
+   "packed": 1715843,
+   "size": 4282640,
+   "method": "deflate",
+   "sha256": "32f41403487ca9c7027959a212c626281efb7a61430b5d0381ea116ed34f4534"
+  },
+  {
+   "path": "bin/64bit/avformat-62.dll",
+   "offset": 15678623,
+   "packed": 1222078,
+   "size": 2553616,
+   "method": "deflate",
+   "sha256": "7f4880d095c17676e31bebbc741c66291799c011e2e417b98078e05359e792ee"
+  },
+  {
+   "path": "bin/64bit/avutil-60.dll",
+   "offset": 16900754,
+   "packed": 355605,
+   "size": 907024,
+   "method": "deflate",
+   "sha256": "5fe631bd6b7d1031b58c10cda3453efac2c19bf2d504d7296011af9b3161897b"
+  },
+  {
+   "path": "bin/64bit/datachannel.dll",
+   "offset": 17256414,
+   "packed": 976617,
+   "size": 2270992,
+   "method": "deflate",
+   "sha256": "cb322743d17f7f9868f9948ff4fb2fc32545b0d3ec6ef2297c4ff57f4d886cdd"
+  },
+  {
+   "path": "bin/64bit/libcurl.dll",
+   "offset": 19002398,
+   "packed": 305174,
+   "size": 618768,
+   "method": "deflate",
+   "sha256": "60d290d15c071e06e34525905ebd83a85f666c8dfab5dcbb78d54ca06a611fe2"
+  },
+  {
+   "path": "bin/64bit/libobs-d3d11.dll",
+   "offset": 19307628,
+   "packed": 85436,
+   "size": 188176,
+   "method": "deflate",
+   "sha256": "7a7bc8e5b34fa025c39fb371c3f14b2a10ea40d146bb40d220afece685421aff"
+  },
+  {
+   "path": "bin/64bit/libobs-winrt.dll",
+   "offset": 19665745,
+   "packed": 33535,
+   "size": 83216,
+   "method": "deflate",
+   "sha256": "11d66a6d7c45069c8f0a148fb9eff0ddfef3e766f82496ccb62aa83df22ab63d"
+  },
+  {
+   "path": "bin/64bit/librist.dll",
+   "offset": 19733320,
+   "packed": 109908,
+   "size": 219920,
+   "method": "deflate",
+   "sha256": "577b49c650d6d81242c444ac0ba39073d23aa74eb3bea9be18db3d37e6856f8b"
+  },
+  {
+   "path": "bin/64bit/libx264-164.dll",
+   "offset": 19843283,
+   "packed": 871466,
+   "size": 2229520,
+   "method": "deflate",
+   "sha256": "2ece01d406a7349a73b14f14f8107893a4bf146856c7a715dd365b6360970d45"
+  },
+  {
+   "path": "bin/64bit/obs-amf-test.exe",
+   "offset": 21018704,
+   "packed": 14760,
+   "size": 27408,
+   "method": "deflate",
+   "sha256": "a1a6c38aa22e13d129035584b90d735367fc698aefe31835df0a13322d7a8c38"
+  },
+  {
+   "path": "bin/64bit/obs-nvenc-test.exe",
+   "offset": 21252501,
+   "packed": 41741,
+   "size": 93968,
+   "method": "deflate",
+   "sha256": "71cdab9577efd02318492e1b4d083c80657e8095c898fa12c24ce464dc5e750d"
+  },
+  {
+   "path": "bin/64bit/obs-qsv-test.exe",
+   "offset": 21337358,
+   "packed": 123808,
+   "size": 297744,
+   "method": "deflate",
+   "sha256": "c3cb7404fac54d85c7cf470cf035c04f6908efa022a70e689a39f575e1a4be85"
+  },
+  {
+   "path": "bin/64bit/obs.dll",
+   "offset": 21619268,
+   "packed": 536253,
+   "size": 1191184,
+   "method": "deflate",
+   "sha256": "4aa1efd403d8c61a54c2e72d04c9b94dad9d53f0d96cd5d6e61b2fc218b67f0f"
+  },
+  {
+   "path": "bin/64bit/srt.dll",
+   "offset": 50949045,
+   "packed": 343253,
+   "size": 747280,
+   "method": "deflate",
+   "sha256": "a5687046579d3246145e4a13248b7c98fc1d407e7acd2abb20fd40998beb6097"
+  },
+  {
+   "path": "bin/64bit/swresample-6.dll",
+   "offset": 51398164,
+   "packed": 55299,
+   "size": 132368,
+   "method": "deflate",
+   "sha256": "8c08feb5fba01d9f2ee3a105df5ed771811c72629ad68a6cff0301ed3aa186aa"
+  },
+  {
+   "path": "bin/64bit/swscale-9.dll",
+   "offset": 51453516,
+   "packed": 328055,
+   "size": 1010448,
+   "method": "deflate",
+   "sha256": "80a4e580b67fd2c4367458691049dea21b684bb45bb7475d9d7f6a0fbf79447e"
+  },
+  {
+   "path": "bin/64bit/w32-pthreads.dll",
+   "offset": 51781627,
+   "packed": 30743,
+   "size": 64272,
+   "method": "deflate",
+   "sha256": "02d181fde6bedaf9e740f10cd6d89ee9e5758844e7f3af19e6c203112e92a3f2"
+  },
+  {
+   "path": "bin/64bit/zlib.dll",
+   "offset": 51825994,
+   "packed": 49836,
+   "size": 92944,
+   "method": "deflate",
+   "sha256": "394b5996dc19e78fd10fa1b47d131c5791fad3e455da2cde8a2a3360a17ae71c"
+  },
+  {
+   "path": "core/obs-ffmpeg/data/locale/en-US.ini",
+   "offset": 225152550,
+   "packed": 2539,
+   "size": 6806,
+   "method": "deflate",
+   "sha256": "366f9731022b5122bf439c7b00e5af3148caf5aaf39a1a0e2a25980208214518"
+  },
+  {
+   "path": "core/obs-ffmpeg/obs-ffmpeg.dll",
+   "offset": 225280640,
+   "packed": 121242,
+   "size": 273680,
+   "method": "deflate",
+   "sha256": "490bf46236055e973da6af12b61e930f48bd8ec34100b2776b0b887571f68375"
+  },
+  {
+   "path": "core/obs-nvenc/data/locale/en-US.ini",
+   "offset": 226241858,
+   "packed": 1591,
+   "size": 4084,
+   "method": "deflate",
+   "sha256": "187cbbd4b771b11b17b870b2d9eb77cc1b577aa7e6e3c3a39098cf88ffb96cf6"
+  },
+  {
+   "path": "core/obs-nvenc/obs-nvenc.dll",
+   "offset": 226310671,
+   "packed": 35949,
+   "size": 77584,
+   "method": "deflate",
+   "sha256": "377fd71b4667afab9ebf6b00ff798a773a315e6aaac2a592c8c7eae7bdf8d358"
+  },
+  {
+   "path": "core/obs-qsv11/data/locale/en-US.ini",
+   "offset": 227014732,
+   "packed": 468,
+   "size": 967,
+   "method": "deflate",
+   "sha256": "0ecfcc5b5f34b75a11c1c4dd28461a2beb53b51c63c035a6c498c771cb4f3672"
+  },
+  {
+   "path": "core/obs-qsv11/obs-qsv11.dll",
+   "offset": 227043048,
+   "packed": 143323,
+   "size": 341776,
+   "method": "deflate",
+   "sha256": "f0e7d02e9525720cd64e18e4132082a6a6b1701754aae6cb44fe13bf3907a08c"
+  },
+  {
+   "path": "core/obs-webrtc/data/locale/en-US.ini",
+   "offset": 228334991,
+   "packed": 181,
+   "size": 302,
+   "method": "deflate",
+   "sha256": "c9f6167eb2fdbfdf1d5f204854de89ed6bd74e54a91bbe5220d409a4b7bc68ce"
+  },
+  {
+   "path": "core/obs-webrtc/obs-webrtc.dll",
+   "offset": 228346799,
+   "packed": 48243,
+   "size": 116496,
+   "method": "deflate",
+   "sha256": "2533df455637255f747ba7f6aa3bf0b3cde56b7a8e8bb4b15ca701d5fed84f47"
+  },
+  {
+   "path": "core/obs-x264/data/locale/en-US.ini",
+   "offset": 229423042,
+   "packed": 290,
+   "size": 516,
+   "method": "deflate",
+   "sha256": "9d529dec00a97419d022d6459383388be4a4782b81fbe678c0995877c2bb31ec"
+  },
+  {
+   "path": "core/obs-x264/obs-x264.dll",
+   "offset": 229444947,
+   "packed": 18858,
+   "size": 36112,
+   "method": "deflate",
+   "sha256": "cf50c32c38992aeb6873e770ba04ea1c4435c168d46c1fd20f44b2d83494bf3a"
+  },
+  {
+   "path": "core/win-capture/data/locale/en-US.ini",
+   "offset": 231077204,
+   "packed": 1185,
+   "size": 3582,
+   "method": "deflate",
+   "sha256": "1926aa49f72b7c99bd69c0ff67a8f15a20384156591554357e2d58b7f645f368"
+  },
+  {
+   "path": "core/win-capture/win-capture.dll",
+   "offset": 231143876,
+   "packed": 71956,
+   "size": 143120,
+   "method": "deflate",
+   "sha256": "ce219a2e991e4273563f20e3e3061f84c9692d65689fd71e4b8df1a5d5c2a49d"
+  },
+  {
+   "path": "core/win-wasapi/data/locale/en-US.ini",
+   "offset": 232194227,
+   "packed": 211,
+   "size": 436,
+   "method": "deflate",
+   "sha256": "1558e2bf1c8b4218f0b9d49c6673ff729f1e6afa0a0faa074a02b72378fd0e7c"
+  },
+  {
+   "path": "core/win-wasapi/win-wasapi.dll",
+   "offset": 232211841,
+   "packed": 35289,
+   "size": 78096,
+   "method": "deflate",
+   "sha256": "5d3e1014693ca74c37c78807f3d79887a41867af2d1ac91966e8eff03e3fcaa3"
+  },
+  {
+   "path": "data/libobs/area.effect",
+   "offset": 232279734,
+   "packed": 1197,
+   "size": 5897,
+   "method": "deflate",
+   "sha256": "3bf632f2ab2056ccaf74c1f56a34cadd5b29812cdb7cf967bf3e53757540caa8"
+  },
+  {
+   "path": "data/libobs/bicubic_scale.effect",
+   "offset": 232280993,
+   "packed": 1451,
+   "size": 5955,
+   "method": "deflate",
+   "sha256": "a962b315cd03c3149dedbfd128f5563cb6df669dde198a7632de76c86e93c055"
+  },
+  {
+   "path": "data/libobs/bilinear_lowres_scale.effect",
+   "offset": 232282514,
+   "packed": 756,
+   "size": 2835,
+   "method": "deflate",
+   "sha256": "eebfd026de29e8ecf62d90ae9646ecdd55ff2731cbcc366b47b5353c85965fa0"
+  },
+  {
+   "path": "data/libobs/color.effect",
+   "offset": 232283324,
+   "packed": 1604,
+   "size": 5595,
+   "method": "deflate",
+   "sha256": "5fe89af99f707429bae0985b65b93473547513edc5f83c43738ca09ce3d0eebe"
+  },
+  {
+   "path": "data/libobs/default.effect",
+   "offset": 232284984,
+   "packed": 898,
+   "size": 5897,
+   "method": "deflate",
+   "sha256": "707ef4c3b382bf55a250bcdf5b3a3a6e02979bd6e39b7f6db9dd85fd06cb0caf"
+  },
+  {
+   "path": "data/libobs/default_rect.effect",
+   "offset": 232285943,
+   "packed": 477,
+   "size": 1571,
+   "method": "deflate",
+   "sha256": "45325b60c89c13faefd0533f34eea048ad7efb07c68ec5104f6b1f2ea44b615b"
+  },
+  {
+   "path": "data/libobs/deinterlace_base.effect",
+   "offset": 232286485,
+   "packed": 2127,
+   "size": 9046,
+   "method": "deflate",
+   "sha256": "9c1735216bc3268791f711f821c935a8de3fdea0559d4031658050f6ee38221f"
+  },
+  {
+   "path": "data/libobs/deinterlace_blend.effect",
+   "offset": 232288678,
+   "packed": 613,
+   "size": 1059,
+   "method": "deflate",
+   "sha256": "7cdd736089d0034b62facfe17ec71df6c347aedd729e75c80f3842d50facab9c"
+  },
+  {
+   "path": "data/libobs/deinterlace_blend_2x.effect",
+   "offset": 232289360,
+   "packed": 616,
+   "size": 1071,
+   "method": "deflate",
+   "sha256": "a3d8c06245411e3e7a9f1bf0e185848de8a542a16e42b7eecbf6ccdc4986445a"
+  },
+  {
+   "path": "data/libobs/deinterlace_discard.effect",
+   "offset": 232290044,
+   "packed": 615,
+   "size": 1067,
+   "method": "deflate",
+   "sha256": "e3f8e4f257cb18815f4e25493d3e385c2a7cb3d940556dd9c5d662561f7d08e9"
+  },
+  {
+   "path": "data/libobs/deinterlace_discard_2x.effect",
+   "offset": 232290730,
+   "packed": 619,
+   "size": 1079,
+   "method": "deflate",
+   "sha256": "a67fa144b413473506c05ea923adf62216d0ca9bcf2457861ed6987a58de8283"
+  },
+  {
+   "path": "data/libobs/deinterlace_linear.effect",
+   "offset": 232291416,
+   "packed": 614,
+   "size": 1063,
+   "method": "deflate",
+   "sha256": "555e40cb29f9dc7cab478d55a1717468835dfdea7236d297f829c50ad366bd8d"
+  },
+  {
+   "path": "data/libobs/deinterlace_linear_2x.effect",
+   "offset": 232292100,
+   "packed": 617,
+   "size": 1075,
+   "method": "deflate",
+   "sha256": "3f8565706207a1bb0ca672444dc47525c6b7adc55c5a90a0bcb4044322d56a10"
+  },
+  {
+   "path": "data/libobs/deinterlace_yadif.effect",
+   "offset": 232292783,
+   "packed": 618,
+   "size": 1079,
+   "method": "deflate",
+   "sha256": "e627a3007da2a896efdc38d6fa7be98a49446cc6b109d6ae0bb0f8f8a55e280d"
+  },
+  {
+   "path": "data/libobs/deinterlace_yadif_2x.effect",
+   "offset": 232293470,
+   "packed": 621,
+   "size": 1091,
+   "method": "deflate",
+   "sha256": "ab376f38a814ed99c92133aabf430d9d7b52675bc5439813007a7c2aeac960ac"
+  },
+  {
+   "path": "data/libobs/format_conversion.effect",
+   "offset": 232294157,
+   "packed": 4295,
+   "size": 46562,
+   "method": "deflate",
+   "sha256": "a11dd9a6d6924bffe8eaaf52b31354f5714418332a046c8a1a922bc6ba5d5a07"
+  },
+  {
+   "path": "data/libobs/lanczos_scale.effect",
+   "offset": 232298514,
+   "packed": 1780,
+   "size": 8309,
+   "method": "deflate",
+   "sha256": "1219f404147de1e0d97e489f7e05477b9ce08e0705b53dbbc3def036face9ec9"
+  },
+  {
+   "path": "data/libobs/opaque.effect",
+   "offset": 232300349,
+   "packed": 575,
+   "size": 3162,
+   "method": "deflate",
+   "sha256": "ca56afb3ef6d174df1d5c7286eb5ceb98063d792b377285b6be0d9421c312bf8"
+  },
+  {
+   "path": "data/libobs/premultiplied_alpha.effect",
+   "offset": 232300992,
+   "packed": 360,
+   "size": 695,
+   "method": "deflate",
+   "sha256": "3e299b84421f31b1e088e1bdc2325a69917a85bf3eb3d8d0d8ec7fae93ec5600"
+  },
+  {
+   "path": "data/libobs/repeat.effect",
+   "offset": 232301407,
+   "packed": 335,
+   "size": 661,
+   "method": "deflate",
+   "sha256": "cf0a3d164891bc27dd525c3d1530721697892cadd8773d7067dfcc40b1f53194"
+  },
+  {
+   "path": "data/libobs/solid.effect",
+   "offset": 232301796,
+   "packed": 432,
+   "size": 1608,
+   "method": "deflate",
+   "sha256": "8785767ddd87a2be6f7f29fb7c3c2fd71816b0cd120ce2535ceb0c3e575a49ab"
+  },
+  {
+   "path": "data/obs-studio/license/gplv2.txt",
+   "offset": 233823008,
+   "packed": 5365,
+   "size": 14930,
+   "method": "deflate",
+   "sha256": "78ce5d7501f02474332840dc892748c304033a94d23356ba7a95a939dc38f7b2"
+  }
+ ]
+}

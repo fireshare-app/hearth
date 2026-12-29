@@ -1,0 +1,37 @@
+export type Server = { id: string; name: string; username: string; shown: string; origin: string; encrypted: boolean; signed_in: boolean }
+
+export type Me = {
+  id: number; username: string; name: string; avatar_url: string | null; admin: boolean; moderator: boolean
+  permissions: string[]; may_invite_with: string[]; must_change_password: boolean
+  restriction: { kind: string; expires_at?: string | null } | null
+}
+
+export type Room = { id: number; kind: 'text' | 'voice'; name: string; topic: string | null; position: number; people_limit: number | null; newest?: number; read?: number }
+export type Person = { id: number; username: string; name: string; avatar_url: string | null; role: string | null; online: boolean }
+export type InVoice = { user: number; muted: boolean; sharing: boolean; watching: boolean; since: number }
+export type Attached = { type: 'video' | 'image'; id: string }
+export type Message = {
+  id: number; room: number; deleted: boolean; at: string; user?: number | null; username?: string | null; name?: string
+  avatar_url?: string | null; text?: string; reply_to?: number | null; media?: Attached | null; edited_at?: string | null
+}
+
+export type Uploader = { username: string; name: string; display_name: string | null; avatar_url: string | null } | null
+export type Tag = { id: number; name: string; color?: string | null }
+export type Game = { id?: number; steamgriddb_id: number; name: string; icon_url?: string | null }
+export type Video = {
+  video_id: string; extension: string; created_at: string; recorded_at: string | null; updated_at: string; available: boolean
+  game_id?: number | null; game_name?: string | null; tags: Tag[]; uploader: Uploader; view_count: number; can_edit?: boolean; can_delete?: boolean
+  info: {
+    title: string; description: string | null; duration: number; private: boolean; width: number; height: number
+    has_480p: boolean; has_720p: boolean; has_1080p: boolean; has_crop: boolean; has_sdr: boolean; has_password?: boolean; session_unlocked?: boolean
+  }
+}
+export type Image = {
+  image_id: string; extension: string; created_at: string; updated_at: string; tags: Tag[]; game: Game | null; uploader: Uploader; view_count: number
+  info: { title: string; description: string | null; private: boolean; width: number; height: number; has_thumbnail: boolean; has_webp: boolean }
+}
+export type Profile = {
+  username: string; name: string; display_name: string | null; bio: string | null; avatar_url: string | null; banner_url: string | null
+  is_self: boolean; can_edit: boolean; profile_public: boolean
+  stats: { videos: number; images: number; total_views: number }
+}

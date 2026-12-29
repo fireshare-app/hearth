@@ -1,0 +1,382 @@
+import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { failure, host, media } from './bridge'
+import { Icon } from './icons'
+import { thumb } from './MediaCard'
+import { ask, can, complain, go, note, sendMessage, useLive, useStore } from './store'
+import type { Game, Image, Tag, Uploader, Video } from './types'
+import { Avatar, Button, Confirm, cx, day, duration, Empty, Field, IconButton, Loading, Modal, pathOf, Select, Tabs, TextField, useLoad } from './ui'
+import { Words } from './TextRoom'
+
+const STEP = 48
+
+/** Shows a long list a stretch at a time, as it is scrolled. */
+function useStretch(length: number, keys: unknown[]) {
+  const [count, setCount] = useState(STEP)
+  const end = useRef<HTMLDivElement>(null)
+  useEffect(() => setCount(STEP), keys)
+  useEffect(() => {
+    if (!end.current || count >= length) return
+    const o = new IntersectionObserver((e) => { if (e[0].isIntersecting) setCount((c) => c + STEP) }, { rootMargin: '600px' })
+    o.observe(end.current)
+    return () => o.disconnect()
+  }, [count, length])
+  return { count, end: <div ref={end} /> }
+}
+
+const GameIcon = ({ server, game, size = 34 }: { server: string; game?: Game | null; size?: number }) =>
+  game?.icon_url ? <img className="game-icon" src={media(server, pathOf(game.icon_url))} alt="" width={size} height={size} loading="lazy" /> : null
+
+const By = ({ server, who }: { server: string; who: Uploader }) => who && <span className="by"><Avatar server={server} who={who} size={20} />{who.name}</span>
+
+export function VideoGrid({ server, videos, games }: { server: string; videos: Video[]; games?: Game[] | null }) {
+  const { count, end } = useStretch(videos.length, [videos])
+  return (
+    <>
+      <div className="grid">
+        {videos.slice(0, count).map((v) => (
+          <button key={v.video_id} type="button" className="clip" onClick={() => go({ at: 'video', id: v.video_id })}>
+            <span className="picture">
+              <img src={thumb(server, { type: 'video', id: v.video_id })} alt="" loading="lazy" />
+              <i>{v.view_count}<Icon name="eye" size={14} /></i><b>{duration(v.info.duration)}</b>
+              {(v.info.private || v.info.has_password) && <u title={v.info.private ? 'Private' : 'Needs a password'}><Icon name="lock" size={14} /></u>}
+            </span>
+            <span className="about">
+              <GameIcon server={server} game={games?.find((g) => g.id === v.game_id)} />
+              <span><b>{v.info.title}</b>{v.game_name && <small>{v.game_name}</small>}<small>{day(v.recorded_at ?? v.created_at)}</small></span>
+              <By server={server} who={v.uploader} />
+            </span>
+          </button>
+        ))}
+      </div>
+      {end}
+    </>
+  )
+}
+
+export function ImageGrid({ server, images }: { server: string; images: Image[] }) {
+  const { count, end } = useStretch(images.length, [images])
+  return (
+    <>
+      <div className="masonry">
+        {images.slice(0, count).map((i) => (
+          <button key={i.image_id} type="button" aria-label={i.info.title} onClick={() => go({ at: 'image', id: i.image_id })} style={{ aspectRatio: `${i.info.width || 16} / ${i.info.height || 9}` }}>
+            <img src={thumb(server, { type: 'image', id: i.image_id })} alt={i.info.title} loading="lazy" />
+            <span>{i.info.title}</span>
+          </button>
+        ))}
+      </div>
+      {end}
+    </>
+  )
+}
+
+type Sort = 'new' | 'old' | 'title' | 'views'
+const SORTS: { value: Sort; name: string }[] = [{ value: 'new', name: 'Newest' }, { value: 'old', name: 'Oldest' }, { value: 'title', name: 'Title' }, { value: 'views', name: 'Most viewed' }]
+
+type Common = { title: string; game: string | null; tags: Tag[]; at: string; views: number; who?: string }
+function narrow<T>(all: T[], about: (t: T) => Common, find: string, game: string, sort: Sort): T[] {
+  const words = find.toLowerCase().split(/\s+/).filter(Boolean)
+  const fits = (c: Common) => (game === '' || c.game === game) && words.every((w) =>
+    w[0] === '#' ? c.tags.some((t) => t.name.toLowerCase().startsWith(w.slice(1))) : `${c.title} ${c.game ?? ''} ${c.who ?? ''}`.toLowerCase().includes(w))
+  const how: Record<Sort, (a: Common, b: Common) => number> = {
+    new: (a, b) => b.at.localeCompare(a.at), old: (a, b) => a.at.localeCompare(b.at), title: (a, b) => a.title.localeCompare(b.title), views: (a, b) => b.views - a.views,
+  }
+  return all.map((t) => [t, about(t)] as const).filter(([, c]) => fits(c)).sort((a, b) => how[sort](a[1], b[1])).map(([t]) => t)
+}
+
+function Browse<T>({ title, all, error, reload, about, render, icon }: { title: string; icon: string; all: T[] | null; error: string | null; reload: () => void; about: (t: T) => Common; render: (t: T[]) => ReactNode }) {
+  const [find, setFind] = useState('')
+  const [game, setGame] = useState('')
+  const [sort, setSort] = useState<Sort>('new')
+  const games = [...new Set((all ?? []).map((t) => about(t).game).filter((g): g is string => !!g))].sort()
+  const shown = all && narrow(all, about, find, game, sort)
+  return (
+    <main className="page">
+      <header className="page-head">
+        <h1>{title}</h1><p />
+        <span className="search"><Icon name="search" size={16} /><input aria-label="Find" placeholder="Title, game or #tag" value={find} onChange={(e) => setFind(e.target.value)} /></span>
+        <Select label="Game" value={game} onChange={setGame} options={[{ value: '', name: 'All games' }, ...games.map((g) => ({ value: g, name: g }))]} />
+        <Select label="Order" value={sort} onChange={setSort} options={SORTS} />
+      </header>
+      <div className="scroll pad">
+        {!shown ? <Loading error={error} retry={reload} /> : shown.length ? render(shown) : <Empty icon={icon} title={all?.length ? 'Nothing matches' : 'Nothing here yet'}>{!all?.length && 'Drop a clip on the window to add the first.'}</Empty>}
+      </div>
+    </main>
+  )
+}
+
+export const useGames = (server: string) => useLoad(() => ask<Game[]>(server, '/api/games'), [server]).data
+
+export function Videos({ server }: { server: string }) {
+  const { data, error, reload } = useLoad(() => ask<{ videos: Video[] }>(server, '/api/videos', { query: { sort: 'updated_at desc' } }).then((r) => r.videos.filter((v) => v.available)), [server])
+  const games = useGames(server)
+  return <Browse title="Videos" icon="video" all={data} error={error} reload={reload}
+    about={(v) => ({ title: v.info.title ?? '', game: v.game_name ?? null, tags: v.tags, at: v.recorded_at ?? v.created_at ?? '', views: v.view_count, who: v.uploader?.name })}
+    render={(videos) => <VideoGrid server={server} videos={videos} games={games} />} />
+}
+
+export function Images({ server }: { server: string }) {
+  const { data, error, reload } = useLoad(() => ask<{ images: Image[] }>(server, '/api/images').then((r) => r.images), [server])
+  return <Browse title="Images" icon="image" all={data} error={error} reload={reload}
+    about={(i) => ({ title: i.info.title ?? '', game: i.game?.name ?? null, tags: i.tags, at: i.created_at ?? '', views: i.view_count, who: i.uploader?.name })}
+    render={(images) => <ImageGrid server={server} images={images} />} />
+}
+
+// ---- one of them -----------------------------------------------------------------------------
+
+export function TagPicker({ server, tags, onChange, mayMake }: { server: string; tags: Tag[]; onChange: (t: Tag[]) => void; mayMake: boolean }) {
+  const { data: all, reload } = useLoad(() => ask<Tag[]>(server, '/api/tags'), [server])
+  const [adding, setAdding] = useState(false)
+  const [text, setText] = useState('')
+  const left = (all ?? []).filter((t) => !tags.some((x) => x.id === t.id) && t.name.toLowerCase().includes(text.toLowerCase()))
+  const make = async () => {
+    try {
+      const tag = await ask<Tag>(server, '/api/tags', { method: 'POST', body: { name: text.trim() } })
+      onChange([...tags, tag])
+      setText('')
+      reload()
+    } catch (e) { complain(e) }
+  }
+  return (
+    <div className="tags">
+      {tags.map((t) => <span key={t.id} className="tag-chip" style={{ background: t.color ?? undefined }}>{t.name}<button type="button" aria-label={`Take off ${t.name}`} onClick={() => onChange(tags.filter((x) => x.id !== t.id))}><Icon name="close" size={13} /></button></span>)}
+      <Button look="quiet" icon="plus" className="small" onClick={() => setAdding(!adding)}>Add</Button>
+      {adding && (
+        <div className="tag-list">
+          <input autoFocus aria-label="Find a tag" placeholder="Find a tag" maxLength={12} value={text} onChange={(e) => setText(e.target.value)} />
+          <div>{left.slice(0, 40).map((t) => <button key={t.id} type="button" className="tag-chip" style={{ background: t.color ?? undefined }} onClick={() => onChange([...tags, t])}>{t.name}</button>)}</div>
+          {mayMake && text.trim() && !(all ?? []).some((t) => t.name.toLowerCase() === text.trim().toLowerCase()) && <Button className="small" onClick={make}>Make "{text.trim()}"</Button>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function GamePicker({ games, value, onChange, disabled, hint }: { hint?: string; games: Game[] | null; value: number | null; onChange: (id: number | null) => void; disabled?: boolean }) {
+  return (
+    <Field label="Game" hint={hint}>
+      {(id) => <Select id={id} disabled={disabled} value={value ?? 0} onChange={(v) => onChange(v || null)} options={[{ value: 0, name: 'None' }, ...(games ?? []).filter((g) => g.id).map((g) => ({ value: g.id!, name: g.name }))]} />}
+    </Field>
+  )
+}
+
+function PostTo({ server, kind, id, onClose }: { server: string; kind: 'video' | 'image'; id: string; onClose: () => void }) {
+  const rooms = useLive(server).rooms.filter((r) => r.kind === 'text')
+  const [room, setRoom] = useState(rooms[0]?.id ?? 0)
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const post = async () => {
+    setBusy(true)
+    const error = await sendMessage(server, room, text.trim(), { media: { type: kind, id } })
+    setBusy(false)
+    if (error) return note(error, true)
+    note('Posted.')
+    onClose()
+  }
+  return (
+    <Modal title="Post to a room" onClose={onClose}>
+      <form className="stack" onSubmit={(e) => { e.preventDefault(); void post() }}>
+        <Field label="Room">{(i) => <Select id={i} value={room} onChange={setRoom} options={rooms.map((r) => ({ value: r.id, name: `#${r.name}` }))} />}</Field>
+        <TextField label="Say something with it" autoFocus maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} />
+        <footer><Button look="main" type="submit" busy={busy} disabled={!room}>Post</Button></footer>
+      </form>
+    </Modal>
+  )
+}
+
+type Item = { kind: 'video' | 'image'; id: string; title: string; description: string; hidden: boolean; tags: Tag[]; game: number | null; uploader: Uploader }
+
+/** The details beside a video or picture, which whoever may change them can. */
+function Details({ server, item, mayEdit, mayDelete, onSaved }: { server: string; item: Item; mayEdit: boolean; mayDelete: boolean; onSaved: () => void }) {
+  const { me } = useLive(server)
+  const games = useGames(server)
+  const [title, setTitle] = useState(item.title)
+  const [about, setAbout] = useState(item.description)
+  const [hidden, setHidden] = useState(item.hidden)
+  const [tags, setTags] = useState(item.tags)
+  const [game, setGame] = useState(item.game)
+  const [busy, setBusy] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const mayTag = can(me, 'manage_tags')
+  const mayGame = can(me, 'manage_games') || (item.kind === 'video' && mayEdit)
+  const list = item.kind === 'video' ? 'videos' : 'images'
+  const changed = title !== item.title || about !== item.description || hidden !== item.hidden || game !== item.game || tags.map((t) => t.id).join() !== item.tags.map((t) => t.id).join()
+
+  const save = async () => {
+    setBusy(true)
+    try {
+      if (mayEdit) await ask(server, `/api/${item.kind}/details/${item.id}`, { method: 'PUT', body: { title: title.trim(), description: about, private: hidden } })
+      if (game !== item.game) await ask(server, `/api/${list}/${item.id}/game`, game ? { method: 'POST', body: { game_id: game } } : { method: 'DELETE' })
+      for (const t of tags) if (!item.tags.some((x) => x.id === t.id)) await ask(server, `/api/${list}/${item.id}/tags`, { method: 'POST', body: { tag_id: t.id } })
+      for (const t of item.tags) if (!tags.some((x) => x.id === t.id)) await ask(server, `/api/${list}/${item.id}/tags/${t.id}`, { method: 'DELETE' })
+      note('Saved.')
+    } catch (e) { complain(e) } finally { setBusy(false); onSaved() }
+  }
+  return (
+    <aside className="details">
+      <h2>Details</h2>
+      <div className="scroll stack">
+        <TextField label="Title" value={title} disabled={!mayEdit} maxLength={200} onChange={(e) => setTitle(e.target.value)} />
+        <Field label="Description">{(id) => <textarea id={id} rows={3} disabled={!mayEdit} placeholder={mayEdit ? 'What happened here?' : ''} value={about} onChange={(e) => setAbout(e.target.value)} />}</Field>
+        <GamePicker games={games} value={game} onChange={setGame} disabled={!mayGame} hint={mayGame ? undefined : 'You don\'t have permission to change this.'} />
+        <div className="field"><label>Tags</label>
+          {mayTag ? <TagPicker server={server} tags={tags} onChange={setTags} mayMake /> : <div className="tags">{tags.map((t) => <span key={t.id} className="tag-chip" style={{ background: t.color ?? undefined }}>{t.name}</span>)}{!tags.length && <span className="hint">None</span>}</div>}
+        </div>
+        {mayEdit && (
+          <div className="field"><label>Who can find it</label>
+            <Tabs boxed value={hidden ? 'private' : 'public'} onChange={(x) => setHidden(x === 'private')} options={[{ value: 'public', name: 'Public' }, { value: 'private', name: 'Private' }]} />
+            <p className="hint">{hidden ? 'Only people with an account that may see private media find it. A link to it still opens.' : 'Shows in the library for everyone who can open this server.'}</p>
+          </div>
+        )}
+      </div>
+      {(mayEdit || mayTag || mayGame || mayDelete) && (
+        <footer>
+          <Button look="main" busy={busy} disabled={!changed || (mayEdit && !title.trim())} onClick={save}>Save</Button>
+          {mayDelete && <IconButton icon="trash" label="Delete" className="bordered red" onClick={() => setDeleting(true)} />}
+        </footer>
+      )}
+      {deleting && <Confirm title={`Delete ${item.title}?`} text="It's removed from the server for everyone." yes="Delete" onClose={() => setDeleting(false)}
+        onYes={() => ask(server, `/api/${item.kind}/delete/${item.id}`, { method: 'DELETE' }).then(() => { note('Deleted.'); go({ at: item.kind === 'video' ? 'videos' : 'images' }) }).catch(complain)} />}
+    </aside>
+  )
+}
+
+function Actions({ server, kind, id }: { server: string; kind: 'video' | 'image'; id: string }) {
+  const live = useLive(server)
+  const origin = useStore((s) => s.servers.find((x) => x.id === server)?.origin)
+  const [posting, setPosting] = useState(false)
+  const copy = () => navigator.clipboard.writeText(`${origin}/${kind === 'video' ? 'w' : 'i'}/${id}`).then(() => note('Link copied.'), () => note('The link couldn\'t be copied.', true))
+  return (
+    <>
+      {live.status === 'online' && live.rooms.some((r) => r.kind === 'text') && <Button icon="hash" onClick={() => setPosting(true)}>Post to a room</Button>}
+      <Button icon="link" onClick={copy}>Copy link</Button>
+      {posting && <PostTo server={server} kind={kind} id={id} onClose={() => setPosting(false)} />}
+    </>
+  )
+}
+
+type Remark = { id: number; at: string; deleted?: boolean; text?: string; name?: string; username?: string | null; avatar_url?: string | null; can_delete?: boolean; replies?: Remark[] }
+function Comments({ server, id }: { server: string; id: string }) {
+  const { data, reload } = useLoad(() => ask<{ state: string; comments: Remark[]; total?: number; stopped?: unknown }>(server, `/api/video/${id}/comments`), [server, id])
+  const [text, setText] = useState('')
+  if (!data || data.state !== 'on') return null
+  const send = async () => {
+    try { await ask(server, `/api/video/${id}/comments`, { method: 'POST', body: { text } }); setText(''); reload() } catch (e) { complain(e) }
+  }
+  const one = (c: Remark): ReactNode => (
+    <div key={c.id} className="comment">
+      {c.deleted ? <p className="gone">A comment was deleted</p> : (
+        <>
+          <Avatar server={server} who={c} size={30} />
+          <div><p><b>{c.name}</b> <time>{day(c.at)}</time></p><p className="selectable"><Words text={c.text ?? ''} /></p></div>
+          {c.can_delete && <IconButton icon="trash" size={15} label="Delete comment" onClick={() => ask(server, `/api/comments/${c.id}`, { method: 'DELETE' }).then(reload, complain)} />}
+        </>
+      )}
+      {!!c.replies?.length && <div className="replies">{c.replies.map(one)}</div>}
+    </div>
+  )
+  return (
+    <section className="comments">
+      <h3>Comments, {data.total ?? data.comments.length}</h3>
+      <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) void send() }}><input aria-label="Add a comment" placeholder="Add a comment" value={text} maxLength={2000} onChange={(e) => setText(e.target.value)} /><Button type="submit" disabled={!text.trim()}>Comment</Button></form>
+      {data.comments.map(one)}
+    </section>
+  )
+}
+
+function Player({ server, video }: { server: string; video: Video }) {
+  const id = video.video_id
+  const { info } = video
+  // The original first. One this PC can't play (HEVC, say) falls back to the copies there are.
+  const ways = [
+    `/_content/video/${id}${video.extension}`,
+    ...(['1080p', '720p', '480p'] as const).filter((q) => info[`has_${q}`]).map((q) => `/_content/derived/${id}/${id}-${q}.mp4`),
+  ]
+  const [way, setWay] = useState(0)
+  const counted = useRef(false)
+  if (way >= ways.length) return <div className="player"><Empty icon="video" title="This video can't be played in the app">Open its link in a browser instead.</Empty></div>
+  return (
+    <div className="player">
+      <video key={way} controls autoPlay controlsList="nodownload noremoteplayback" disablePictureInPicture src={media(server, ways[way])} poster={thumb(server, { type: 'video', id })} onError={() => setWay(way + 1)}
+        onTimeUpdate={(e) => {
+          if (counted.current || e.currentTarget.currentTime < Math.min(5, info.duration / 2)) return
+          counted.current = true
+          ask(server, '/api/video/view', { method: 'POST', body: { video_id: id } }).catch(() => {})
+        }} />
+    </div>
+  )
+}
+
+function Locked({ server, id, onOpen }: { server: string; id: string; onOpen: () => void }) {
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  return (
+    <div className="player">
+      <form className="locked" onSubmit={(e) => {
+        e.preventDefault()
+        ask(server, `/api/video/${id}/unlock`, { method: 'POST', body: { password } }).then(onOpen, (e) => setError(failure(e).text))
+      }}>
+        <Icon name="lock" size={30} /><TextField label="This video needs a password" type="password" autoFocus value={password} error={error} onChange={(e) => setPassword(e.target.value)} />
+        <Button look="main" type="submit" disabled={!password}>Unlock</Button>
+      </form>
+    </div>
+  )
+}
+
+const mineOr = (me: { username: string; admin: boolean; permissions: string[] } | null, who: Uploader, any: string, own: string) =>
+  !!me && (me.admin || me.permissions.includes(any) || (me.permissions.includes(own) && who?.username === me.username))
+
+export function VideoDetails({ server, id }: { server: string; id: string }) {
+  const { me } = useLive(server)
+  const origin = useStore((s) => s.servers.find((x) => x.id === server)?.origin)
+  const { data: v, error, reload } = useLoad(async () => {
+    const [video, tags] = await Promise.all([ask<Video>(server, `/api/video/details/${id}`), ask<Tag[]>(server, `/api/videos/${id}/tags`).catch(() => null)])
+    const game = await ask<{ id?: number; game_id?: number; name?: string; game?: Game } | null>(server, `/api/videos/${id}/game`).catch(() => null)
+    return { ...video, tags: tags ?? video.tags ?? [], game_id: game?.game?.id ?? game?.game_id ?? game?.id ?? null }
+  }, [server, id])
+  const [turn, setTurn] = useState(0)
+  if (!v) return <main className="page"><header className="page-head"><IconButton icon="back" label="Back" onClick={() => go({ at: 'videos' })} /></header><Loading error={error} retry={reload} /></main>
+  const locked = v.info.has_password && !v.info.session_unlocked
+  return (
+    <>
+      <main className="page">
+        <header className="page-head"><IconButton icon="back" label="Back" onClick={() => go({ at: 'videos' })} /><h1>{v.info.title}</h1><p /><Actions server={server} kind="video" id={id} /></header>
+        <div className="scroll">
+          {locked ? <Locked server={server} id={id} onOpen={reload} /> : <Player server={server} video={v} />}
+          <div className="pad stack">
+            <div className="uploader">
+              {v.uploader && <button type="button" onClick={() => go({ at: 'profile', username: v.uploader!.username })}><Avatar server={server} who={v.uploader} size={38} /></button>}
+              <div><b>{v.uploader?.name ?? 'Added from the server'}</b><small>{day(v.recorded_at ?? v.created_at)}, {v.view_count} views</small></div>
+              {v.can_edit && <Button icon="external" onClick={() => host.openLink(`${origin}/w/${id}`)}>Open on the website</Button>}
+            </div>
+            <Comments server={server} id={id} />
+          </div>
+        </div>
+      </main>
+      <Details key={`${id}/${turn}`} server={server} mayEdit={!!v.can_edit} mayDelete={mineOr(me, v.uploader, 'delete_any', 'delete_own')} onSaved={() => { reload(); setTimeout(() => setTurn((t) => t + 1), 600) }}
+        item={{ kind: 'video', id, title: v.info.title ?? '', description: v.info.description ?? '', hidden: v.info.private, tags: v.tags, game: v.game_id, uploader: v.uploader }} />
+    </>
+  )
+}
+
+export function ImageDetails({ server, id }: { server: string; id: string }) {
+  const { me } = useLive(server)
+  const { data: i, error, reload } = useLoad(async () => {
+    // The list has the game and the tags with each; the picture's own answer may not.
+    const image = await ask<Image>(server, `/api/image/details/${id}`)
+    const game = await ask<{ id?: number; game_id?: number; game?: Game } | null>(server, `/api/images/${id}/game`).catch(() => null)
+    return { ...image, tags: image.tags ?? [], gameId: game?.game?.id ?? game?.game_id ?? game?.id ?? null }
+  }, [server, id])
+  const [turn, setTurn] = useState(0)
+  if (!i) return <main className="page"><header className="page-head"><IconButton icon="back" label="Back" onClick={() => go({ at: 'images' })} /></header><Loading error={error} retry={reload} /></main>
+  return (
+    <>
+      <main className="page">
+        <header className="page-head"><IconButton icon="back" label="Back" onClick={() => go({ at: 'images' })} /><h1>{i.info.title}</h1><p /><Actions server={server} kind="image" id={id} /></header>
+        <div className={cx('scroll', 'picture-page')}><img src={media(server, `/_content/derived/${id}/image.webp`)} alt={i.info.title} /></div>
+      </main>
+      <Details key={`${id}/${turn}`} server={server} mayEdit={mineOr(me, i.uploader, 'edit_any', 'edit_own')} mayDelete={mineOr(me, i.uploader, 'delete_any', 'delete_own')} onSaved={() => { reload(); setTimeout(() => setTurn((t) => t + 1), 600) }}
+        item={{ kind: 'image', id, title: i.info.title ?? '', description: i.info.description ?? '', hidden: i.info.private, tags: i.tags, game: i.gameId, uploader: i.uploader }} />
+    </>
+  )
+}

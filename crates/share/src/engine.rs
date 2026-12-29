@@ -1,0 +1,340 @@
+//! One share, from OBS starting to it stopping.
+use crate::obs::{self, Data, Layout, Obs, c};
+use crate::sources;
+use fireshare_share::protocol::{Event, Start, Stopped, fit};
+use std::collections::HashMap;
+use std::ffi::{c_int, c_void};
+use std::path::Path;
+use std::ptr::null_mut;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::time::{Duration, Instant};
+
+type P = *mut c_void;
+
+pub enum Command {
+    Bitrate(u32),
+    Stop,
+}
+
+enum Signal {
+    Started,
+    Stopped(c_int),
+}
+
+/// Ends of the encoders' names, best first: the graphics cards', then the processor.
+pub const ENCODERS: &[(&str, &str)] = &[
+    ("obs_nvenc_h264_tex", "NVIDIA NVENC"),
+    ("h264_texture_amf", "AMD AMF"),
+    ("obs_qsv11_v2", "Intel Quick Sync"),
+    ("obs_x264", "Processor (x264)"),
+];
+
+/// Everything a share needs and nothing more: no browser source, scripting or remote control.
+#[cfg(windows)]
+const MODULES: &[&str] = &["win-capture", "win-wasapi", "obs-ffmpeg", "obs-nvenc", "obs-qsv11", "obs-x264", "obs-webrtc"];
+#[cfg(not(windows))]
+const MODULES: &[&str] = &["image-source", "obs-ffmpeg", "obs-x264", "obs-webrtc"];
+
+fn encoder_settings<'a>(obs: &'a Obs, id: &str, kbps: u32, fps: u32) -> Data<'a> {
+    // A keyframe every second: OBS doesn't answer a request for one, so it is how long
+    // someone who starts watching waits for a picture.
+    let d = Data::new(obs).str("rate_control", "CBR").int("bitrate", kbps as i64).int("keyint_sec", 1).int("bf", 0)
+        .bool("repeat_headers", true).str("profile", "high");
+    match id {
+        "obs_nvenc_h264_tex" => d.str("preset", "p4").str("tune", "ull").str("multipass", "disabled").bool("lookahead", false),
+        "h264_texture_amf" => d.str("preset", if fps > 30 { "speed" } else { "balanced" }),
+        "obs_qsv11_v2" => d.str("target_usage", "TU6").str("latency", "ultra-low").int("bframes", 0).int("max_bitrate", kbps as i64),
+        _ => d.str("preset", if fps > 30 { "ultrafast" } else { "veryfast" }).str("tune", "zerolatency").int("buffer_size", (kbps / 2) as i64)
+              .bool("use_bufsize", true),
+    }
+}
+
+unsafe extern "C" fn on_start(data: P, _call: P) {
+    let _ = unsafe { &*(data as *const (Sender<Signal>, &'static Obs)) }.0.send(Signal::Started);
+}
+
+unsafe extern "C" fn on_stop(data: P, call: P) {
+    let (tx, obs) = unsafe { &*(data as *const (Sender<Signal>, &'static Obs)) };
+    let mut code: i64 = 0;
+    unsafe { (obs.calldata_get_data)(call, c"code".as_ptr(), (&raw mut code).cast(), 8) };
+    let _ = tx.send(Signal::Stopped(code as c_int));
+}
+
+struct Failure(Stopped, String);
+
+fn failed(text: impl Into<String>) -> Failure {
+    Failure(Stopped::Failed, text.into())
+}
+
+/// Run a share until it ends. OBS can't be started twice in a process, so neither can this.
+pub fn run(root: &Path, start: Start, commands: Receiver<Command>, say: impl Fn(&Event)) {
+    *obs::SECRET.lock().unwrap() = start.token.clone();
+    let (reason, text) = match share(root, &start, commands, &say) {
+        Ok(reason) => (reason, String::new()),
+        Err(Failure(reason, text)) => (reason, text),
+    };
+    let text = if start.token.is_empty() { text } else { text.replace(&start.token, "[token]") };
+    say(&Event::Stopped { reason, text });
+}
+
+fn share(root: &Path, start: &Start, commands: Receiver<Command>, say: &impl Fn(&Event)) -> Result<Stopped, Failure> {
+    let size = sources::size(&start.source).ok_or(Failure(Stopped::SourceClosed, "That isn't there any more.".into()))?;
+    let layout = Layout::new(root);
+    let obs = obs::open(&layout).map_err(failed)?;
+    let fps = start.fps.clamp(5, 60);
+    let kbps = start.kbps.clamp(300, 50_000);
+    let (width, height) = fit(size, start.height.clamp(240, 1440));
+    unsafe {
+        // Nowhere to keep settings, by a name no folder can have. A plugin that finds a place
+        // to keep some asks OBS's website for updates to it, and nobody asked for that.
+        if !(obs.obs_startup)(c"en-US".as_ptr(), c"<>|?*".as_ptr(), null_mut()) {
+            return Err(failed("OBS would not start."));
+        }
+        // OBS would otherwise watch the keyboard for its hotkeys. There are none here.
+        (obs.obs_hotkey_enable_background_press)(false);
+        (obs.obs_add_data_path)(c(&format!("{}/", obs::slashes(&layout.data))).as_ptr());
+        let graphics = c(&obs::slashes(&layout.graphics));
+        let mut video = obs::VideoInfo {
+            graphics_module: graphics.as_ptr(), fps_num: fps, fps_den: 1, base_width: width, base_height: height,
+            output_width: width, output_height: height, output_format: obs::FORMAT_NV12, adapter: sources::adapter(&start.source),
+            gpu_conversion: true, colorspace: obs::COLORSPACE_709, range: obs::RANGE_PARTIAL, scale_type: obs::SCALE_BICUBIC,
+        };
+        if !(obs.obs_reset_audio)(&obs::AudioInfo { samples_per_sec: 48_000, speakers: 2 }) {
+            return Err(failed("OBS could not set up sound."));
+        }
+        let code = (obs.obs_reset_video)(&mut video);
+        if code != 0 {
+            return Err(failed(format!("OBS could not use the graphics card (code {code}).")));
+        }
+    }
+    let loaded = obs.load_modules(&layout, MODULES);
+    for (name, ok) in MODULES.iter().zip(&loaded) {
+        if !ok {
+            say(&Event::Log { text: format!("{name} is not available") });
+        }
+    }
+
+    let scene = Scene::new(obs, (width, height));
+    let picture = sources::picture(obs, start).ok_or_else(|| failed("OBS can't capture that."))?;
+    scene.add(picture, true);
+    let mut sounds = Sounds::new(&scene, start);
+    sounds.look();
+
+    let there = obs.encoders();
+    let mut last = failed("There is no way to encode video on this PC.");
+    for (id, name) in ENCODERS.iter().filter(|(id, _)| there.iter().any(|t| t == id)) {
+        say(&Event::Starting { encoder: (*name).into() });
+        match Sending::new(obs, start, id, kbps, fps) {
+            Ok(sending) => {
+                let live = Event::Live { width, height, fps, encoder: (*name).into() };
+                match sending.run(start, &commands, &mut sounds, say, live) {
+                    // The encoder didn't work: a card can list one it can't run now.
+                    Err(Failure(Stopped::Failed, text)) => {
+                        say(&Event::Log { text: format!("{name}: {text}") });
+                        last = failed(text);
+                    }
+                    other => return other,
+                }
+            }
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+struct Scene {
+    obs: &'static Obs,
+    scene: P,
+    size: (u32, u32),
+}
+
+impl Scene {
+    fn new(obs: &'static Obs, size: (u32, u32)) -> Scene {
+        unsafe {
+            let scene = (obs.obs_scene_create)(c"share".as_ptr());
+            (obs.obs_set_output_source)(0, (obs.obs_scene_get_source)(scene));
+            Scene { obs, scene, size }
+        }
+    }
+
+    /// Puts it in, and hands our hold on it over to the scene.
+    fn add(&self, source: P, picture: bool) -> P {
+        unsafe {
+            let item = (self.obs.obs_scene_add)(self.scene, source);
+            if picture {
+                // Kept whole and in shape as a window changes size, with black beside it.
+                (self.obs.obs_sceneitem_set_bounds_type)(item, 2);
+                (self.obs.obs_sceneitem_set_bounds)(item, &obs::Vec2 { x: self.size.0 as f32, y: self.size.1 as f32 });
+            }
+            (self.obs.obs_source_release)(source);
+            item
+        }
+    }
+}
+
+/// The programs whose sound goes along, kept up to date as they come and go.
+struct Sounds<'a> {
+    scene: &'a Scene,
+    start: &'a Start,
+    items: HashMap<u32, P>,
+    looked: Instant,
+}
+
+impl<'a> Sounds<'a> {
+    fn new(scene: &'a Scene, start: &'a Start) -> Sounds<'a> {
+        Sounds { scene, start, items: HashMap::new(), looked: Instant::now() }
+    }
+
+    fn look(&mut self) {
+        self.looked = Instant::now();
+        let wanted = sources::programs(self.start);
+        self.items.retain(|pid, item| {
+            let stay = wanted.contains(pid);
+            if !stay {
+                unsafe { (self.scene.obs.obs_sceneitem_remove)(*item) };
+            }
+            stay
+        });
+        for pid in wanted {
+            if !self.items.contains_key(&pid) && let Some(source) = sources::sound(self.scene.obs, pid, self.start) {
+                self.items.insert(pid, self.scene.add(source, false));
+            }
+        }
+    }
+}
+
+struct Sending {
+    obs: &'static Obs,
+    id: String,
+    fps: u32,
+    video: P,
+    audio: P,
+    service: P,
+    output: P,
+    signals: Receiver<Signal>,
+    // OBS calls into this from threads of its own, until the output is gone.
+    _hold: Box<(Sender<Signal>, &'static Obs)>,
+}
+
+impl Sending {
+    fn new(obs: &'static Obs, start: &Start, id: &str, kbps: u32, fps: u32) -> Result<Sending, Failure> {
+        let (tx, signals) = channel();
+        let hold = Box::new((tx, obs));
+        unsafe {
+            let settings = encoder_settings(obs, id, kbps, fps);
+            let video = (obs.obs_video_encoder_create)(c(id).as_ptr(), c"video".as_ptr(), settings.ptr(), null_mut());
+            let settings = Data::new(obs).int("bitrate", 128);
+            let audio = (obs.obs_audio_encoder_create)(c"ffmpeg_opus".as_ptr(), c"sound".as_ptr(), settings.ptr(), 0, null_mut());
+            let settings = Data::new(obs).str("server", &start.url).str("bearer_token", &start.token);
+            let service = (obs.obs_service_create)(c"whip_custom".as_ptr(), c"room".as_ptr(), settings.ptr(), null_mut());
+            let output = (obs.obs_output_create)(c"whip_output".as_ptr(), c"share".as_ptr(), null_mut(), null_mut());
+            let sending = Sending { obs, id: id.into(), fps, video, audio, service, output, signals, _hold: hold };
+            if [video, audio, service, output].iter().any(|p| p.is_null()) {
+                return Err(failed("Part of OBS is missing."));
+            }
+            (obs.obs_encoder_set_video)(video, (obs.obs_get_video)());
+            (obs.obs_encoder_set_audio)(audio, (obs.obs_get_audio)());
+            (obs.obs_output_set_video_encoder)(output, video);
+            (obs.obs_output_set_audio_encoder)(output, audio, 0);
+            (obs.obs_output_set_service)(output, service);
+            // The token lets one share start, soon: the app asks for another to try again.
+            (obs.obs_output_set_reconnect_settings)(output, 0, 0);
+            let handler = (obs.obs_output_get_signal_handler)(output);
+            let data = (&raw const *sending._hold).cast_mut().cast();
+            (obs.signal_handler_connect)(handler, c"start".as_ptr(), on_start, data);
+            (obs.signal_handler_connect)(handler, c"stop".as_ptr(), on_stop, data);
+            Ok(sending)
+        }
+    }
+
+    fn run(&self, start: &Start, commands: &Receiver<Command>, sounds: &mut Sounds, say: &impl Fn(&Event), live: Event) -> Result<Stopped, Failure> {
+        let obs = self.obs;
+        if !unsafe { (obs.obs_output_start)(self.output) } {
+            let why = obs::text(unsafe { (obs.obs_output_get_last_error)(self.output) });
+            return Err(failed(if why.is_empty() { "The encoder would not start.".into() } else { why }));
+        }
+        let begun = Instant::now();
+        let mut is_live = false;
+        let (mut counted, mut bytes) = (Instant::now(), 0);
+        loop {
+            // Checked often: a second after its window closes, OBS looks for another like it,
+            // and what someone picked is never swapped for something they didn't.
+            if !sources::still_there(&start.source) {
+                self.stop();
+                return Ok(Stopped::SourceClosed);
+            }
+            match commands.recv_timeout(Duration::from_millis(50)) {
+                Ok(Command::Stop) | Err(RecvTimeoutError::Disconnected) => {
+                    self.stop();
+                    return Ok(Stopped::Asked);
+                }
+                Ok(Command::Bitrate(kbps)) => {
+                    let settings = encoder_settings(obs, &self.id, kbps.clamp(300, 50_000), self.fps);
+                    unsafe { (obs.obs_encoder_update)(self.video, settings.ptr()) };
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            while let Ok(signal) = self.signals.try_recv() {
+                match signal {
+                    Signal::Started => {
+                        is_live = true;
+                        (counted, bytes) = (Instant::now(), 0);
+                        say(&live);
+                    }
+                    Signal::Stopped(code) => {
+                        let why = obs::text(unsafe { (obs.obs_output_get_last_error)(self.output) });
+                        return match (code, is_live) {
+                            (0, _) => Ok(Stopped::Asked),
+                            (-8, _) => Err(failed(if why.is_empty() { "The encoder stopped.".into() } else { why })),
+                            (_, true) => Err(Failure(Stopped::Disconnected, why)),
+                            (_, false) => Err(Failure(Stopped::CouldNotConnect, why)),
+                        };
+                    }
+                }
+            }
+            if !is_live && begun.elapsed() > Duration::from_secs(20) {
+                self.stop();
+                return Err(Failure(Stopped::CouldNotConnect, "The server didn't answer in time.".into()));
+            }
+            sources::tick(obs, start);
+            if sounds.looked.elapsed() >= Duration::from_secs(2) {
+                sounds.look();
+            }
+            if is_live && counted.elapsed() >= Duration::from_secs(1) {
+                let (total, frames, dropped) = unsafe {
+                    ((obs.obs_output_get_total_bytes)(self.output), (obs.obs_output_get_total_frames)(self.output),
+                     (obs.obs_output_get_frames_dropped)(self.output))
+                };
+                let kbps = (total.saturating_sub(bytes) as f64 * 8.0 / 1000.0 / counted.elapsed().as_secs_f64()) as u32;
+                (counted, bytes) = (Instant::now(), total);
+                say(&Event::Stats { kbps, frames: frames.max(0) as u32, dropped: dropped.max(0) as u32 });
+            }
+        }
+    }
+
+    /// Nothing is sent once this returns, whether or not the server was told.
+    fn stop(&self) {
+        unsafe {
+            (self.obs.obs_set_output_source)(0, null_mut());
+            (self.obs.obs_output_stop)(self.output);
+            let until = Instant::now() + Duration::from_secs(2);
+            while (self.obs.obs_output_active)(self.output) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if (self.obs.obs_output_active)(self.output) {
+                (self.obs.obs_output_force_stop)(self.output);
+            }
+        }
+    }
+}
+
+impl Drop for Sending {
+    fn drop(&mut self) {
+        unsafe {
+            (self.obs.obs_output_release)(self.output);
+            (self.obs.obs_service_release)(self.service);
+            (self.obs.obs_encoder_release)(self.video);
+            (self.obs.obs_encoder_release)(self.audio);
+        }
+    }
+}
