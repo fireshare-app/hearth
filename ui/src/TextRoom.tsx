@@ -5,10 +5,10 @@ import { Said } from './LinkCards'
 import { ClipPicker, MediaCard } from './MediaCard'
 import { MessageMenu, type MenuAt } from './MessageMenu'
 import { PinsButton, useShown, type Shown } from './Pins'
-import { PostFiles } from './PostFiles'
+import { PostFiles, Waiting } from './PostFiles'
 import { EmojiPicker, Reactions, react } from './Reactions'
 import { RoomDialog } from './Sidebar'
-import { addFiles, can, complain, go, has, isUnread, loadOlder, loadTalk, markRead, note, pasted, postRecording, sendMessage, tell, useLive } from './store'
+import { addFiles, addRecording, attach, can, complain, dropUpload, go, has, isUnread, loadOlder, loadTalk, markRead, pasted, sendWritten, tell, useLive, useStore, write, writingIn } from './store'
 import type { Attached, Message, Person } from './types'
 import { Avatar, Button, clock, Confirm, cx, Empty, IconButton, Loading, Modal, nameColorOf, Select } from './ui'
 import { goWatch } from './voice'
@@ -217,12 +217,15 @@ export function MessageList({ server, room, onReply, small, shown }: { server: s
 
 export function Composer({ server, room, name, reply, onReplied }: { server: string; room: number; name: string; reply?: Message | null; onReplied?: () => void }) {
   const live = useLive(server)
-  const [text, setText] = useState('')
-  const [clip, setClip] = useState<Attached | null>(null)
+  const { text, media } = useStore((s) => writingIn(s, server, room))
+  const files = useStore((s) => s.sending).filter((s) => s.state === 'added' && s.server === server && s.postTo === room)
   const [picking, setPicking] = useState(false)
   const typed = useRef(0)
   const box = useRef<HTMLTextAreaElement>(null)
   useEffect(() => { if (reply) box.current?.focus() }, [reply])
+  // Something was put with it: what there is to say about that comes next.
+  const count = media.length + files.length
+  useEffect(() => { if (count) box.current?.focus() }, [count])
   const held = live.me?.restriction
   useEffect(() => {
     if (held) return
@@ -238,19 +241,11 @@ export function Composer({ server, room, name, reply, onReplied }: { server: str
     window.addEventListener('paste', paste)
     return () => window.removeEventListener('paste', paste)
   }, [server, room, !held])
-  const send = async () => {
-    const words = text.trim()
-    if (!words && !clip) return
-    setText('')
-    setClip(null)
+  const empty = !text.trim() && !count
+  const send = () => {
+    if (empty) return
+    void sendWritten(server, room, reply?.id)
     onReplied?.()
-    const error = await sendMessage(server, room, words, { reply_to: reply?.id, media: clip ?? undefined })
-    if (error) {
-      note(error, true)
-      // Back where it was, unless something new is being written.
-      setText((now) => now || words)
-      setClip((now) => now ?? clip)
-    }
   }
   if (held) return <div className="composer held">{held.kind === 'ban' ? 'You\'re banned from chat here.' : 'You\'re timed out, and can read but not write.'}</div>
   const upload = () => { setPicking(false); host.pickFiles().then((f) => addFiles(server, f, room), complain) }
@@ -259,21 +254,27 @@ export function Composer({ server, room, name, reply, onReplied }: { server: str
     <PostFiles server={server} room={room} name={name} />
     <div className="composer">
       {reply && <p className="replying"><Icon name="reply" size={14} />Replying to <b>{reply.name}</b><IconButton icon="close" size={14} label="Don't reply" onClick={onReplied} /></p>}
-      {clip && <div className="with"><MediaCard server={server} media={clip} compact /><IconButton icon="close" label="Take off" onClick={() => setClip(null)} /></div>}
+      {count > 0 && (
+        <ul className="with">
+          {media.map((m) => <li key={`${m.type}/${m.id}`}><MediaCard server={server} media={m} compact /><IconButton icon="close" label="Take off" onClick={() => write(server, room, (now) => ({ media: now.media.filter((x) => x !== m) }))} /></li>)}
+          {files.map((s) => <li key={s.key}><Waiting s={s} /><IconButton icon="close" label={`Take off ${s.details.title || s.name}`} onClick={() => dropUpload(s.key)} /></li>)}
+        </ul>
+      )}
       <div className="write">
-        <IconButton icon="plus" label="Post a clip" onClick={() => setPicking(true)} />
+        <IconButton icon="plus" label="Add a clip or image" onClick={() => setPicking(true)} />
         <textarea ref={box} rows={1} aria-label={`Message ${name}`} placeholder={`Message ${name}`} maxLength={2000} value={text}
           onChange={(e) => {
-            setText(e.target.value)
+            const text = e.target.value
+            write(server, room, () => ({ text }))
             if (Date.now() - typed.current > 3000) { typed.current = Date.now(); void tell(server, { type: 'typing', room }) }
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() }
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() }
             if (e.key === 'Escape') onReplied?.()
           }} />
-        <IconButton icon="send" label="Send" className="go" disabled={(!text.trim() && !clip) || live.status !== 'online'} onClick={() => void send()} />
+        <IconButton icon="send" label="Send" className="go" disabled={empty || live.status !== 'online'} onClick={send} />
       </div>
-      {picking && <ClipPicker server={server} name={name} onUpload={can(live.me, 'upload') ? upload : undefined} onRecording={can(live.me, 'upload') ? (r) => { setPicking(false); void postRecording(server, room, r.id, r.title) } : undefined} onClose={() => setPicking(false)} onPick={(m) => { setClip(m); setPicking(false); box.current?.focus() }} />}
+      {picking && <ClipPicker server={server} name={name} onUpload={can(live.me, 'upload') ? upload : undefined} onRecording={can(live.me, 'upload') ? (r) => { setPicking(false); void addRecording(server, room, r.id, r.title) } : undefined} onClose={() => setPicking(false)} onPick={(m) => { attach(server, room, m); setPicking(false); box.current?.focus() }} />}
     </div>
     </>
   )

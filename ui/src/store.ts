@@ -43,9 +43,17 @@ export type Sending = {
   recording?: number
   /** Dropped in the room it is posted to, and seen to there. */
   inRoom: boolean
-  state: 'draft' | 'waiting' | 'going' | 'done' | 'failed'
+  /** What was written with it, and the message it answers. */
+  text?: string; reply_to?: number
+  /** The file sent just before it, which is posted first. */
+  after?: number
+  /** `added`: with the message being written in its room, and sent when that is. */
+  state: 'draft' | 'added' | 'waiting' | 'going' | 'done' | 'failed'
   sent: number; began: number; error?: string
 }
+
+/** A message that isn't sent yet. Files of this PC that go with it are in `sending`. */
+export type Writing = { text: string; media: Attached[] }
 
 export type Settings = {
   /** The one game capture goes by, and that the app opens with. */
@@ -83,6 +91,8 @@ export type State = {
   adding: { text: string; again?: Server; key?: number } | null
   live: Record<string, Live>
   sending: Sending[]
+  /** What is being written in each room, by `server/room`. */
+  writing: Record<string, Writing>
   settings: Settings
   /** What is open over the app, and whether it is to fill the screen. */
   viewing: { server: string; media: Attached; full: boolean } | null
@@ -90,7 +100,7 @@ export type State = {
 }
 
 let state: State = {
-  started: false, servers: [], server: null, page: { at: 'home' }, capture: null, prefs: null, from: null, adding: null, live: {}, sending: [], settings: {}, viewing: null, note: null,
+  started: false, servers: [], server: null, page: { at: 'home' }, capture: null, prefs: null, from: null, adding: null, live: {}, sending: [], writing: {}, settings: {}, viewing: null, note: null,
 }
 const watchers = new Set<() => void>()
 
@@ -200,7 +210,11 @@ export async function leaveServer(id: string) {
   forgetKept(id)
   const servers = state.servers.filter((s) => s.id !== id)
   const { [id]: _, ...live } = state.live
-  set({ servers, live, server: firstOf(servers, state.settings), page: { at: 'home' }, from: null })
+  set({
+    servers, live, server: firstOf(servers, state.settings), page: { at: 'home' }, from: null,
+    sending: state.sending.filter((s) => s.server !== id || s.state !== 'added'),
+    writing: Object.fromEntries(Object.entries(state.writing).filter(([at]) => !at.startsWith(`${id}/`))),
+  })
   if (!told) note('The server couldn\'t be told. Remove this device in its account settings when it\'s back.', true)
 }
 
@@ -343,6 +357,46 @@ export async function sendMessage(server: string, room: number, text: string, ex
   return answer
 }
 
+const EMPTY: Writing = { text: '', media: [] }
+export const writingIn = (s: State, server: string, room: number) => s.writing[`${server}/${room}`] ?? EMPTY
+export function write(server: string, room: number, how: (now: Writing) => Partial<Writing>) {
+  const now = writingIn(state, server, room)
+  set({ writing: { ...state.writing, [`${server}/${room}`]: { ...now, ...how(now) } } })
+}
+/** Puts something of the library with what is being written in a room. */
+export const attach = (server: string, room: number, m: Attached) =>
+  write(server, room, ({ media }) => ({ media: media.some((x) => x.type === m.type && x.id === m.id) ? media : [...media, m] }))
+
+const waitsIn = (server: string, room: number) => (s: Sending) => s.state === 'added' && s.server === server && s.postTo === room
+
+/** Sends what is written in a room, with all that was put with it. A message holds one clip or
+ *  picture: the words go with the first, and the others follow in messages of their own. */
+export async function sendWritten(server: string, room: number, reply_to?: number) {
+  const { text, media } = writingIn(state, server, room)
+  const words = text.trim()
+  const files = state.sending.some(waitsIn(server, room))
+  if (!words && !media.length && !files) return
+  write(server, room, () => EMPTY)
+  if (!media.length && files) return sendFiles(server, room, words, reply_to)
+  const all = media.length ? media : [undefined]
+  for (const [i, one] of all.entries()) {
+    const error = await sendMessage(server, room, i ? '' : words, { reply_to: i ? undefined : reply_to, media: one })
+    if (error) {
+      note(error, true)
+      // Back where it was, unless something new is being written.
+      return write(server, room, (now) => ({ text: now.text || (i ? '' : text), media: [...media.slice(i), ...now.media] }))
+    }
+  }
+  if (files) await sendFiles(server, room)
+}
+
+async function sendFiles(server: string, room: number, text?: string, reply_to?: number) {
+  const keys = state.sending.filter(waitsIn(server, room)).map((s) => s.key)
+  // All at once, so that none can be sent a second time.
+  set({ sending: state.sending.map((s) => (keys.includes(s.key) ? { ...s, state: 'waiting', ...(s.key === keys[0] ? { text, reply_to } : { after: keys[keys.indexOf(s.key) - 1] }) } : s)) })
+  for (const key of keys) await startUpload(key)
+}
+
 export function markRead(server: string, room: number) {
   const l = liveOf(state, server)
   const newest = l.newest[room] ?? 0
@@ -383,16 +437,13 @@ export function addFiles(server: string, files: Picked[], room: number | null = 
   }))
   set({ sending: [...state.sending, ...added], ...(room === null && { page: { at: 'upload' }, from: null }) })
 }
-/** Sends one of this PC's clips to a server and posts it there, without asking anything more. */
-export async function postRecording(server: string, room: number, id: number, title: string) {
+/** Puts one of this PC's clips with what is being written in a room, without asking anything more. */
+export async function addRecording(server: string, room: number, id: number, title: string) {
   if (!mayUpload(server)) return
   try {
     const last = sendKey
     addFiles(server, (await call<Picked[]>('upload_recording', { id })).map((f) => ({ ...f, title })), room)
-    for (const s of state.sending.filter((x) => x.key > last && x.server === server)) {
-      changeSending(s.key, { recording: id })
-      void startUpload(s.key)
-    }
+    for (const s of state.sending.filter((x) => x.key > last && x.server === server)) changeSending(s.key, { recording: id, state: 'added' })
   } catch (e) { complain(e) }
 }
 export const changeSending = (key: number, c: Partial<Sending>) => set({ sending: state.sending.map((s) => (s.key === key ? { ...s, ...c } : s)) })
@@ -419,6 +470,8 @@ export function dropUpload(key: number) {
   const s = state.sending.find((x) => x.key === key)
   if (s?.id != null && (s.state === 'waiting' || s.state === 'going')) void call('upload_stop', { id: s.id })
   set({ sending: state.sending.filter((x) => x.key !== key) })
+  // What was written with it isn't lost with it.
+  if (s?.text && s.postTo) write(s.server, s.postTo, (now) => ({ text: now.text || s.text }))
 }
 function postExisting(s: Sending, id: string) {
   changeSending(s.key, { state: 'done', sent: s.size })
@@ -487,7 +540,9 @@ async function post(key: number, id: string, there = false) {
   posted.add(`${s.server}/${id}`)
   // Its picture is made a little after it: without one, everyone in the room would see a gap.
   for (let i = 0; !there && i < 15 && !(await hasPicture(s, id)); i++) await wait(2000)
-  const error = await sendMessage(s.server, s.postTo, '', { media: { type: s.kind!, id } })
+  // One that went wrong isn't waited for.
+  while (s.after && state.sending.some((x) => x.key === s.after && !x.error)) await wait(300)
+  const error = await sendMessage(s.server, s.postTo, s.text ?? '', { reply_to: s.reply_to, media: { type: s.kind!, id } })
   if (error) return notPosted(key, error)
   if (s.inRoom) set({ sending: state.sending.filter((x) => x.key !== key) })
 }

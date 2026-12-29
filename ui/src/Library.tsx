@@ -2,9 +2,9 @@ import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { failure, host, media, thumb } from './bridge'
 import { Icon } from './icons'
 import { Picture, picturesOf } from './Picture'
-import { ask, back, can, complain, go, note, sendMessage, useLive, useStore } from './store'
+import { ask, attach, back, can, complain, go, note, useLive, useStore } from './store'
 import type { Game, Image, Tag, Uploader, Video } from './types'
-import { Avatar, Button, Confirm, cx, day, duration, Empty, Field, IconButton, Loading, Modal, pathOf, Select, Tabs, TextField, useLoad, useStretch } from './ui'
+import { Avatar, Button, Confirm, ContextMenu, cx, day, duration, Empty, Field, IconButton, Loading, pathOf, Select, Tabs, TextField, useLoad, useStretch } from './ui'
 import { Words } from './TextRoom'
 
 const GameIcon = ({ server, game, size = 34 }: { server: string; game?: Game | null; size?: number }) =>
@@ -145,30 +145,6 @@ export function GamePicker({ games, value, onChange, disabled, hint }: { hint?: 
   )
 }
 
-function PostTo({ server, kind, id, onClose }: { server: string; kind: 'video' | 'image'; id: string; onClose: () => void }) {
-  const rooms = useLive(server).rooms.filter((r) => r.kind === 'text')
-  const [room, setRoom] = useState(rooms[0]?.id ?? 0)
-  const [text, setText] = useState('')
-  const [busy, setBusy] = useState(false)
-  const post = async () => {
-    setBusy(true)
-    const error = await sendMessage(server, room, text.trim(), { media: { type: kind, id } })
-    setBusy(false)
-    if (error) return note(error, true)
-    note('Posted.')
-    onClose()
-  }
-  return (
-    <Modal title="Post to a room" onClose={onClose}>
-      <form className="stack" onSubmit={(e) => { e.preventDefault(); void post() }}>
-        <Field label="Room">{(i) => <Select id={i} value={room} onChange={setRoom} options={rooms.map((r) => ({ value: r.id, name: `#${r.name}` }))} />}</Field>
-        <TextField label="Say something with it" data-first maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} />
-        <footer><Button look="main" type="submit" busy={busy} disabled={!room}>Post</Button></footer>
-      </form>
-    </Modal>
-  )
-}
-
 type Item = { kind: 'video' | 'image'; id: string; title: string; description: string; hidden: boolean; tags: Tag[]; game: number | null; uploader: Uploader }
 
 /** The details beside a video or picture, which whoever may change them can. */
@@ -228,13 +204,24 @@ function Details({ server, item, mayEdit, mayDelete, onSaved }: { server: string
 function Actions({ server, kind, id }: { server: string; kind: 'video' | 'image'; id: string }) {
   const live = useLive(server)
   const origin = useStore((s) => s.servers.find((x) => x.id === server)?.origin)
-  const [posting, setPosting] = useState(false)
+  const [choosing, setChoosing] = useState<{ x: number; y: number } | null>(null)
+  const rooms = live.rooms.filter((r) => r.kind === 'text')
+  // It waits there with what is being written, to be sent with that.
+  const post = (room: number) => { attach(server, room, { type: kind, id }); go({ at: 'text', room }) }
   const copy = () => navigator.clipboard.writeText(`${origin}/${kind === 'video' ? 'w' : 'i'}/${id}`).then(() => note('Link copied.'), () => note('The link couldn\'t be copied.', true))
   return (
     <>
-      {live.status === 'online' && live.rooms.some((r) => r.kind === 'text') && <Button icon="hash" className="shrinks" title="Post to a room" onClick={() => setPosting(true)}><span>Post to a room</span></Button>}
+      {live.status === 'online' && !live.me?.restriction && rooms.length > 0 && <Button icon="hash" className="shrinks" title="Post to a room" aria-haspopup={rooms.length > 1 ? 'menu' : undefined} onClick={(e) => {
+        if (rooms.length === 1) return post(rooms[0].id)
+        const { left, bottom } = e.currentTarget.getBoundingClientRect()
+        setChoosing({ x: left, y: bottom + 4 })
+      }}><span>Post to a room</span></Button>}
       <Button icon="link" className="shrinks" title="Copy link" onClick={copy}><span>Copy link</span></Button>
-      {posting && <PostTo server={server} kind={kind} id={id} onClose={() => setPosting(false)} />}
+      {choosing && (
+        <ContextMenu at={choosing} label="Post to a room" className="rooms-menu" onClose={() => setChoosing(null)}>
+          {rooms.map((r) => <button key={r.id} type="button" role="menuitem" onClick={() => post(r.id)}><Icon name="hash" size={17} /><span>{r.name}</span></button>)}
+        </ContextMenu>
+      )}
     </>
   )
 }
