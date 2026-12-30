@@ -225,6 +225,9 @@ The older plan had us write all four, and relied on a LiveKit feature still mark
   borderless mode. The code for game capture isn't even downloaded.
 - **Sharing a whole screen shows everything on it**, notifications too. The picker says so, and the app's own "You're sharing" bar is
   kept out of the picture.
+- **A share from a screen in HDR** is sent in normal colours. Turning all of an HDR picture into those makes white grey, so it's only
+  done while there is something in it that is HDR, as in a recording. A window stays that way once it has shown some, and a screen goes
+  back 20 seconds after another program came in front of the one that did. A game in HDR is too bright until its first highlight.
 - **Sharing a whole screen could echo.** OBS can capture one app's sound or everything, but not "everything except Hearth", so friends
   would hear themselves. Instead, the app adds each program that's making sound, one by one, and leaves itself out.
 - **OBS doesn't adjust to a poor connection over WHIP.** Lowering the bitrate by itself is still to do. Until then, pick a lower quality.

@@ -13,6 +13,9 @@ const HALF_FLOATS: i32 = 9;
 /// Where 1 is 80 nits, and more is brighter than that.
 const SCRGB: i32 = 3;
 
+/// How much of a picture has to be HDR for it to be: a stray pixel doesn't count.
+pub const HDR_LEAST: f32 = 1.0 / 5000.0;
+
 /// Its pixels, in rows of BGRA, each `row` bytes. Half floats of RGBA when it's of a `Glance`.
 #[derive(Clone)]
 pub struct Picture {
@@ -33,9 +36,14 @@ impl Picture {
     /// Whether something in it only exists in HDR: brighter than plain white, which is this many
     /// nits, or of a colour that normal ones can't be mixed to. A stray pixel doesn't count.
     pub fn is_hdr(&self, white: f32) -> bool {
+        self.beyond(white) > HDR_LEAST
+    }
+
+    /// How much of it that is, from 0 to 1.
+    pub fn beyond(&self, white: f32) -> f32 {
         let most = white / 80.0 * 1.05;
         let beyond = |p: &[u8]| p[..6].as_chunks::<2>().0.iter().map(|b| half(*b)).any(|v| v > most || v < -0.02);
-        self.pixels.chunks(self.row).flat_map(|r| r[..self.width as usize * 8].chunks(8)).filter(|p| beyond(p)).count() > (self.width * self.height / 5000) as usize
+        self.pixels.chunks(self.row).flat_map(|r| r[..self.width as usize * 8].chunks(8)).filter(|p| beyond(p)).count() as f32 / (self.width * self.height).max(1) as f32
     }
 
     /// As an address an <img> takes.
