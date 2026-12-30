@@ -80,9 +80,6 @@ There is no central Hearth account, and the app is free. Your friends join with 
 
 ### Private messages
 
-<!-- PRIVATE MESSAGES: when they ship, remove "In development" here, and in "Why Hearth", "When something else fits better" and "Privacy and security". -->
-*In development.*
-
 - End-to-end encrypted messages and files that only you and the person you're writing to can read
 - The server holds each message in encrypted form until the other person's app has it, then deletes it
 - Works when you aren't online at the same time, and doesn't show either of you the other's IP address
@@ -139,7 +136,7 @@ There is no central Hearth account, and the app is free. Your friends join with 
 
 **Your data isn't shared with businesses.** Discord's [privacy policy](https://discord.com/privacy) allows it to pass information to vendors, advertising platforms and measurement partners, and other hosted apps have terms of their own. When you host Hearth's server yourself, there is no company in the middle to share anything. Hearth has no ads, no analytics and no telemetry, and there is nowhere for it to phone home to.
 
-**Private means private.** *In development.* Private messages are end-to-end encrypted, so even the person who runs the server can't read them. The server only passes them on, and keeps no copy once they've arrived. Discord [encrypts its calls this way](https://discord.com/blog/every-voice-and-video-call-on-discord-is-now-end-to-end-encrypted), but not its text messages.
+**Private means private.** Private messages are end-to-end encrypted, so even the person who runs the server can't read them. The server only passes them on, and keeps no copy once they've arrived. Discord [encrypts its calls this way](https://discord.com/blog/every-voice-and-video-call-on-discord-is-now-end-to-end-encrypted), but not its text messages.
 
 **Sharp screen sharing, without a subscription for everyone.** On a server you host, you decide how sharp shared screens may be, up to 4K at 60 fps. The limits are your hardware and your connection. On Fireshare Cloud, the plan sets the limit.
 
@@ -165,7 +162,7 @@ Hearth is made for groups of friends. Pick another app if you need:
 
 - **Large or public communities.** A voice room holds up to 25 people, and there is no server directory.
 - **Voice and chat on a phone or in a browser.** The library works in any browser, but rooms need the app.
-- **End-to-end encryption for everything.** In Hearth it's in development for private messages only. Whoever runs the server can read what's written in rooms, and voice that goes through the server isn't end-to-end encrypted either. Discord has it for calls, and Element for both messages and calls.
+- **End-to-end encryption for everything.** In Hearth it's for private messages only. Whoever runs the server can read what's written in rooms, and voice that goes through the server isn't end-to-end encrypted either. Discord has it for calls, and Element for both messages and calls.
 
 ## Installation
 
@@ -306,7 +303,7 @@ A direct connection spares the server's upload and uses the sharer's instead, bu
 - **Few outside connections, and none carry your messages, clips or account.** The app gets updates and its capture components from GitHub. For direct connections it asks a STUN server, Cloudflare's unless the server's owner picks another, for your public address. As with any connection, those services see your IP address. A link that someone posts gets a preview from the site it leads to, so that site sees it too. You can turn that off under **App settings**, **Link previews**.
 - **Encrypted connections.** The app requires HTTPS for every server outside your own network. Voice and shared screens are always encrypted on the way.
 - **IP addresses stay private through the server.** With voice and shared screens on the [`server` route](#how-it-works), other members can't see your IP address through them. Only the server's owner can. Link previews are the exception: someone who runs a website and posts a link to it can see which addresses asked for its preview.
-- **Private messages are for two people.** *In development.* They are encrypted on your PC and decrypted on the other person's, and the server never has the key. Its owner can still see who writes to whom and when, but not what. The history stays on your PC, so it can't be recovered if you lose it.
+- **Private messages are for two people.** They are encrypted on your PC and decrypted on the other person's, and the server never has the key. Its owner can still see who writes to whom and when, but not what. The history stays on your PC, so it can't be recovered if you lose it.
 - **The owner can read room messages.** They are stored on the server without end-to-end encryption, so join servers run by people you trust. On Fireshare Cloud, our staff could read them too, but only in the cases in the [Privacy Policy](https://fireshare.net/privacy#staff-access).
 - **Servers are treated as untrusted.** A server can't start a share, open your microphone or see your sign-in for another server.
 - **Checked downloads.** Every OBS and FFmpeg file is checked against a hash built into the app, and updates must be signed with the project's key.
