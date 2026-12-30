@@ -11,6 +11,6 @@ export default defineConfig({
     target: 'chrome120',
     assetsInlineLimit: 0,
     modulePreload: { polyfill: false },
-    rollupOptions: { input: ['index.html', 'bar.html', 'popout.html'] },
+    rollupOptions: { input: ['index.html', 'bar.html', 'popout.html', 'note.html'] },
   },
 })

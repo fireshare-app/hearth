@@ -18,7 +18,8 @@ const MOST: usize = 48 * 1024 * 1024;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Info {
     pub name: String,
-    pub rooms: bool,
+    /// "on", or "unset" where its owner hasn't turned rooms on. One that is "off" is an error.
+    pub hearth: String,
     pub voice: bool,
     #[serde(default)]
     pub account_requests: bool,
@@ -104,6 +105,9 @@ impl Api {
             return Err(Error::new("old_app", "This server is newer than the app. Update the app to use it."));
         }
         let mut info: Info = serde_json::from_value(found).map_err(|_| not())?;
+        if info.hearth == "off" {
+            return Err(Error::new("hearth_off", "Hearth is turned off on this server. Its owner can turn it on."));
+        }
         info.name = info.name.chars().filter(|c| !c.is_control()).take(80).collect();
         info.picture = info.picture.filter(|p| is_picture(p));
         Ok(info)
@@ -147,9 +151,10 @@ impl Api {
         self.call(method, path, Some(token), query, body).await
     }
 
-    /// Leave to send a screen into a room: the sharing program's token, which stays here.
+    /// Leave to send a screen into a room: which way it goes, and the token for sending it over
+    /// the server, which stays here.
     pub async fn share(&self, token: &str, room: u64) -> Result<Value> {
-        self.call(Method::POST, &format!("/api/rooms/{room}/share"), Some(token), &[], None).await
+        self.call(Method::POST, &format!("/api/rooms/{room}/share"), Some(token), &[], Some(&json!({"direct": true}))).await
     }
 }
 
@@ -248,7 +253,7 @@ mod tests {
             assert!(may_ask(&Method::POST, path), "{path}");
         }
         for path in ["/api/app/login", "/api/app/login/mfa", "/api/app/logout", "/api/app/invite/accept", "/api/rooms/2/share", "/api/rooms/2/share/",
-                     "/api//app/login", "/api/app/log%69n", "/login", "/_rooms/", "/_voice/rtc"] {
+                     "/api//app/login", "/api/app/log%69n", "/login", "/_hearth/", "/_voice/rtc"] {
             assert!(!may_ask(&Method::POST, path), "{path}");
         }
     }

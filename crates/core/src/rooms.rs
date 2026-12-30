@@ -42,7 +42,7 @@ enum Ended {
 
 /// Only what the interface has a use for sending goes to the server.
 fn may_send(v: &Value) -> bool {
-    matches!(v["type"].as_str(), Some("send" | "edit" | "delete" | "react" | "pin" | "read" | "typing" | "status" | "mod"))
+    matches!(v["type"].as_str(), Some("send" | "edit" | "delete" | "react" | "pin" | "read" | "typing" | "status" | "idle" | "mod" | "voice" | "watch" | "signal"))
 }
 
 pub struct Rooms {
@@ -77,7 +77,12 @@ impl Rooms {
 
     /// False when it can't be sent now.
     pub fn send(&self, message: Value) -> bool {
-        may_send(&message) && self.out.try_send(message).is_ok()
+        may_send(&message) && self.say(message)
+    }
+
+    /// What the app itself has to say, not the interface.
+    pub(crate) fn say(&self, message: Value) -> bool {
+        self.out.try_send(message).is_ok()
     }
 }
 
@@ -89,7 +94,7 @@ impl Drop for Rooms {
 
 async fn once(address: &Address, token: &str, inbox: &mut mpsc::Receiver<Value>, events: &(impl Fn(Event) + Send + Sync)) -> Ended {
     let connecting = async {
-        let url = address.join_socket("/_rooms/").ok()?;
+        let url = address.join_socket("/_hearth/").ok()?;
         let host = url.host_str()?.to_string();
         let port = url.port_or_known_default()?;
         let mut request = url.as_str().into_client_request().ok()?;

@@ -3,6 +3,7 @@ import { failure } from './bridge'
 import { Icon } from './icons'
 import { dataOf, fitted, PICTURES } from './pictures'
 import { ask, can, complain, go, leaveServer, note, refresh, type SettingsTab, useLive, useStore } from './store'
+import type { Route } from './types'
 import { Button, Confirm, cx, day, Loading, Select, ServerIcon, TextField, useLoad } from './ui'
 import { useVoice } from './voice'
 
@@ -110,15 +111,16 @@ function ServerTab({ server }: { server: string }) {
   )
 }
 
-type RoomSettings = { settings: { max_people: number; share_height: number; share_fps: number; share_mbps: number; keep_messages_days: number }; max_people: number; locked: string[] }
+type Limits = { max_people: number; max_shares: number; share_size: string; share_fps: number; share_mbps: number; keep_messages_days: number }
+type HearthSettings = { settings: Limits; sizes: string[]; fps: number[]; max_people: number; voice: boolean; screen_share: boolean; locked: string[] }
 const KEEP = [{ value: 0, name: 'Forever' }, { value: 30, name: '30 days' }, { value: 90, name: '90 days' }, { value: 365, name: '1 year' }]
-const QUALITY = [[720, 30], [720, 60], [1080, 30], [1080, 60], [1440, 60]].map(([h, f]) => ({ value: `${h}/${f}`, name: `${h}p, ${f} fps` }))
+const SIZE_NAMES: Record<string, string> = { '2160p': '4K', source: 'As large as the screen' }
 
 function RoomsTab({ server }: { server: string }) {
-  const { data, error, reload, setData } = useLoad(() => ask<RoomSettings>(server, '/api/rooms/settings'), [server])
+  const { data, error, reload, setData } = useLoad(() => ask<HearthSettings>(server, '/api/hearth/settings'), [server])
   if (!data) return <Loading error={error} retry={reload} />
   const s = data.settings
-  const put = (body: Partial<RoomSettings['settings']>) => ask<RoomSettings>(server, '/api/rooms/settings', { method: 'PUT', body }).then((d) => { setData(d); note('Saved.') }, complain)
+  const put = (body: Partial<Limits>) => ask<HearthSettings>(server, '/api/hearth/settings', { method: 'PUT', body }).then((d) => { setData(d); note('Saved.') }, complain)
   const row = (title: string, hint: string, key: string, control: ReactNode) => <div className="row line-item"><span><b>{title}</b><small>{data.locked.includes(key) ? 'Set in the server\'s own configuration' : hint}</small></span>{control}</div>
   const with_ = (list: { value: number; name: string }[], now: number, name: string) => (list.some((x) => x.value === now) ? list : [...list, { value: now, name }])
   return (
@@ -126,21 +128,26 @@ function RoomsTab({ server }: { server: string }) {
       <h1>Rooms</h1>
       <p className="lead">For everyone on this server. Who may use rooms, share a screen or invite people is set with each account, on the website.</p>
       <div className="card list">
-        {row('Highest screen share quality', 'Every person watching uses this much of the server\'s upload', 'share_height', <Select label="Highest screen share quality" disabled={data.locked.includes('share_height') || data.locked.includes('share_fps')} value={`${s.share_height}/${s.share_fps}`} options={QUALITY} onChange={(q) => { const [share_height, share_fps] = q.split('/').map(Number); void put({ share_height, share_fps }) }} />)}
-        {row('Most a share may send', 'In megabits a second, for each person watching', 'share_mbps', <Select label="Most a share may send" disabled={data.locked.includes('share_mbps')} value={s.share_mbps} options={with_([4, 6, 8, 12, 20].map((n) => ({ value: n, name: `${n} Mbps` })), s.share_mbps, `${s.share_mbps} Mbps`)} onChange={(share_mbps) => void put({ share_mbps })} />)}
-        {row('People in a voice room', 'The most there can be at once', 'max_people', <Select label="People in a voice room" disabled={data.locked.includes('max_people')} value={s.max_people} options={with_([5, 10, 15, 25].map((n) => ({ value: n, name: String(n) })), s.max_people, String(s.max_people))} onChange={(max_people) => void put({ max_people })} />)}
+        {data.screen_share && <>
+          {row('Largest shared screen', 'A larger one is made smaller before it\'s sent', 'share_size', <Select label="Largest shared screen" disabled={data.locked.includes('share_size')} value={s.share_size} options={data.sizes.map((v) => ({ value: v, name: SIZE_NAMES[v] ?? v }))} onChange={(share_size) => void put({ share_size })} />)}
+          {row('Highest frame rate', 'Of a shared screen', 'share_fps', <Select label="Highest frame rate" disabled={data.locked.includes('share_fps')} value={s.share_fps} options={data.fps.map((n) => ({ value: n, name: `${n} fps` }))} onChange={(share_fps) => void put({ share_fps })} />)}
+          {row('Most a share may send', 'In megabits a second. Every person watching uses this much of the server\'s upload', 'share_mbps', <Select label="Most a share may send" disabled={data.locked.includes('share_mbps')} value={s.share_mbps} options={with_([4, 6, 8, 12, 20, 30].map((n) => ({ value: n, name: `${n} Mbps` })), s.share_mbps, `${s.share_mbps} Mbps`)} onChange={(share_mbps) => void put({ share_mbps })} />)}
+          {row('Screens shared at once', 'In every room together', 'max_shares', <Select label="Screens shared at once" disabled={data.locked.includes('max_shares')} value={s.max_shares} options={with_([0, 1, 2, 3, 5, 10].map((n) => ({ value: n, name: n ? String(n) : 'No limit' })), s.max_shares, String(s.max_shares))} onChange={(max_shares) => void put({ max_shares })} />)}
+        </>}
+        {data.voice && row('People in a voice room', 'The most there can be at once', 'max_people', <Select label="People in a voice room" disabled={data.locked.includes('max_people')} value={s.max_people} options={with_([5, 10, 15, 25].map((n) => ({ value: n, name: String(n) })), s.max_people, String(s.max_people))} onChange={(max_people) => void put({ max_people })} />)}
         {row('Keep messages for', 'Older messages are deleted for good', 'keep_messages_days', <Select label="Keep messages for" disabled={data.locked.includes('keep_messages_days')} value={s.keep_messages_days} options={with_(KEEP, s.keep_messages_days, `${s.keep_messages_days} days`)} onChange={(keep_messages_days) => void put({ keep_messages_days })} />)}
       </div>
-      <Connection server={server} />
+      {data.voice && <Connection server={server} />}
     </>
   )
 }
 
 function Connection({ server }: { server: string }) {
   const here = useStore((s) => s.servers.find((x) => x.id === server))
-  const { data, error, reload } = useLoad(() => ask<{ running: boolean; error: string | null; udp_port: number; tcp_port: number }>(server, '/api/rooms/check'), [server])
+  const { data, error, reload } = useLoad(() => ask<{ running: boolean; error: string | null; udp_port: number; tcp_port: number; routes?: { voice: Route } }>(server, '/api/hearth/check'), [server])
   const v = useVoice()
   const talking = v.server === server && v.state === 'on'
+  const direct = data?.routes?.voice === 'direct'
   const line = (state: 'good' | 'bad' | 'open', title: string, text: ReactNode) => (
     <div className={cx('row line-item', state)}><Icon name={state === 'good' ? 'check' : state === 'bad' ? 'warn' : 'info'} /><span><b>{title}</b><small>{text}</small></span></div>
   )
@@ -150,14 +157,14 @@ function Connection({ server }: { server: string }) {
       {!data ? <Loading error={error} retry={reload} /> : (
         <div className="card list">
           {here?.encrypted ? line('good', 'Encrypted sign-in and chat', 'The server is reached over HTTPS with a valid certificate.') : line('bad', 'Sign-in and chat aren\'t encrypted', 'Put the server behind HTTPS before people join from outside your network.')}
-          {data.running ? line('good', 'The voice server is running', 'It answers on that machine.') : line('bad', 'The voice server isn\'t running', data.error)}
-          {!talking ? line('open', 'Whether voice gets through', 'Join a voice room, ideally from outside the server\'s network, and look here again.')
+          {direct ? line('good', 'Voice goes straight between people\'s PCs', 'This server only introduces them to each other, and needs no ports for it.') : data.running ? line('good', 'The voice server is running', 'It answers on that machine.') : line('bad', 'The voice server isn\'t running', data.error)}
+          {direct ? talking && (v.apart.length ? line('bad', 'Not everyone can be connected to', 'Someone\'s network lets no direct connection in. Only voice over the server would reach them.') : line('good', 'Voice gets through', v.ms != null ? `Directly, ${v.ms} ms.` : 'Nobody else is in the room.')) : !talking ? line('open', 'Whether voice gets through', 'Join a voice room, ideally from outside the server\'s network, and look here again.')
             : v.over === 'udp' ? line('good', 'Voice gets through directly', `Over UDP${v.ms != null ? `, ${v.ms} ms` : ''}.`)
               : v.over === 'tcp' ? line('bad', 'Voice falls back to TCP', `It may stutter. Forward UDP port ${data.udp_port} to the server, and publish it in the compose file: "${data.udp_port}:${data.udp_port}/udp".`)
                 : line('open', 'Whether voice gets through', 'Measuring…')}
         </div>
       )}
-      <p className="hint with-icon"><Icon name="info" size={16} />Voice goes straight to this server, so people in a room can learn its public IP address, even behind Cloudflare.</p>
+      <p className="hint with-icon"><Icon name="info" size={16} />{direct ? 'People in a voice room can see each other\'s IP address.' : 'Voice goes straight to this server, so people in a room can learn its public IP address, even behind Cloudflare.'}</p>
     </>
   )
 }

@@ -1,6 +1,6 @@
 [package]
 name = "fireshare-share"
-description = "Fireshare's screen sharing: a small program of its own that runs OBS's engine"
+description = "Hearth's screen sharing: a small program of its own that runs OBS's engine"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,20 +10,24 @@ publish.workspace = true
 name = "fireshare_share"
 
 [[bin]]
-name = "fireshare-share"
+name = "hearth-share"
 path = "src/main.rs"
 
 [dependencies]
+base64 = "0.22"
+jpeg-encoder = "0.6"
 libloading = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [target.'cfg(windows)'.dependencies]
-base64 = "0.22"
 windows = { version = "0.61", features = [
   "Win32_Devices_Display",
+  "Win32_Devices_FunctionDiscovery",
   "Win32_Foundation",
   "Win32_Graphics_Dwm",
+  "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common",
   "Win32_Graphics_Gdi",
   "Win32_Media_Audio",
   "Win32_Storage_FileSystem",
@@ -35,6 +39,8 @@ windows = { version = "0.61", features = [
   "Win32_System_LibraryLoader",
   "Win32_System_Threading",
   "Win32_UI_HiDpi",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_PropertiesSystem",
   "Win32_UI_WindowsAndMessaging",
 ] }
 

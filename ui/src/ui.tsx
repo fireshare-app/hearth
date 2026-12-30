@@ -143,16 +143,42 @@ export function Confirm({ title, text, yes, onYes, onClose }: { title: string; t
 }
 
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0]).join('').toUpperCase() || '?'
+/** Behind white letters, and the same colors brighter for names, which are read on a dark page. */
 const HUES = ['#5b8def', '#c95be0', '#e0705b', '#3fae7a', '#c99a2e', '#4fb0c6', '#8f7bf0', '#d65b8f']
-export const colorOf = (id: number | string | null | undefined) => HUES[[...String(id ?? 0)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % HUES.length]
+const BRIGHT = ['#7fabff', '#df85f2', '#f78f7a', '#58d198', '#ecbb4b', '#6bcfe5', '#ab9bff', '#f380ae']
+const hueOf = (id: number | string | null | undefined) => [...String(id ?? 0)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % HUES.length
+export const colorOf = (id: number | string | null | undefined) => HUES[hueOf(id)]
+export const nameColorOf = (id: number | string | null | undefined) => BRIGHT[hueOf(id)]
 
-export function Avatar({ server, who, size = 36, dot, speaking }: { server: string; who: { name?: string; username?: string | null; avatar_url?: string | null }; size?: number; dot?: 'online' | 'away' | 'hidden' | false; speaking?: boolean }) {
+/** What someone's picture moves in when the mouse is on it: their message, or their card. */
+const CARDS = 'article, .coming, .comment, .person, .voice-person, .myself, .tile, .clip, .uploader'
+
+/** A picture that moves stands still until the mouse is on the card it's in. With `play` it
+ *  always moves. */
+export function Avatar({ server, who, size = 36, dot, speaking, play }: { play?: boolean; server: string; who: { name?: string; username?: string | null; avatar_url?: string | null }; size?: number; dot?: 'online' | 'away' | 'hidden' | false; speaking?: boolean }) {
   const [bad, setBad] = useState<string | null>(null)
   const name = who.name || who.username || '?'
   const url = who.avatar_url
+  const moves = !!url && /[?&]animated=1\b/.test(url)
+  const ref = useRef<HTMLSpanElement>(null)
+  const [over, setOver] = useState(false)
+  // The one that is there, so that the still one stays until then.
+  const [ready, setReady] = useState<string | null>(null)
+  useEffect(() => {
+    if (!moves || play) return
+    const card = ref.current!.closest(CARDS) ?? ref.current!
+    const [enter, leave] = [() => setOver(true), () => { setOver(false); setReady(null) }]
+    // It can come up under the mouse, as a new message does.
+    if (card.matches(':hover')) enter()
+    card.addEventListener('mouseenter', enter)
+    card.addEventListener('mouseleave', leave)
+    return () => { card.removeEventListener('mouseenter', enter); card.removeEventListener('mouseleave', leave); leave() }
+  }, [moves, play])
+  const moving = moves && (play || over) ? media(server, `${pathOf(url)}&play=1`) : null
   return (
-    <span className={cx('avatar', speaking && 'speaking')} style={{ width: size, height: size, fontSize: size * 0.38, background: url && bad !== url ? undefined : colorOf(who.username ?? name) }}>
-      {url && bad !== url ? <img src={url.startsWith('data:') ? url : media(server, pathOf(url))} alt="" onError={() => setBad(url)} /> : initials(name)}
+    <span ref={ref} className={cx('avatar', speaking && 'speaking')} style={{ width: size, height: size, fontSize: size * 0.38, background: url && bad !== url ? undefined : colorOf(who.username ?? name) }}>
+      {url && bad !== url ? <img className={cx(!!moving && ready === moving && 'under')} src={url.startsWith('data:') ? url : media(server, pathOf(url))} alt="" onError={() => setBad(url)} /> : initials(name)}
+      {moving && bad !== url && <img key={moving} className={cx('moving', ready !== moving && 'under')} src={moving} alt="" onLoad={() => setReady(moving)} />}
       {dot && <i className={dot} />}
     </span>
   )

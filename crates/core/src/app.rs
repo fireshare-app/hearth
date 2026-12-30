@@ -2,7 +2,10 @@
 //! (src-tauri) passes these on; tests and the development bridge do too.
 use crate::address::{self, Address};
 use crate::api::{Api, SignIn};
+use crate::capture::Capture;
 use crate::cards::Cards;
+use crate::direct::{Direct, Lately};
+use crate::download::{self, Wanted};
 use crate::pictures::Pictures;
 use crate::rooms::{self, Rooms};
 use crate::share::{Places, Share};
@@ -10,7 +13,7 @@ use crate::store::{Secrets, Server, Servers};
 use crate::update::{self, Updates};
 use crate::upload::{self, Details};
 use crate::{Error, Result, media, runtime};
-use fireshare_share::protocol::{Event, Sound, Source, Start};
+use fireshare_share::protocol::{ANY_HEIGHT, Event, Sound, Source, Start, bitrate};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -36,8 +39,18 @@ pub struct App {
     uploads: Mutex<HashMap<u64, tokio::task::AbortHandle>>,
     /// Uploads take turns, a file at a time.
     turn: Arc<tokio::sync::Semaphore>,
+    /// Where clips and pictures are saved, and those that were, by the number of their download.
+    downloads: Mutex<PathBuf>,
+    saving: Mutex<HashMap<u64, tokio::task::AbortHandle>>,
+    saved: Mutex<HashMap<u64, PathBuf>>,
+    /// A few at a time.
+    savers: Arc<tokio::sync::Semaphore>,
     pictures: Pictures,
     share: Arc<Share>,
+    /// The share that goes straight to who watches, while there is one.
+    direct: Mutex<Option<Arc<Direct>>>,
+    pub(crate) lately: Mutex<HashMap<String, Lately>>,
+    pub capture: Arc<Capture>,
     pub updates: Updates,
     cards: Cards,
     fetching: tokio::sync::Mutex<()>,
@@ -70,7 +83,10 @@ struct SendRooms { server: String, message: Value }
 #[derive(Deserialize)]
 struct Upload { server: String, file: u64, #[serde(default)] details: Details }
 #[derive(Deserialize)]
-struct ShareTo { server: String, room: u64, source: Source, sound: Sound, height: u32, fps: u32, #[serde(default)] cursor: bool }
+struct Download { server: String, #[serde(flatten)] wanted: Wanted }
+#[derive(Deserialize)]
+/// `height` null: as large as the source is, if the server allows that.
+struct ShareTo { server: String, room: u64, source: Source, sound: Sound, height: Option<u32>, fps: u32, #[serde(default)] cursor: bool }
 
 impl App {
     pub fn new(data: &Path, device: &str, secrets: Box<dyn Secrets>, places: Places, emit: Emit) -> Arc<App> {
@@ -81,16 +97,39 @@ impl App {
         let pictures = places.data.join("pictures");
         let (folder, known) = (pictures.clone(), servers.list().into_iter().map(|s| s.id).collect::<Vec<_>>());
         std::thread::spawn(move || Pictures::tidy(&folder, &known));
-        Arc::new(App {
-            updates: Updates::new(&places.data, emit.clone()), cards: Cards::new(),
-            data: data.into(), device: device.into(), servers, pictures: Pictures::open(pictures),
+        let capture = Capture::new(data, places.clone(), emit.clone());
+        let updates = Updates::new(&places.data, emit.clone());
+        let app = Arc::new(App {
+            capture, updates, cards: Cards::new(), data: data.into(), device: device.into(), servers, pictures: Pictures::open(pictures),
             apis: Default::default(), rooms: Default::default(), files: Default::default(), uploads: Default::default(),
-            turn: Arc::new(tokio::sync::Semaphore::new(1)), share: Arc::new(Share::new(places)), fetching: Default::default(),
+            downloads: Mutex::new(crate::capture::windows::downloads()), saving: Default::default(), saved: Default::default(), savers: Arc::new(tokio::sync::Semaphore::new(3)),
+            turn: Arc::new(tokio::sync::Semaphore::new(1)), share: Arc::new(Share::new(places)), direct: Default::default(), lately: Default::default(), fetching: Default::default(),
             settings: Mutex::new(settings), count: AtomicU64::new(1), emit,
-        })
+        });
+        app.home_changed();
+        app
+    }
+
+    /// The server most of game capture goes by. Someone chose it, and it's still on the list.
+    pub fn home(&self) -> Option<String> {
+        let id = self.setting("home_server").as_str()?.to_string();
+        self.servers.get(&id).is_ok().then_some(id)
+    }
+
+    fn home_changed(&self) {
+        self.capture.go_home(self.home());
+        (self.emit)("capture", json!({"is": "state", "about": self.capture.state()}));
     }
 
     pub async fn call(self: &Arc<Self>, what: &str, a: Value) -> Result<Value> {
+        match what {
+            "capture_kept" => return Ok(self.about_kept().await),
+            "capture_take_kept" => return self.take_kept().await.map(|()| Value::Null),
+            _ => {}
+        }
+        if let Some(what) = what.strip_prefix("capture_") {
+            return self.capture.call(what, a).await;
+        }
         match what {
             "servers" => Ok(self.servers.list().iter().map(|s| self.about(s)).collect()),
             // Its name or picture may have changed since it was signed in to.
@@ -126,6 +165,8 @@ impl App {
                 let api = self.api(&a.server);
                 // Gone here whatever the server says; told, so the token is worth nothing.
                 self.servers.remove(&a.server)?;
+                self.home_changed();
+                self.capture.leave(&a.server);
                 self.apis.lock().unwrap().remove(&a.server);
                 self.pictures.forget(&a.server);
                 let told = match (token, api) { (Ok(token), Ok(api)) => api.sign_out(&token).await.is_ok(), _ => true };
@@ -159,13 +200,26 @@ impl App {
                 }
                 Ok(found.into())
             }
+            // One of the recordings on this PC, to go the way of any chosen file.
+            "upload_recording" => {
+                let id = a["id"].as_u64().ok_or_else(|| Error::new("args", "Which recording?"))?;
+                Ok(self.add_files([self.capture.path(id)?]))
+            }
             "upload_stop" => {
                 if let Some(task) = a["id"].as_u64().and_then(|id| self.uploads.lock().unwrap().remove(&id)) {
                     task.abort();
                 }
                 Ok(Value::Null)
             }
-            "share_ready" => Ok(json!({"ready": self.share.places().ready(), "size": runtime::download_size(), "needs_runtime": runtime::needs_microsoft_runtime(), "live": self.share.is_live().await,
+            "download" => self.download(args(a)?),
+            "download_stop" => {
+                if let Some(task) = a["id"].as_u64().and_then(|id| self.saving.lock().unwrap().remove(&id)) {
+                    task.abort();
+                }
+                Ok(Value::Null)
+            }
+            "share_ready" => Ok(json!({"by_page": self.share.places().by_page(), "ready": self.share.places().ready(), "recording_ready": self.share.places().complete(), "size": runtime::download_size(&self.share.places().data, true),
+                                      "more": runtime::download_size(&self.share.places().data, false), "needs_runtime": runtime::needs_microsoft_runtime(), "live": self.share.is_live().await,
                                       "version": runtime::version(), "outdated": runtime::outdated(&self.share.places().data), "busy": self.fetching.try_lock().is_err()})),
             // `again` is for one that is here already, and has something wrong with it.
             "share_setup" => {
@@ -174,10 +228,15 @@ impl App {
                 if again && self.share.is_live().await {
                     return Err(Error::new("obs", "You're sharing your screen. Stop that first."));
                 }
-                if again || !self.share.places().ready() {
+                if again && self.capture.is_live() {
+                    return Err(Error::new("obs", "Something is being recorded. Stop that first."));
+                }
+                // Recording needs a few files more than sharing did before it.
+                if again || !self.share.places().complete() {
                     self.share.close_picker().await;
-                    let (emit, size) = (self.emit.clone(), runtime::download_size());
-                    self.share.places().set_up(move |have| emit("share_setup", json!({"have": have, "size": size}))).await?;
+                    let (emit, size) = (self.emit.clone(), runtime::download_size(&self.share.places().data, again));
+                    self.share.places().set_up(again, move |have| emit("share_setup", json!({"have": have, "size": size}))).await?;
+                    (self.emit)("capture", json!({"is": "state", "about": self.capture.state()}));
                 }
                 Ok(Value::Null)
             }
@@ -188,12 +247,37 @@ impl App {
                 Ok(Value::Null)
             }
             "share_start" => self.start_share(args(a)?).await,
+            // The two of a share that the interface sends: what WHIP is to the sharing program.
+            "share_offer" => {
+                let offer = a["offer"].as_str().filter(|o| o.len() <= 64 * 1024).ok_or_else(|| Error::new("args", "That isn't an offer."))?;
+                let pass = self.share.page_pass()?;
+                let direct = self.direct.lock().unwrap().clone();
+                let answer = match direct {
+                    Some(d) => d.relay.source(offer).await.ok_or_else(|| Error::new("share", "The app couldn't take the picture from the browser."))?,
+                    None => {
+                        let (api, _) = self.known(a["server"].as_str().unwrap_or_default())?;
+                        crate::direct::send(&api, &pass, offer.into()).await?
+                    }
+                };
+                Ok(answer.into())
+            }
+            "share_said" => {
+                self.share.page_said(args(a)?);
+                Ok(Value::Null)
+            }
             "share_stop" => {
                 self.share.stop().await;
                 Ok(Value::Null)
             }
             "settings" => Ok(self.settings.lock().unwrap().clone()),
-            "settings_save" => self.save_settings(a),
+            "settings_save" => {
+                let home = a.get("home_server").is_some();
+                let saved = self.save_settings(a)?;
+                if home {
+                    self.home_changed();
+                }
+                Ok(saved)
+            }
             "link_card" => {
                 let known: Vec<_> = self.servers.list().into_iter().map(|s| s.address).collect();
                 Ok(json!(self.cards.get(a["link"].as_str().unwrap_or_default(), &known).await?))
@@ -208,6 +292,9 @@ impl App {
     }
 
     async fn install_update(&self) -> Result<()> {
+        if self.capture.is_live() {
+            return Err(Error::new("update", "Something is being recorded. Stop that first."));
+        }
         if self.share.is_live().await {
             return Err(Error::new("update", "You're sharing your screen. Stop that first."));
         }
@@ -236,11 +323,6 @@ impl App {
             }
             tokio::time::sleep(update::EVERY).await;
         }
-    }
-
-    /// Looks for updates, for as long as the app runs.
-    pub async fn run(self: Arc<Self>) {
-        self.keep_looking().await;
     }
 
     fn about(&self, s: &Server) -> Value {
@@ -312,13 +394,13 @@ impl App {
         Ok(api)
     }
 
-    fn known(&self, id: &str) -> Result<(Api, String)> {
+    pub(crate) fn known(&self, id: &str) -> Result<(Api, String)> {
         Ok((self.api(id)?, self.servers.token(id)?))
     }
 
     /// Passes a result on, having seen to it when it says this device was signed out. By then
     /// there may be a new sign-in, which the old one's end is nothing to.
-    fn watched<T>(&self, id: &str, token: &str, result: Result<T>) -> Result<T> {
+    pub(crate) fn watched<T>(&self, id: &str, token: &str, result: Result<T>) -> Result<T> {
         if result.as_ref().is_err_and(|e| e.code == "signed_out") {
             self.over(id, token);
         }
@@ -340,6 +422,7 @@ impl App {
         let connection = Rooms::connect(api.address, token, move |event| {
             let Some(app) = app.upgrade() else { return };
             let payload = match event {
+                rooms::Event::Message(m) if app.direct_news(&server, &m) => return,
                 rooms::Event::Message(m) => json!({"server": server, "is": "message", "message": m}),
                 rooms::Event::Online => json!({"server": server, "is": "online"}),
                 rooms::Event::Offline => json!({"server": server, "is": "offline"}),
@@ -350,6 +433,32 @@ impl App {
         });
         self.rooms.lock().unwrap().insert(id.into(), connection);
         Ok(())
+    }
+
+    pub(crate) fn sharer(&self) -> Arc<Share> {
+        self.share.clone()
+    }
+
+    pub(crate) fn tell(&self, what: &str, about: Value) {
+        (self.emit)(what, about);
+    }
+
+    /// Over a server's rooms connection. False when it can't be sent now.
+    pub(crate) fn say(&self, server: &str, message: Value) -> bool {
+        self.rooms.lock().unwrap().get(server).is_some_and(|r| r.say(message))
+    }
+
+    pub(crate) fn lately(&self, server: &str) -> Lately {
+        self.lately.lock().unwrap().get(server).cloned().unwrap_or_default()
+    }
+
+    pub(crate) fn direct(&self, server: &str) -> Option<Arc<Direct>> {
+        self.direct.lock().unwrap().as_ref().filter(|d| d.server == server).cloned()
+    }
+
+    /// Game capture's own work and the look for updates, for as long as the app runs.
+    pub async fn run(self: Arc<Self>) {
+        tokio::join!(self.capture.clone().run(), crate::capture::queue::run(self.clone()), crate::capture::kept::run(self.clone()), self.keep_looking());
     }
 
     /// Files chosen in the window's dialog or dropped on it.
@@ -407,6 +516,9 @@ impl App {
             let result = upload::send(&api, &token, &path, &a.details, progress).await;
             let said = match app.watched(&a.server, &token, result) {
                 Ok(()) => {
+                    if !a.details.chat_only {
+                        app.capture.sent(&path, &a.server);
+                    }
                     if path.starts_with(pasted(app.share.places())) {
                         let _ = std::fs::remove_file(&path);
                     }
@@ -421,29 +533,97 @@ impl App {
         Ok(id.into())
     }
 
+    /// Saves a clip or a picture on this PC. The interface hears how it goes, and never where to.
+    fn download(self: &Arc<Self>, a: Download) -> Result<Value> {
+        let (api, token) = self.known(&a.server)?;
+        let folder = self.downloads.lock().unwrap().clone();
+        let id = self.count.fetch_add(1, Ordering::Relaxed);
+        let app = self.clone();
+        // Held until the task is on the list, so it can't come off it first.
+        let mut saving = self.saving.lock().unwrap();
+        let task = tokio::spawn(async move {
+            let title = a.wanted.name();
+            (app.emit)("download", json!({"id": id, "is": "going", "title": title, "have": 0, "size": null}));
+            let _turn = app.savers.clone().acquire_owned().await;
+            let last = Mutex::new(Instant::now());
+            let result = download::save(&api, &token, &a.wanted, &folder, |have, size| {
+                let mut last = last.lock().unwrap();
+                if last.elapsed() >= Duration::from_millis(200) {
+                    *last = Instant::now();
+                    (app.emit)("download", json!({"id": id, "is": "going", "title": title, "have": have, "size": size}));
+                }
+            }).await;
+            let said = match app.watched(&a.server, &token, result) {
+                Ok(path) => {
+                    app.saved.lock().unwrap().insert(id, path);
+                    json!({"id": id, "is": "done", "title": title})
+                }
+                Err(e) => json!({"id": id, "is": "failed", "title": title, "error": e}),
+            };
+            app.saving.lock().unwrap().remove(&id);
+            (app.emit)("download", said);
+        });
+        saving.insert(id, task.abort_handle());
+        Ok(id.into())
+    }
+
+    /// Where a download went, to show it there.
+    pub fn saved(&self, id: u64) -> Result<PathBuf> {
+        self.saved.lock().unwrap().get(&id).filter(|p| p.is_file()).cloned().ok_or_else(|| Error::new("file", "That file isn't there any more."))
+    }
+
+    /// Somewhere else than Windows' folder for it: for tests, and working on the interface.
+    pub fn save_in(&self, folder: PathBuf) {
+        *self.downloads.lock().unwrap() = folder;
+    }
+
     async fn start_share(self: &Arc<Self>, a: ShareTo) -> Result<Value> {
         let (api, token) = self.known(&a.server)?;
-        if !self.share.places().ready() {
+        let by_page = self.share.places().by_page();
+        if !by_page && !self.share.places().ready() {
             return Err(Error::new("share", "Sharing isn't set up yet."));
         }
         if self.share.is_live().await {
             return Err(Error::new("share", "You're already sharing."));
         }
         let leave = self.watched(&a.server, &token, api.share(&token, a.room).await)?;
-        let pass = leave["token"].as_str().ok_or_else(|| Error::new("server", "The server gave no leave to share."))?;
         let most = |key: &str, default: u64| leave["limits"][key].as_u64().unwrap_or(default) as u32;
-        let height = a.height.min(most("height", 1080)).clamp(240, 1440);
+        let height = lines(a.height, &leave["limits"]);
         let fps = a.fps.min(most("fps", 60)).clamp(15, 60);
         let kbps = bitrate(height, fps).min(most("mbps", 8).clamp(1, 50) * 1000);
+        // A server from before there was a choice says nothing of it.
+        let route = leave["route"].as_str().unwrap_or("server");
+        let direct = match route {
+            "server" => None,
+            "direct" => Some(self.open_direct(&a.server, a.room, &leave, kbps, true).await?),
+            _ => self.open_direct(&a.server, a.room, &leave, kbps, false).await.ok(),
+        };
+        let (url, pass) = match &direct {
+            Some(d) => (d.relay.url.clone(), d.relay.token.clone()),
+            // The app's own idea of where that is, not the server's.
+            None => (api.address.join("/_voice/whip/v1")?.into(), leave["token"].as_str().ok_or_else(|| Error::new("server", "The server gave no leave to share."))?.into()),
+        };
         let start = Start {
             source: a.source, sound: a.sound, height, fps, kbps, cursor: a.cursor,
-            // The app's own idea of where that is, not the server's.
-            url: api.address.join("/_voice/whip/v1")?.into(), token: pass.into(), app_pid: std::process::id(),
+            url, token: pass.clone(), app_pid: std::process::id(),
         };
         self.share.close_picker().await;
         let (emit, server, room) = (self.emit.clone(), a.server.clone(), a.room);
         let app = Arc::downgrade(self);
-        self.share.start(start, Arc::new(move |event| {
+        let way = if direct.is_some() { route } else { "server" };
+        let mine = direct.as_ref().map(Arc::downgrade);
+        *self.direct.lock().unwrap() = direct;
+        let tell: crate::share::Tell = Arc::new(move |event| {
+            if let (Some(app), Some(d)) = (app.upgrade(), mine.as_ref().and_then(|d| d.upgrade())) {
+                match &event {
+                    Event::Live { .. } => app.direct_live(&d),
+                    Event::Stopped { .. } => {
+                        app.say(&server, json!({"type": "share", "on": false}));
+                        app.direct.lock().unwrap().take_if(|now| Arc::ptr_eq(now, &d));
+                    }
+                    _ => {}
+                }
+            }
             if let Event::Stopped { .. } = &event {
                 // A share that was cut off may still stand on the server, and keep a new one out.
                 if let (Some(app), Ok(api), Some(token)) = (app.upgrade(), Api::new(api.address.clone()), Some(token.clone())) {
@@ -451,11 +631,21 @@ impl App {
                 }
             }
             emit("share", json!({"server": server, "room": room, "event": event}));
-        })).await?;
-        Ok(json!({"height": height, "fps": fps, "kbps": kbps}))
+        });
+        let started = if by_page {
+            self.share.start_by_page(pass, tell);
+            Ok(())
+        } else {
+            self.share.start(start, tell).await
+        };
+        if started.is_err() {
+            *self.direct.lock().unwrap() = None;
+        }
+        started?;
+        Ok(json!({"height": height, "fps": fps, "kbps": kbps, "route": way}))
     }
 
-    async fn clear_share(&self, api: &Api, token: &str, room: u64) {
+    pub(crate) async fn clear_share(&self, api: &Api, token: &str, room: u64) {
         if let Ok(me) = api.ask(token, "GET", "/api/app/me", &[], None).await && let Some(id) = me["id"].as_u64() {
             let _ = api.ask(token, "DELETE", &format!("/api/rooms/{room}/voice/{id}"), &[("only".into(), "share".into())], None).await;
         }
@@ -490,6 +680,9 @@ impl App {
     /// `where_` is "/<server>/<path on it>?<query>".
     pub async fn media(self: &Arc<Self>, where_: &str, range: Option<&str>) -> Result<media::Media> {
         let (id, path) = where_.trim_start_matches('/').split_once('/').ok_or_else(|| Error::new("path", "Which server?"))?;
+        if id == "local" {
+            return self.capture.media(path, range).await;
+        }
         if id == "link" {
             return self.cards.picture(path).await;
         }
@@ -533,10 +726,14 @@ impl App {
     }
 }
 
-/// Kilobits a second for a picture of games: about 6 Mbps at 1080p30 and 9 at 60.
-fn bitrate(height: u32, fps: u32) -> u32 {
-    let base = match height { 0..=720 => 3000, 721..=1080 => 6000, _ => 10000 };
-    if fps > 30 { base * 3 / 2 } else { base }
+/// The most lines to send: what was chosen, within what the server allows. Null is as large as
+/// the source is, for either.
+fn lines(chosen: Option<u32>, limits: &Value) -> u32 {
+    let most = match limits.get("height") {
+        Some(Value::Null) => ANY_HEIGHT,
+        said => said.and_then(Value::as_u64).map_or(1080, |h| h.min(ANY_HEIGHT as u64) as u32),
+    };
+    chosen.unwrap_or(ANY_HEIGHT).min(most).clamp(240, ANY_HEIGHT)
 }
 
 #[cfg(test)]
@@ -602,6 +799,17 @@ mod tests {
         app.call("sign_out", json!({"server": id})).await.unwrap();
         assert!(!data.join("pictures").join(&id).exists());
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_share_is_no_larger_than_the_server_allows() {
+        for (chosen, limits, height) in [
+            (Some(1080), json!({"height": 720}), 720), (Some(720), json!({"height": 1440}), 720),
+            (None, json!({"height": 1440}), 1440), (Some(2160), json!({"height": null}), 2160), (None, json!({"height": null}), ANY_HEIGHT),
+            (None, json!({}), 1080), (None, json!({"height": "all"}), 1080), (None, json!({"height": 99999999999u64}), ANY_HEIGHT),
+        ] {
+            assert_eq!(lines(chosen, &limits), height, "{chosen:?} {limits}");
+        }
     }
 
     #[test]

@@ -11,7 +11,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
@@ -25,7 +25,7 @@ const TRIES: u32 = 6;
 pub const VIDEOS: [&str; 4] = ["mp4", "m4v", "mov", "webm"];
 pub const IMAGES: [&str; 6] = ["jpg", "jpeg", "png", "webp", "gif", "avif"];
 
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Video,
@@ -45,6 +45,8 @@ pub struct Details {
     pub folder: Option<String>,
     pub game_id: Option<u64>,
     pub tag_ids: Vec<u64>,
+    /// Only for those with its link, or for everyone. Unsaid, it's as the server has it.
+    pub private: Option<bool>,
     /// Seen in the room it is posted to and in the app, and not in the website's lists.
     pub chat_only: bool,
 }
@@ -53,6 +55,7 @@ impl Details {
     fn put(&self, mut form: Form) -> Form {
         for (key, value) in [("title", self.title.clone()), ("folder", self.folder.clone()), ("game_id", self.game_id.map(|n| n.to_string())),
                              ("tag_ids", (!self.tag_ids.is_empty()).then(|| self.tag_ids.iter().map(u64::to_string).collect::<Vec<_>>().join(","))),
+                             ("private", self.private.map(|p| p.to_string())),
                              ("chat_only", self.chat_only.then(|| "1".to_string()))] {
             if let Some(value) = value {
                 form = form.text(key, value);
@@ -71,7 +74,12 @@ struct File {
     size: u64,
     modified: u64,
     changed: std::time::SystemTime,
+    /// While it's on, parts are sent slowly, for what else uses the connection.
+    slow: Option<Arc<AtomicBool>>,
 }
+
+/// How long to wait after each piece of 256 KB, of which `AT_ONCE` go at a time: about 1 MB a second.
+const BREATHER: Duration = Duration::from_millis(750);
 
 fn gone(_: std::io::Error) -> Error {
     Error::new("file", "That file can't be read. It may have been moved, or another program has it open.")
@@ -87,7 +95,7 @@ impl File {
         }
         let changed = about.modified().map_err(gone)?;
         let modified = changed.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
-        Ok(File { path: path.into(), name, size: about.len(), modified, changed })
+        Ok(File { path: path.into(), name, size: about.len(), modified, changed, slow: None })
     }
 
     /// A stretch of the file, counted as it is read. A recording still being written, or one
@@ -99,9 +107,18 @@ impl File {
             return Err(Error::new("changed", "The file changed while it was uploading. If it's still being recorded, wait until it's done."));
         }
         file.seek(std::io::SeekFrom::Start(from)).await.map_err(gone)?;
+        let slow = self.slow.clone();
         let body = ReaderStream::with_capacity(file.take(len), 256 * 1024).inspect_ok(move |bytes| {
             sent.fetch_add(bytes.len() as u64, Ordering::Relaxed);
             tell();
+        }).then(move |bytes| {
+            let wait = slow.as_ref().is_some_and(|s| s.load(Ordering::Relaxed));
+            async move {
+                if wait {
+                    tokio::time::sleep(BREATHER).await;
+                }
+                bytes
+            }
         });
         Ok(Part::stream_with_length(Body::wrap_stream(body), len))
     }
@@ -143,10 +160,15 @@ fn hash(bytes: &[u8]) -> String {
 }
 
 pub async fn send(api: &Api, token: &str, path: &Path, details: &Details, progress: Progress) -> Result<()> {
+    send_gently(api, token, path, details, progress, None).await
+}
+
+/// A video that can be slowed down on its way.
+pub async fn send_gently(api: &Api, token: &str, path: &Path, details: &Details, progress: Progress, slow: Option<Arc<AtomicBool>>) -> Result<()> {
     match kind_of(path) {
-        Some(Kind::Video) => video(api, token, path, details, progress).await,
+        Some(Kind::Video) => video(api, token, path, details, progress, slow).await,
         Some(Kind::Image) => image(api, token, path, details, progress).await,
-        None => Err(Error::new("type", "Fireshare takes MP4, MOV, WebM, JPG, PNG, WebP, GIF and AVIF files.")),
+        None => Err(Error::new("type", "Hearth takes MP4, MOV, WebM, JPG, PNG, WebP, GIF and AVIF files.")),
     }
 }
 
@@ -160,8 +182,8 @@ async fn image(api: &Api, token: &str, path: &Path, details: &Details, progress:
     api::answer(request.send().await.map_err(net::failed)?).await.map(|_| ())
 }
 
-async fn video(api: &Api, token: &str, path: &Path, details: &Details, progress: Progress) -> Result<()> {
-    let file = File::open(path).await?;
+async fn video(api: &Api, token: &str, path: &Path, details: &Details, progress: Progress, slow: Option<Arc<AtomicBool>>) -> Result<()> {
+    let file = File { slow, ..File::open(path).await? };
     let total = file.size.div_ceil(PART);
     if total > MOST_PARTS {
         return Err(Error::new("file", "That file is too large to upload."));

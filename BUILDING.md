@@ -1,6 +1,6 @@
-# Building Fireshare for Windows
+# Building Hearth
 
-## The installer
+## The installer for Windows
 
 On Windows, install:
 
@@ -15,8 +15,8 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 
 It prints where the installer is, and its SHA-256. The first build takes a while.
 
-Once this repository is on GitHub, the **Windows** workflow does the same on every push, and keeps the installer as
-a download on the run's page. Then nothing has to be installed.
+The **Build** workflow does the same for Windows and Linux on every push to `main` and for every pull request, and
+keeps both as downloads on the run's page. Then nothing has to be installed.
 
 ## What to test first
 
@@ -31,7 +31,10 @@ These couldn't be tried on the Mac this was written on, so start with them:
 5. **Share a whole screen**, on each monitor. The "You're sharing" bar should be on your screen and not in the picture.
 6. **Which encoder it used.** Your own tile in the voice room says. On an NVIDIA card it should name NVIDIA, not the processor.
 7. **Push to talk** while a game has focus. It can't work in a game that runs as administrator.
-8. **Close, and open again from the tray.** Then turn on "Start with Windows" and sign in to Windows again.
+8. **Away.** Set "Show me as away" to 5 minutes and leave the PC alone. A friend should see you go away, and come
+   back when you touch it. Playing with a controller, or talking in voice, should keep you online, and so
+   should a second PC that is in use.
+9. **Close, and open again from the tray.** Then turn on "Start with Windows" and sign in to Windows again.
 
 ## Working on it
 
@@ -44,6 +47,23 @@ npm --prefix ui run dev:voice
 ```
 
 Open <http://127.0.0.1:5173>. The bridge answers only that page, on this computer, and forgets its sign-ins when it stops.
+
+## Hearth for Linux
+
+WebKitGTK, which Tauri uses on Linux, comes without WebRTC, so the interface opens in a window of a Chrome-like browser
+instead, with the app's core behind it: `crates/core/examples/bridge.rs`, started by `linux/hearth`. Screens are shared
+by the browser (`ui/src/pageShare.ts`) and not by OBS. The Tauri app doesn't have to compile on Linux.
+
+It takes [Rust](https://rustup.rs), [Node.js](https://nodejs.org) 24 and [Zig](https://ziglang.org) 0.17, which compiles
+the C in it. On Linux, or in Git Bash on Windows:
+
+```sh
+bash build-linux.sh
+sh tools/try-linux.sh target/linux/Hearth_*_x64-linux.tar.gz
+```
+
+The first makes one package for all distributions, on x86-64. The second installs it in an empty home, tries it
+with a stand-in for the browser, and removes it.
 
 ## Tests
 
@@ -59,13 +79,14 @@ server when `FIRESHARE_TEST_SERVER`, `FIRESHARE_TEST_LOGIN` and `FIRESHARE_TEST_
 
 `crates/core/src/obs-33.0.3.json` lists each file the app takes from OBS's release, with its size and SHA-256.
 `tools/obs_manifest.py` makes that list. Screen sharing has to be tested again after changing it, because the app
-uses OBS's functions directly.
+uses OBS's functions directly. The same goes for recording. `ffmpeg-9.1.json` is such a list too, of the two files taken from FFmpeg's release.
 
 ## Releases
 
 The app looks for a newer version when it opens, and every six hours after. It reads `latest.json` from this
-repository's newest release (`crates/core/src/update.rs`), so **the releases have to be public**. It only runs an installer
-that was signed with the owner's key.
+repository's newest release (`crates/core/src/update.rs`), and only installs what was signed with the owner's key.
+Fireshare's website links to `releases/latest/download/Hearth-Windows-x64.exe` and `Hearth-Linux-x64.tar.gz`, which GitHub
+sends on to the newest release: those names have to stay as they are. All of it needs **this repository to be public**.
 
 Once, by the owner:
 
@@ -73,12 +94,14 @@ Once, by the owner:
    backed up. Without them, installed apps can never update again. Neither belongs in this repository.
 2. Put what is in `fireshare.key.pub` in `crates/core/update.pub`. While that is empty, the app can't look for updates.
 3. Add the key and its password to the repository's secrets, as `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+4. Make the repository public.
 
 For each release:
 
-1. Raise `version` in `Cargo.toml`, and commit that.
-2. Tag it with what is new: `git tag -a v0.2.0 -m "What is new"`, and push the tag.
-3. The **Windows** workflow builds, signs and drafts a release. Apps are told of it when you publish the draft.
+1. Raise `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock` has it too, and get both on `main`.
+2. Tag that with what is new, which the app and the release show: `git tag -a v0.2.0 -m "What is new"`, and push the tag.
+3. The **Build** workflow checks the tag, builds and tries both versions, signs them and drafts a release.
+4. Try the draft's files, and publish it as the latest release. From then on apps and the website offer it.
 
 An app from before the key was added has to be updated by hand, once.
 

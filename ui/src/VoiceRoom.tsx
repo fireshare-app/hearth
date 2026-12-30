@@ -8,7 +8,7 @@ import { toggleFull } from './Stage'
 import { can, get, isUnread, saveSettings, useLive, useStore } from './store'
 import { Composer, MessageList } from './TextRoom'
 import { Avatar, Button, cx, Empty, IconButton } from './ui'
-import { deafen, goWatch, join, leave, mute, stopSharing, unwatch, useVoice } from './voice'
+import { deafen, goWatch, join, leave, mute, popOutScreen, stopSharing, unwatch, useVoice } from './voice'
 
 /** `over` a screen that fills this one, where there is no choosing what to share. */
 export function Controls({ server, over }: { server: string; over?: boolean }) {
@@ -72,6 +72,9 @@ export function VoiceRoom({ server, room: id }: { server: string; room: number }
   // Files for the room are asked about in its chat.
   const files = useStore((s) => s.sending.some((x) => x.inRoom && x.server === server && x.postTo === id && x.state === 'draft'))
   useEffect(() => { if (files) setChat(true) }, [files])
+  // The sidebar's chat button shows it again when it was hidden here.
+  const page = useStore((s) => s.page)
+  useEffect(() => { if (page.at === 'voice' && page.chat) setChat(true) }, [page])
   const room = live.rooms.find((r) => r.id === id)
   const people = live.voice[id] ?? []
   const here = v.server === server && v.room === id && v.state !== 'off'
@@ -93,6 +96,7 @@ export function VoiceRoom({ server, room: id }: { server: string; room: number }
           <Avatar server={server} who={faceOf(user)} size={32} />
           <div><h1>{own ? 'Your stream' : `${nameOf(user)} is sharing`}</h1><p>{state === 'playing' ? [height && `${height}p`, seen].filter(Boolean).join(', ') : state === 'waiting' ? 'Connecting…' : 'Reconnecting…'}</p></div>
           {chatButton}
+          <IconButton icon="popout" label="Open in its own window" onClick={() => void popOutScreen(user)} />
           <IconButton icon="full" label="Full screen" onClick={toggleFull} />
         </header>
         <div id="watch-spot">{state === 'waiting' && <div className="loading" />}</div>
@@ -106,8 +110,10 @@ export function VoiceRoom({ server, room: id }: { server: string; room: number }
     <>
     <main className="page voice">
       <header className="page-head">
-        <Icon name="speaker" /><h1>{room.name}</h1><p />
-        {here && v.state === 'on' && <span className={cx('line', v.over === 'tcp' && 'poor')} title={v.over === 'tcp' ? 'Voice goes over TCP, because UDP port 7882 can\'t be reached. It may stutter.' : undefined}><Icon name="signal" size={16} /><span>{v.over === 'tcp' ? 'Slow route' : 'Good connection'}{v.ms != null && ','}</span>{v.ms != null && `${v.ms} ms`}</span>}
+        <Icon name="speaker" /><h1>{room.name}</h1>
+        {live.routes.voice !== 'server' ? <p title="Voice and shared screens go straight between your PCs here, and not through the server.">People here can see your IP address</p>
+          : <p title="Shared screens go straight between your PCs here. Who shares and who watches can see each other's IP address.">{live.routes.share !== 'server' && 'Sharing and watching show your IP address'}</p>}
+        {here && v.state === 'on' && <span className={cx('line', (v.over === 'tcp' || v.apart.length > 0) && 'poor')} title={v.apart.length ? `No direct connection to ${v.apart.map(nameOf).join(', ')}. You can't hear each other, and this server doesn't pass voice on.` : v.over === 'tcp' ? 'Voice goes over TCP, because UDP port 7882 can\'t be reached. It may stutter.' : undefined}><Icon name="signal" size={16} /><span>{v.apart.length ? 'Not everyone hears you' : v.over === 'tcp' ? 'Slow route' : live.routes.voice === 'direct' ? 'Direct' : 'Good connection'}{v.ms != null && ','}</span>{v.ms != null && `${v.ms} ms`}</span>}
         {can(live.me, 'manage_rooms') && <IconButton icon="gear" label="Room settings" onClick={() => setEditing(true)} />}
         {chatButton}
       </header>
@@ -121,7 +127,7 @@ export function VoiceRoom({ server, room: id }: { server: string; room: number }
                 {p.sharing && <IconButton icon="eye" size={22} className="watch-button" label={me ? 'View your stream' : `Watch ${nameOf(p.user)}'s stream`} onClick={() => goWatch(server, id, p.user)} />}
                 {p.sharing && <b className="live">LIVE</b>}
                 {me && v.sharing && <p className="yours" title={v.sharing.encoder && `Encoded by ${v.sharing.encoder}`}>{v.sharing.state === 'live' ? [`${v.sharing.height}p`, v.sharing.kbps && `${(v.sharing.kbps / 1000).toFixed(1)} Mbps`].filter(Boolean).join(', ') : 'Starting to share…'}</p>}
-                <span className="tag">{nameOf(p.user)}{p.muted && <Icon name="micOff" size={16} />}</span>
+                <span className="tag">{nameOf(p.user)}{p.muted && <Icon name="micOff" size={16} />}{here && v.apart.includes(p.user) && <span title="Your PC and theirs can't connect directly, so you don't hear each other."><Icon name="warn" size={16} /></span>}</span>
               </div>
             )
           })}

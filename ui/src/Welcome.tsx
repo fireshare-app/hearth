@@ -9,7 +9,7 @@ import { Button, Check, ServerIcon, Tabs, TextField } from './ui'
 
 type Found = {
   kind: 'invite' | 'server'; origin: string; shown: string; encrypted: boolean; from: string | null; known: string | null
-  info: { name: string; picture?: string | null; rooms: boolean; voice: boolean; account_requests: boolean }
+  info: { name: string; picture?: string | null; hearth: 'on' | 'unset'; voice: boolean; account_requests: boolean }
 }
 
 /** The server an opened invite says it is from. Only for showing: the core reads the link itself. */
@@ -32,7 +32,7 @@ export function Welcome({ text: first, again }: { text: string; again?: Server }
   const any = useStore((s) => s.servers.some((x) => x.signed_in))
 
   if (again) {
-    return <Account text={again.origin} again={again.username} found={{ kind: 'server', origin: again.origin, shown: again.shown, encrypted: again.encrypted, from: null, known: null, info: { name: again.name, picture: again.picture, rooms: true, voice: true, account_requests: false } }} />
+    return <Account text={again.origin} again={again.username} found={{ kind: 'server', origin: again.origin, shown: again.shown, encrypted: again.encrypted, from: null, known: null, info: { name: again.name, picture: again.picture, hearth: 'on', voice: true, account_requests: false } }} />
   }
   if (found) return <Account text={text} found={found} back={() => setFound(null)} />
 

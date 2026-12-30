@@ -6,7 +6,9 @@ export type Me = {
   /** How they chose to be shown. An older server doesn't say. */
   status?: Status
   /** What the server can do that older ones can't. */
-  features?: ('chat_only' | 'known_files' | 'reactions' | 'pins')[]
+  features?: ('chat_only' | 'known_files' | 'reactions' | 'pins' | 'private_uploads' | 'animated_pictures' | 'capture' | 'rooms' | 'voice')[]
+  /** Whether it has a key for SteamGridDB. An older server doesn't say. */
+  steamgriddb?: boolean
   permissions: string[]; may_invite_with: string[]; must_change_password: boolean
   restriction: { kind: string; expires_at?: string | null } | null
 }
@@ -14,6 +16,9 @@ export type Me = {
 export type Room = { id: number; kind: 'text' | 'voice'; name: string; topic: string | null; position: number; people_limit: number | null; newest?: number; read?: number }
 export type Person = { id: number; username: string; name: string; avatar_url: string | null; role: string | null; online: boolean; away?: boolean }
 export type InVoice = { user: number; muted: boolean; sharing: boolean; watching: boolean; since: number }
+/** Whether something goes through the server or straight from app to app: only one of them, or
+ *  directly where that works and over the server where it doesn't. */
+export type Route = 'server' | 'prefer-direct' | 'direct'
 export type Reaction = { emoji: string; users: number[] }
 export type Attached = { type: 'video' | 'image'; id: string }
 export type Message = {
@@ -25,7 +30,7 @@ export type Message = {
 
 export type Uploader = { username: string; name: string; display_name: string | null; avatar_url: string | null } | null
 export type Tag = { id: number; name: string; color?: string | null }
-export type Game = { id?: number; steamgriddb_id: number; name: string; icon_url?: string | null }
+export type Game = { id?: number; steamgriddb_id: number; name: string; icon_url?: string | null; logo_url?: string | null; hero_url?: string | null; /** On a profile: how many are theirs. */ video_count?: number; image_count?: number }
 export type Video = {
   video_id: string; extension: string; created_at: string; recorded_at: string | null; updated_at: string; available: boolean
   game_id?: number | null; game_name?: string | null; tags: Tag[]; uploader: Uploader; view_count: number; can_edit?: boolean; can_delete?: boolean
@@ -41,5 +46,5 @@ export type Image = {
 export type Profile = {
   username: string; name: string; display_name: string | null; bio: string | null; avatar_url: string | null; banner_url: string | null
   is_self: boolean; can_edit: boolean; profile_public: boolean
-  stats: { videos: number; images: number; total_views: number }
+  stats: { videos: number; images: number; total_views: number; games?: number }
 }

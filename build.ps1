@@ -18,7 +18,7 @@ $env:RUSTFLAGS = '-C target-feature=+crt-static'
 Run cargo build --locked --release -p fireshare-share --target $target --target-dir target/helper
 Remove-Item Env:RUSTFLAGS
 New-Item -ItemType Directory -Force src-tauri/binaries | Out-Null
-Copy-Item "target/helper/$target/release/fireshare-share.exe" "src-tauri/binaries/fireshare-share-$target.exe"
+Copy-Item "target/helper/$target/release/hearth-share.exe" "src-tauri/binaries/hearth-share-$target.exe"
 
 Run node ui/node_modules/@tauri-apps/cli/tauri.js build --target $target '--' --locked
 $installer = Get-ChildItem "target/$target/release/bundle/nsis/*-setup.exe" | Sort-Object LastWriteTime | Select-Object -Last 1

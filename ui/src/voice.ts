@@ -1,13 +1,15 @@
 // Being in voice: what the interface knows of it, and its side of the talk with the voice
 // frame (voice/voice.ts), which does the actual talking.
 import { useSyncExternalStore } from 'react'
-import { type Chime, type Device, type Ended, type FromVoice, type Hold, QUIETEST, type Sound, type ToVoice } from '../voice/messages'
-import { call, failure, host, listen, VOICE } from './bridge'
-import type { InVoice, Message } from './types'
+import { type Chime, type Device, type Ended, type FromVoice, type Hold, QUIETEST, type Signal, type Sound, type ToVoice } from '../voice/messages'
+import { call, failure, host, listen, type OutWindow, VOICE } from './bridge'
+import type { InVoice, Message, Route } from './types'
 import { fileOf, isOn, keepFile, loudOf, MOST } from './sounds'
-import { ask, complain, get, liveOf, note, open, saveSettings } from './store'
+import { ask, complain, get, liveOf, note, open, saveSettings, tell } from './store'
+import { shareByPage, startPageShare } from './pageShare'
+import { type FromStream, STREAMS, type ToStream } from './streams'
 
-export type Sharing = { state: 'starting' | 'live'; height?: number; fps?: number; kbps?: number; dropped?: number; encoder?: string }
+export type Sharing = { state: 'starting' | 'live'; /** How many it goes straight to, and whether it goes over the server too. */ direct?: number; server?: boolean; height?: number; fps?: number; kbps?: number; dropped?: number; encoder?: string }
 export type Watching = { user: number; state: 'waiting' | 'playing' | 'reconnecting'; width?: number; height?: number }
 export type Voice = {
   server: string | null; room: number | null
@@ -15,6 +17,8 @@ export type Voice = {
   muted: boolean; deaf: boolean; talking: boolean
   speaking: number[]
   ms: number | null; over: 'udp' | 'tcp' | null
+  /** Who can't be heard here, nor hears this PC: there is no direct way between them, and no other. */
+  apart: number[]
   mic: 'ok' | 'blocked' | 'none' | 'busy'
   watching: Watching | null; watchVolume: number
   sharing: Sharing | null
@@ -24,7 +28,7 @@ export type Voice = {
 }
 
 let v: Voice = {
-  server: null, room: null, state: 'off', muted: false, deaf: false, talking: false, speaking: [], ms: null, over: null, mic: 'ok',
+  server: null, room: null, state: 'off', muted: false, deaf: false, talking: false, speaking: [], ms: null, over: null, apart: [], mic: 'ok',
   watching: null, watchVolume: 1, sharing: null, mics: [], speakers: [], level: null, open: true,
 }
 const watchers = new Set<() => void>()
@@ -72,12 +76,12 @@ export async function join(server: string, room: number, andWatch: number | null
   }
   if (v.state !== 'off') await leave(true)
   wanted = andWatch
-  set({ server, room, state: 'joining', speaking: [], ms: null, over: null, mic: 'ok', watching: null })
+  set({ server, room, state: 'joining', speaking: [], ms: null, over: null, apart: [], mic: 'ok', watching: null })
   tries = 0
   setTimeout(() => {
     if (isReady || v.state === 'off') return
     off()
-    note('The voice part of the app didn\'t start. Close Fireshare and open it again.', true)
+    note('The voice part of the app didn\'t start. Close Hearth and open it again.', true)
   }, 10000)
   await enter()
 }
@@ -98,6 +102,10 @@ export function goWatch(server: string, room: number, user: number) {
 }
 
 let tries = 0
+/** Whether voice goes only from app to app here. Then the service keeps who is in the room, by
+ *  what each app tells it, and not LiveKit. */
+let onlyDirect = false
+const sayVoice = () => { if (onlyDirect && v.server && v.room) void tell(v.server, { type: 'voice', on: true, room: v.room, muted: v.muted || v.deaf }).catch(() => {}) }
 /** Whether this room was got into, and who else is in it as far as was last heard. */
 let was = false
 let there: InVoice[] | null = null
@@ -106,9 +114,13 @@ async function enter() {
   if (!server || !room) return
   const still = () => v.server === server && v.room === room && v.state !== 'off'
   try {
-    const pass = await ask<{ token: string }>(server, `/api/rooms/${room}/voice`, { method: 'POST' })
+    const pass = await ask<{ token?: string; route?: Route; stun?: string[] }>(server, `/api/rooms/${room}/voice`, { method: 'POST', body: { direct: true } })
     if (!still()) return
-    say({ do: 'join', url: socket(server), token: pass.token, sound: toSend(), muted: silent(), deaf: v.deaf, volumes: { ...volumesHere() } })
+    const { me, voice } = liveOf(get(), server)
+    const direct = pass.route && pass.route !== 'server' && me ? { me: me.id, stun: pass.stun ?? [], people: (voice[room] ?? []).map((p) => p.user) } : undefined
+    onlyDirect = pass.route === 'direct'
+    sayVoice()
+    say({ do: 'join', ...(pass.token && { url: socket(server), token: pass.token }), direct, sound: toSend(), muted: silent(), deaf: v.deaf, volumes: { ...volumesHere() } })
   } catch (e) {
     if (!still()) return
     // A server that restarts is given a little time; one that says no isn't asked again.
@@ -133,30 +145,38 @@ function off(quiet = false) {
   there = null
   wanted = null
   if (v.sharing) void stopSharing()
+  popIn()
+  stopDirect('app')
   say({ do: 'leave' })
+  if (onlyDirect && v.server) void tell(v.server, { type: 'voice', on: false }).catch(() => {})
+  onlyDirect = false
   host.inVoice(false)
-  set({ server: null, room: null, state: 'off', speaking: [], watching: null, ms: null, over: null, talking: false })
+  set({ server: null, room: null, state: 'off', speaking: [], watching: null, ms: null, over: null, apart: [], talking: false })
 }
 export async function leave(quiet = false) {
   const { server, room } = v
+  const wasDirect = onlyDirect
   off(quiet)
   const me = server && liveOf(get(), server).me
   // So it is over for the others at once, also when this app's line is slow to close.
-  if (server && room && me) await ask(server, `/api/rooms/${room}/voice/${me.id}`, { method: 'DELETE' }).catch(() => {})
+  if (server && room && me && !wasDirect) await ask(server, `/api/rooms/${room}/voice/${me.id}`, { method: 'DELETE' }).catch(() => {})
 }
 
 export function mute(on = !v.muted) {
   if (on !== v.muted) chime(on ? 'muted' : 'unmuted')
   set({ muted: on, deaf: on ? v.deaf : false })
   apply()
+  sayVoice()
 }
 export function deafen(on = !v.deaf) {
   if (on !== v.deaf) chime(on ? 'deafened' : 'undeafened')
   set({ deaf: on })
   apply()
+  sayVoice()
 }
 function apply() {
   say({ do: 'deafen', on: v.deaf })
+  tellOut({ say: [{ do: 'deafen', on: v.deaf }] })
   say({ do: 'mute', on: silent() })
 }
 export function setVolume(user: number, value: number) {
@@ -170,6 +190,7 @@ export const volumeOf = (user: number) => volumesHere()[user] ?? 1
 /** After a change in the settings of sound or of push to talk. */
 export function soundChanged() {
   say({ do: 'sound', sound: toSend() })
+  tellOut({ say: [{ do: 'sound', sound: toSend() }] })
   apply()
 }
 export const testMic = (on: boolean) => {
@@ -180,13 +201,48 @@ export const askDevices = () => say({ do: 'devices' })
 
 const isMe = (user: number) => !!v.server && liveOf(get(), v.server).me?.id === user
 
-export async function watch(user: number) {
+const APART = 'Your PC and theirs can\'t connect directly, and this server doesn\'t pass screens on.'
+
+/** Straight from their app, unless that isn't done here or, with `byServer`, didn't work. */
+async function watchPass(server: string, room: number, user: number, byServer = false): Promise<ToVoice> {
+  const { routes, stun } = liveOf(get(), server)
+  const volume = isMe(user) ? 0 : v.watchVolume // one's own is heard already
+  if (routes.share !== 'server' && !byServer) return { do: 'watch', stun, user, volume }
+  if (routes.share === 'direct') throw { code: 'apart', text: APART }
+  const { token } = await ask<{ token: string }>(server, `/api/rooms/${room}/watch`, { method: 'POST', body: { user } })
+  return { do: 'watch', url: socket(server), token, again: routes.share !== 'server', user, volume }
+}
+
+/** Whose screens come directly now, and to where: this window's frame, or a window of their own.
+ *  The server counts those who watch over it by itself, and has to be told of these. */
+const direct = new Map<string, { server: string; user: number }>()
+function sayWatch(server: string, user: number, on: boolean) { void tell(server, { type: 'watch', on, user }).catch(() => {}) }
+function startDirect(where: string, server: string, user: number) {
+  if (direct.get(where)?.user === user) return
+  stopDirect(where)
+  direct.set(where, { server, user })
+  sayWatch(server, user, true)
+}
+function stopDirect(where: string) {
+  const it = direct.get(where)
+  direct.delete(where)
+  if (it && ![...direct.values()].some((d) => d.server === it.server && d.user === it.user)) sayWatch(it.server, it.user, false)
+}
+
+/** Whether the screen shown in this window was asked for directly. */
+let comesDirectly = false
+
+export async function watch(user: number, byServer = false) {
   const { server, room } = v
   if (!server || !room) return
+  popIn(user)
+  stopDirect('app')
   set({ watching: { user, state: 'waiting' } })
   try {
-    const pass = await ask<{ token: string }>(server, `/api/rooms/${room}/watch`, { method: 'POST' })
-    if (v.watching?.user === user) say({ do: 'watch', url: socket(server), token: pass.token, user, volume: isMe(user) ? 0 : v.watchVolume }) // one's own is heard already
+    const pass = await watchPass(server, room, user, byServer)
+    if (v.watching?.user !== user) return
+    comesDirectly = 'stun' in pass
+    say(pass)
   } catch (e) {
     set({ watching: null })
     complain(e)
@@ -194,6 +250,7 @@ export async function watch(user: number) {
 }
 export function unwatch() {
   say({ do: 'unwatch' })
+  stopDirect('app')
   set({ watching: null })
 }
 export function setWatchVolume(value: number) {
@@ -201,15 +258,84 @@ export function setWatchVolume(value: number) {
   say({ do: 'watch_volume', value })
 }
 
+// ---- shared screens in windows of their own ------------------------------------------------------
+
+/** Each has a voice frame that only watches, and asks here for a pass: also again, when its line was cut. */
+const out = new Map<string, { server: string; room: number; user: number; window?: OutWindow }>()
+const streams = new BroadcastChannel(STREAMS)
+const tellOut = (m: ToStream) => streams.postMessage(m)
+
+export async function popOutScreen(user: number) {
+  const { server, room, watching } = v
+  if (!server || !room) return
+  popIn(user)
+  const { width = 1920, height = 1080 } = watching?.user === user ? watching : {}
+  const fit = Math.min(1, 1100 / width, 720 / height)
+  const own = isMe(user)
+  const name = liveOf(get(), server).people.find((p) => p.id === user)?.name ?? 'Someone'
+  const key = crypto.randomUUID()
+  out.set(key, { server, room, user })
+  try {
+    const window = await host.popOut({ title: own ? 'Your stream' : `${name}'s screen`, width: Math.round(width * fit), height: Math.round(height * fit), stream: { key, own, volume: v.watchVolume } })
+    const it = out.get(key)
+    // Voice was left while the window opened.
+    if (!it) return window.close()
+    it.window = window
+  } catch (e) {
+    out.delete(key)
+    return complain(e)
+  }
+  if (v.watching?.user === user) unwatch()
+}
+
+/** Closes the window someone's screen is in, or all of them. */
+function popIn(user?: number) {
+  for (const [key, it] of out) {
+    if (user !== undefined && it.user !== user) continue
+    out.delete(key)
+    stopDirect(key)
+    it.window?.close()
+  }
+}
+
+/** Of those windows, the ones that were told to watch directly. */
+const outDirect = new Set<string>()
+const signalTo = (server: string, to: number, data: Signal) => void tell(server, { type: 'signal', to, data }).catch(() => {})
+
+async function asked({ ask: key, onTop, signal, direct: comes, server: byServer }: FromStream) {
+  const it = out.get(key)
+  // To the one whose screen it was opened for, and nobody else.
+  if (signal) return it && signalTo(it.server, it.user, signal)
+  if (comes !== undefined) {
+    if (it && comes && outDirect.has(key)) startDirect(key, it.server, it.user)
+    else stopDirect(key)
+    return
+  }
+  // Left as it is when it can't be done, and the button with it.
+  if (onTop !== undefined) return it?.window?.onTop(onTop).then(() => tellOut({ key, onTop }), (e) => console.warn('on top:', e))
+  if (!it) return tellOut({ key, wrong: 'Open it from the voice room again.' })
+  try {
+    const pass = await watchPass(it.server, it.room, it.user, byServer)
+    if ('stun' in pass) outDirect.add(key)
+    else outDirect.delete(key)
+    if (out.has(key)) tellOut({ key, say: [{ do: 'sound', sound: toSend() }, { do: 'deafen', on: v.deaf }, pass] })
+  } catch (e) {
+    tellOut({ key, wrong: failure(e).text })
+  }
+}
+
 // ---- sharing -----------------------------------------------------------------------------------
 
-type ShareNews = { server: string; room: number; event: { event: string; reason?: string; text?: string; width?: number; height?: number; fps?: number; kbps?: number; dropped?: number; encoder?: string } }
+type ShareNews = { server: string; room: number; event: { event: string; direct?: number; server?: boolean; reason?: string; text?: string; width?: number; height?: number; fps?: number; kbps?: number; dropped?: number; encoder?: string } }
 
-export async function share(what: { source: object; sound: string; height: number; fps: number; cursor: boolean }) {
-  if (!v.server || !v.room) return
+export async function share(what: { source: object; sound: string; height: number | null; fps: number; cursor: boolean }, byPage = false) {
+  const { server, room } = v
+  if (!server || !room) return
   set({ sharing: { state: 'starting' } })
+  const start = () => call<{ height: number; fps: number; kbps: number }>('share_start', { server, room, ...what })
   try {
-    await call('share_start', { server: v.server, room: v.room, ...what })
+    if (byPage) await shareByPage(server, what.fps, start)
+    else await start()
   } catch (e) {
     set({ sharing: null })
     throw e
@@ -220,9 +346,10 @@ export const stopSharing = () => call('share_stop').catch(complain)
 function shareNews({ event: e }: ShareNews) {
   switch (e.event) {
     case 'starting': return set({ sharing: { state: 'starting', encoder: e.encoder } })
+    case 'sending': if (v.sharing) set({ sharing: { ...v.sharing, direct: e.direct, server: e.server } }); return
     case 'live':
       if (v.sharing?.state !== 'live') chime('live')
-      return set({ sharing: { state: 'live', height: e.height, fps: e.fps, encoder: e.encoder } })
+      return set({ sharing: { ...v.sharing, state: 'live', height: e.height, fps: e.fps, encoder: e.encoder } })
     case 'stats': if (v.sharing) set({ sharing: { ...v.sharing, kbps: e.kbps, dropped: e.dropped } }); return
     case 'log': return console.info('share:', e.text)
     case 'stopped':
@@ -251,8 +378,8 @@ export async function setOwnSound(c: Chime, file: File | null): Promise<string |
     setTimeout(() => done('late'), 10000)
   })
   taking.delete(c)
-  if (wrong) return { bad: 'That file isn\'t a sound the app can play. Use an MP3, WAV, OGG or M4A file.', long: 'That sound is too long. Use one of up to 15 seconds.', late: 'The sound couldn\'t be tried. Close Fireshare and open it again.' }[wrong]
-  try { await keepFile(c, data) } catch { return 'The sound couldn\'t be saved, so it\'s used until you close Fireshare.' }
+  if (wrong) return { bad: 'That file isn\'t a sound the app can play. Use an MP3, WAV, OGG or M4A file.', long: 'That sound is too long. Use one of up to 15 seconds.', late: 'The sound couldn\'t be tried. Close Hearth and open it again.' }[wrong]
+  try { await keepFile(c, data) } catch { return 'The sound couldn\'t be saved, so it\'s used until you close Hearth.' }
   const { [c]: _, ...rest } = get().settings.own_sounds ?? {}
   await saveSettings({ own_sounds: file ? { ...rest, [c]: file.name } : rest })
   return null
@@ -281,12 +408,56 @@ function hearOf(old: InVoice[], now: InVoice[]) {
   if (both.some(([o, p]) => o.watching && !p.watching)) chime('unwatched')
 }
 
+/** What the service says that has to do with going from app to app. */
+function directNews(server: string, m: NonNullable<News['message']>) {
+  if (m.type === 'share_end' && m.text && server === v.server) return note(m.text, true)
+  if (m.type === 'voice_end' && server === v.server && onlyDirect) {
+    off()
+    return note(m.why === 'refused' && m.text ? m.text : m.why === 'elsewhere' ? ENDED.elsewhere : ENDED.removed, true)
+  }
+  if (m.type === 'signal' && m.from && m.data) {
+    if (server === v.server) say({ do: 'signal', from: m.from, data: m.data })
+    for (const [key, it] of out) if (it.server === server && it.user === m.from) tellOut({ key, say: [{ do: 'signal', from: m.from, data: m.data }] })
+    return
+  }
+  if (m.type !== 'hello' && m.type !== 'voice') return
+  if (m.type === 'hello') {
+    // It may have forgotten while there was no connection.
+    for (const d of direct.values()) if (d.server === server) sayWatch(server, d.user, true)
+    if (server === v.server && onlyDirect && v.state !== 'joining') {
+      sayVoice()
+      set({ state: 'on' })
+    }
+  }
+  if (server !== v.server || !v.room) return
+  const here = m.voice?.[v.room] ?? []
+  // A service that started again doesn't know yet who is here.
+  if (!here.some((p) => isMe(p.user))) return
+  say({ do: 'people', users: here.map((p) => p.user) })
+  const shares = (user: number) => here.some((p) => p.user === user && p.sharing)
+  for (const [where, d] of direct) {
+    if (d.server !== server || shares(d.user)) continue
+    if (where === 'app') say({ do: 'watch_over', user: d.user })
+    else tellOut({ key: where, say: [{ do: 'watch_over', user: d.user }] })
+  }
+  // Over the server a screen may be gone for a moment only, so this has the last word there too.
+  if (liveOf(get(), server).routes.share === 'server') return
+  const over = (user: number) => !isMe(user) && !shares(user)
+  if (server === v.server && v.watching && !comesDirectly && over(v.watching.user)) say({ do: 'watch_over', user: v.watching.user })
+  for (const [key, it] of out) if (it.server === server && !outDirect.has(key) && over(it.user)) tellOut({ key, say: [{ do: 'watch_over', user: it.user }] })
+}
+
 let last = 0
-type News = { server: string; is: string; message?: { type: string; message?: Message; voice?: Record<number, InVoice[]> } }
+type News = { server: string; is: string; message?: { type: string; message?: Message; voice?: Record<number, InVoice[]>; from?: number; data?: Signal; why?: string; text?: string } }
 function roomsNews({ server, is, message: m }: News) {
   // Whoever came or went while the server couldn't be reached isn't news once it can.
-  if (is === 'offline' && server === v.server) there = null
+  if (is === 'offline' && server === v.server) {
+    there = null
+    if (onlyDirect && v.state === 'on') set({ state: 'reconnecting' })
+  }
+  if (is === 'no_rooms' && server === v.server && onlyDirect) return off()
   if (is !== 'message' || !m) return
+  directNews(server, m)
   if (m.type === 'message' && m.message) {
     const { room, user } = m.message
     const s = get()
@@ -311,13 +482,16 @@ const ENDED: Record<Ended, string> = {
 
 export function begin() {
   listen<News>('rooms', roomsNews)
+  listen<{ server: string }>('signed_out', ({ server }) => { if (server === v.server && onlyDirect) off() })
   listen<ShareNews>('share', shareNews)
+  startPageShare()
   listen<Sent>('upload', uploadNews)
   listen<boolean>('talk', (down) => {
     if (down !== v.talking && v.state === 'on' && usesKey() && !v.muted && !v.deaf) chime(down ? 'talk_on' : 'talk_off')
     set({ talking: down })
     apply()
   })
+  streams.addEventListener('message', ({ data: m }: MessageEvent<FromStream | ToStream>) => { if ('ask' in m) void asked(m) })
   window.addEventListener('message', (e: MessageEvent<FromVoice>) => {
     if (!frame || e.source !== frame.contentWindow || e.origin !== new URL(VOICE).origin && e.origin !== VOICE) return
     const m = e.data
@@ -356,13 +530,18 @@ export function begin() {
         return note(ENDED[m.why], true)
       case 'speaking': return set({ speaking: m.users })
       case 'line': return set({ ms: m.ms, over: m.over })
+      case 'apart': return set({ apart: m.users })
+      case 'signal': return v.server ? signalTo(v.server, m.to, m.data) : undefined
       case 'mic':
         set({ mic: m.ok ? 'ok' : m.why ?? 'none' })
-        if (!m.ok) note({ blocked: 'Windows doesn\'t let Fireshare use the microphone. Allow it in Windows\' privacy settings.', busy: 'Another program is keeping the microphone to itself.', none: 'No microphone was found. You can still listen.' }[m.why ?? 'none'], true)
+        if (!m.ok) note({ blocked: 'Windows doesn\'t let Hearth use the microphone. Allow it in Windows\' privacy settings.', busy: 'Another program is keeping the microphone to itself.', none: 'No microphone was found. You can still listen.' }[m.why ?? 'none'], true)
         return
       case 'watch':
         if (v.watching?.user !== m.user) return
+        if (m.state === 'playing' && v.server && comesDirectly) startDirect('app', v.server, m.user)
         if (m.state !== 'ended') return set({ watching: { user: m.user, state: m.state, width: m.width, height: m.height } })
+        stopDirect('app')
+        if (m.why === 'direct') return void watch(m.user, true)
         set({ watching: null })
         if (m.why !== 'removed' && !(m.why === 'over' && isMe(m.user))) note(m.why === 'over' ? 'They stopped sharing.' : 'The shared screen was cut off.', m.why !== 'over')
         return

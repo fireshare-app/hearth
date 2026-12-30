@@ -120,7 +120,7 @@ async fn only_media_comes_through_as_media() {
     assert!(!names.iter().any(|n| ["set-cookie", "access-control-allow-origin", "x-own"].contains(n)), "{names:?}");
     assert_eq!(got.headers["x-content-type-options"], "nosniff");
     let before = seen.lock().unwrap().len();
-    for path in ["/api/app/me", "/_rooms/", "//evil.example/_content/", "/_content/../api/app/me", "/_content/a#b"] {
+    for path in ["/api/app/me", "/_hearth/", "//evil.example/_content/", "/_content/../api/app/me", "/_content/a#b"] {
         assert!(media::get(&api, "fsd_t", path, None).await.is_err(), "{path}");
     }
     assert_eq!(seen.lock().unwrap().len(), before);
@@ -162,8 +162,13 @@ async fn an_endless_or_odd_answer_ends() {
     assert!(e.text.contains("isn't answering"), "{e}");
     let (a, _) = server(|_| answer("200 OK", "content-type: text/html\r\n", "<html>")).await;
     assert_eq!(Api::new(a).unwrap().info().await.unwrap_err().code, "not_fireshare");
-    let (a, _) = server(|_| answer("200 OK", "content-type: application/json\r\n", r#"{"fireshare":true,"api":2,"name":"x","rooms":true,"voice":true}"#)).await;
+    let (a, _) = server(|_| answer("200 OK", "content-type: application/json\r\n", r#"{"fireshare":true,"api":2,"name":"x","hearth":"on","voice":true}"#)).await;
     assert_eq!(Api::new(a).unwrap().info().await.unwrap_err().code, "old_app");
+    // One whose owner turned the app off, and one from before there was a Hearth.
+    let (a, _) = server(|_| answer("200 OK", "content-type: application/json\r\n", r#"{"fireshare":true,"api":1,"name":"x","hearth":"off","voice":false}"#)).await;
+    assert_eq!(Api::new(a).unwrap().info().await.unwrap_err().code, "hearth_off");
+    let (a, _) = server(|_| answer("200 OK", "content-type: application/json\r\n", r#"{"fireshare":true,"api":1,"name":"x","rooms":true,"voice":true}"#)).await;
+    assert_eq!(Api::new(a).unwrap().info().await.unwrap_err().code, "not_fireshare");
 }
 
 #[tokio::test]
@@ -171,7 +176,7 @@ async fn a_servers_picture_is_a_picture() {
     let long = format!("data:image/webp;base64,{}", "A".repeat(200_000));
     for (said, kept) in [("data:image/webp;base64,UklGRg==", true), ("data:image/svg+xml;base64,PHN2Zz4=", false), ("https://elsewhere.example/a.webp", false),
                          ("data:image/webp;base64,", false), ("data:image/webp;base64,AA')", false), (long.as_str(), false)] {
-        let body = format!(r#"{{"fireshare":true,"api":1,"name":"x","rooms":true,"voice":true,"picture":"{said}"}}"#);
+        let body = format!(r#"{{"fireshare":true,"api":1,"name":"x","hearth":"on","voice":true,"picture":"{said}"}}"#);
         let (a, _) = server(move |_| answer("200 OK", "content-type: application/json\r\n", &body)).await;
         assert_eq!(Api::new(a).unwrap().info().await.unwrap().picture.is_some(), kept, "{}", &said[..said.len().min(40)]);
     }

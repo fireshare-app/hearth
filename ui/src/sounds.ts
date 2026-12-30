@@ -33,6 +33,12 @@ export const SOUNDS: { title: string; list: About[] }[] = [
     { chime: 'watched', name: 'Someone starts watching', when: 'While you\'re the one sharing' },
     { chime: 'unwatched', name: 'Someone stops watching', when: 'While you\'re the one sharing' },
   ] },
+  { title: 'Game capture', list: [
+    { chime: 'record_on', name: 'Recording starts', when: 'Once it\'s really recording' },
+    { chime: 'record_off', name: 'Recording stops', when: 'Once the file is saved' },
+    { chime: 'clipped', name: 'Clip saved, or moment marked', when: 'After you press its keys' },
+    { chime: 'record_failed', name: 'Something went wrong', when: 'It couldn\'t start, or had to stop' },
+  ] },
 ]
 
 /** Quiet until turned on: they would sound each time a key is pressed. */

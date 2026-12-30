@@ -1,0 +1,22 @@
+{
+ "version": "9.1",
+ "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+ "files": [
+  {
+   "path": "ffmpeg.exe",
+   "offset": 192,
+   "packed": 38917468,
+   "size": 110590976,
+   "method": "deflate",
+   "sha256": "ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07"
+  },
+  {
+   "path": "LICENSE",
+   "offset": 119438513,
+   "packed": 11559,
+   "size": 35147,
+   "method": "deflate",
+   "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+  }
+ ]
+}

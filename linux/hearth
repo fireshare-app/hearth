@@ -1,0 +1,92 @@
+#!/bin/sh
+# Starts Hearth on Linux: the app's core, and its interface in a window of a Chrome-like
+# browser, with a profile of its own. Closing the window ends it.
+here=$(dirname "$(readlink -f "$0")")
+data="${XDG_DATA_HOME:-$HOME/.local/share}/hearth"
+page=http://127.0.0.1:5173
+umask 077
+
+# From a menu nobody sees what a program prints.
+wrong() {
+    echo "$1" >&2
+    [ -t 2 ] || notify-send -a Hearth Hearth "$1" 2>/dev/null
+    exit 1
+}
+
+# Snap and Flatpak browsers may only write to folders of their own.
+browser='' ; profile="$data/browser"
+for name in "$HEARTH_BROWSER" google-chrome google-chrome-stable chromium chromium-browser brave-browser microsoft-edge microsoft-edge-stable vivaldi; do
+    [ -n "$name" ] && command -v "$name" >/dev/null 2>&1 || continue
+    browser=$name
+    case "$(readlink -f "$(command -v "$name")")" in
+        */snap/*|*/snap) profile="$HOME/snap/chromium/common/hearth" ;;
+        *) if [ -d /snap/chromium ] && grep -qs snap "$(command -v "$name")"; then profile="$HOME/snap/chromium/common/hearth"; fi ;;
+    esac
+    break
+done
+if [ -z "$browser" ] && command -v flatpak >/dev/null 2>&1; then
+    for id in com.google.Chrome org.chromium.Chromium com.brave.Browser com.microsoft.Edge; do
+        flatpak info "$id" >/dev/null 2>&1 || continue
+        browser="flatpak run $id" ; profile="$HOME/.var/app/$id/hearth"
+        break
+    done
+fi
+[ -n "$browser" ] || wrong "Hearth needs Chrome, Chromium, Brave, Edge or Vivaldi. Install one, or name yours: HEARTH_BROWSER=my-browser"
+
+# The same as the Windows app has its own windows do (src-tauri/src/windows.rs). Voice and a
+# shared screen go on at full speed with a game over the window.
+# $browser is two words with Flatpak.
+show() {
+    $browser --app="$1" --class=Hearth --user-data-dir="$profile" --no-first-run --no-default-browser-check \
+        --autoplay-policy=no-user-gesture-required \
+        --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows \
+        --disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets,LocalNetworkAccessChecksWebRTC >/dev/null 2>&1
+}
+
+mkdir -p "$data/core" "$profile" && chmod 700 "$data" || wrong "Hearth can't write to $data."
+# It is running: another window of it, in the same browser.
+if [ -f "$data/running" ] && kill -0 "$(cat "$data/running")" 2>/dev/null; then
+    show "$page/"
+    exit
+fi
+
+HEARTH_PAGES="$here/ui" "$here/hearth-core" "$data/core" > "$data/log.txt" 2>&1 &
+core=$!
+echo $core > "$data/running"
+window=''
+over() {
+    kill $core $window 2>/dev/null
+    rm -f "$data/running"
+}
+trap over EXIT
+trap 'exit 1' INT TERM
+
+# It ends with 75 when a newer version of all of this is in its place.
+ended() {
+    wait $core
+    [ $? -eq 75 ] || return 0
+    over
+    trap - EXIT
+    exec "$here/hearth"
+}
+
+tries=0
+until key=$(sed -n 's/^ready //p' "$data/log.txt") && [ -n "$key" ]; do
+    if ! kill -0 $core 2>/dev/null; then
+        ended
+        wrong "Hearth didn't start: $(tail -n 1 "$data/log.txt")"
+    fi
+    tries=$((tries + 1))
+    [ $tries -le 50 ] || wrong "Hearth didn't start. See $data/log.txt"
+    sleep 0.2
+done
+
+show "$page/?key=$key" &
+window=$!
+while kill -0 $window 2>/dev/null; do
+    if ! kill -0 $core 2>/dev/null; then
+        ended
+        wrong "Hearth stopped. See $data/log.txt"
+    fi
+    sleep 0.5
+done

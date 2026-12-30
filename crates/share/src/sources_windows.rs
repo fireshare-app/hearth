@@ -1,7 +1,7 @@
 //! What there is to share on Windows, and how OBS is told to capture it.
 use crate::obs::{Data, Obs, c};
 use base64::Engine;
-use fireshare_share::protocol::{Screen, Sound, Source, Start, Window};
+use fireshare_share::protocol::{Device, Heard, Record, Screen, Sound, Source, Start, Window};
 use fireshare_share::sounds::{self, Process};
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
@@ -14,15 +14,20 @@ use windows::Win32::Devices::Display::{
 };
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, TRUE};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, IDXGIOutput6};
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Media::Audio::{
-    AudioSessionStateActive, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender,
+    AudioSessionStateActive, DEVICE_STATE_ACTIVE, EDataFlow, IAudioSessionControl2, IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator,
+    MMDeviceEnumerator, eCapture, eCommunications, eConsole, eRender,
 };
 use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
-use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
+use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, STGM_READ};
 use windows::Win32::System::Diagnostics::ToolHelp::*;
-use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+use windows::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
+use windows::Win32::UI::Shell::{QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, Interface, PCWSTR, PWSTR};
 
@@ -30,6 +35,9 @@ use windows::core::{BOOL, Interface, PCWSTR, PWSTR};
 const PREVIEW: (i32, i32) = (320, 180);
 /// Windows Graphics Capture, for both: it needs nothing put into the program captured.
 const WGC: i64 = 2;
+/// Whatever suits the screen: Windows' desktop duplication, which also shows a game that has
+/// the screen to itself, or the one above where that can't be used.
+const AUTO: i64 = 0;
 const PRIORITY_TITLE: i64 = 1;
 const PRIORITY_EXE: i64 = 2;
 
@@ -217,10 +225,7 @@ pub fn adapter(_source: &Source) -> u32 {
 /// brightness" of its HDR settings. With it, what isn't HDR looks to others as it does here.
 pub fn white(source: &Source) -> Option<f32> {
     unsafe {
-        let monitor = match source {
-            Source::Window { handle } => MonitorFromWindow(hwnd(*handle), MONITOR_DEFAULTTONEAREST),
-            Source::Screen { id } => MonitorFromRect(&screens().into_iter().find(|(s, _)| s.id == *id)?.1, MONITOR_DEFAULTTONEAREST),
-        };
+        let monitor = monitor(source)?;
         let mut info = MONITORINFOEXW::default();
         info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
         if !GetMonitorInfoW(monitor, (&raw mut info).cast()).as_bool() {
@@ -259,6 +264,27 @@ pub fn white(source: &Source) -> Option<f32> {
     }
 }
 
+fn monitor(source: &Source) -> Option<HMONITOR> {
+    unsafe {
+        Some(match source {
+            Source::Window { handle } => MonitorFromWindow(hwnd(*handle), MONITOR_DEFAULTTONEAREST),
+            Source::Screen { id } => MonitorFromRect(&screens().into_iter().find(|(s, _)| s.id == *id)?.1, MONITOR_DEFAULTTONEAREST),
+        })
+    }
+}
+
+/// Whether the screen this is on is in HDR now. Asked of the graphics driver, as OBS does:
+/// Windows also calls a screen with many colours an advanced one.
+pub fn is_hdr(source: &Source) -> bool {
+    let Some(monitor) = monitor(source) else { return false };
+    unsafe {
+        let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else { return false };
+        (0..).map_while(|i| factory.EnumAdapters1(i).ok()).flat_map(|card| (0..).map_while(move |i| card.EnumOutputs(i).ok()))
+            .filter_map(|o| o.cast::<IDXGIOutput6>().ok()?.GetDesc1().ok())
+            .any(|d| d.Monitor == monitor && d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)
+    }
+}
+
 pub fn still_there(source: &Source) -> bool {
     match source {
         Source::Window { handle } => unsafe { IsWindow(Some(hwnd(*handle))) }.as_bool(),
@@ -267,16 +293,28 @@ pub fn still_there(source: &Source) -> bool {
     }
 }
 
-pub fn picture(obs: &Obs, start: &Start) -> Option<*mut c_void> {
-    let (id, settings) = match &start.source {
+pub fn picture(obs: &Obs, start: &Start, force_sdr: bool) -> Option<*mut c_void> {
+    show(obs, &start.source, start.cursor, PRIORITY_TITLE, WGC, force_sdr)
+}
+
+/// What a recording sees. A game's window is found again by its program: many make a new one
+/// when their settings change. Unless it's to be HDR, in normal colours also on an HDR screen:
+/// OBS would make room for brighter ones than nearly any game has, and white would come out grey.
+pub fn recorded(obs: &Obs, source: &Source, cursor: bool, hdr: bool) -> Option<*mut c_void> {
+    show(obs, source, cursor, PRIORITY_EXE, AUTO, !hdr)
+}
+
+fn show(obs: &Obs, source: &Source, cursor: bool, priority: i64, screen_by: i64, force_sdr: bool) -> Option<*mut c_void> {
+    let (id, settings) = match source {
         Source::Window { handle } => (
             "window_capture",
-            Data::new(obs).str("window", &describe(hwnd(*handle))?).int("priority", PRIORITY_TITLE).int("method", WGC)
-                .bool("cursor", start.cursor).bool("client_area", true).bool("compatibility", false).bool("capture_audio", false),
+            Data::new(obs).str("window", &describe(hwnd(*handle))?).int("priority", priority).int("method", WGC)
+                .bool("cursor", cursor).bool("client_area", true).bool("compatibility", false).bool("capture_audio", false)
+                .bool("force_sdr", force_sdr),
         ),
         Source::Screen { id } => {
             screens().iter().find(|(s, _)| s.id == *id)?;
-            ("monitor_capture", Data::new(obs).str("monitor_id", id).int("method", WGC).bool("capture_cursor", start.cursor))
+            ("monitor_capture", Data::new(obs).str("monitor_id", id).int("method", screen_by).bool("capture_cursor", cursor).bool("force_sdr", force_sdr))
         }
     };
     let p = unsafe { (obs.obs_source_create)(c(id).as_ptr(), c("picture").as_ptr(), settings.ptr(), null_mut()) };
@@ -335,6 +373,187 @@ pub fn programs(start: &Start) -> Vec<u32> {
             sounds::choose(&sounding().unwrap_or_default(), &all, start.app_pid)
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// What a recording asks besides
+// ---------------------------------------------------------------------------
+
+/// The size of what a window draws, without its frame.
+pub fn inside(source: &Source) -> Option<(u32, u32)> {
+    if let Source::Window { handle } = source && !unsafe { IsIconic(hwnd(*handle)) }.as_bool() {
+        let mut r = RECT::default();
+        if unsafe { GetClientRect(hwnd(*handle), &mut r) }.is_ok() && r.right > 1 && r.bottom > 1 {
+            return Some((r.right as u32, r.bottom as u32));
+        }
+    }
+    size(source)
+}
+
+/// The largest window of a program now: the game itself, not what it opened beside it.
+pub fn window_of(pid: u32) -> Option<Source> {
+    all_windows().into_iter().filter(|&w| unsafe { IsWindowVisible(w) }.as_bool() && pid_of(w) == pid)
+        .filter_map(|w| inside(&Source::Window { handle: w.0 as isize as i64 }).map(|(a, b)| (a as u64 * b as u64, w)))
+        .max_by_key(|(area, _)| *area).map(|(_, w)| Source::Window { handle: w.0 as isize as i64 })
+}
+
+pub fn screen_of(source: &Source) -> Option<Source> {
+    let Source::Window { handle } = source else { return Some(source.clone()) };
+    unsafe {
+        let monitor = MonitorFromWindow(hwnd(*handle), MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        GetMonitorInfoW(monitor, &mut info).ok().ok()?;
+        screens().into_iter().find(|(_, r)| *r == info.rcMonitor).map(|(s, _)| Source::Screen { id: s.id })
+    }
+}
+
+/// Whether the program's largest window covers all of the screen it's on.
+pub fn fills_screen(pid: u32) -> bool {
+    let Some(Source::Window { handle }) = window_of(pid) else { return false };
+    unsafe {
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let mut r = RECT::default();
+        let known = GetMonitorInfoW(MonitorFromWindow(hwnd(handle), MONITOR_DEFAULTTONEAREST), &mut info).as_bool() && GetWindowRect(hwnd(handle), &mut r).is_ok();
+        let screen = info.rcMonitor;
+        known && r.left <= screen.left && r.top <= screen.top && r.right >= screen.right && r.bottom >= screen.bottom
+    }
+}
+
+pub fn runs(pid: u32) -> bool {
+    unsafe {
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+        let mut code = 0;
+        let known = GetExitCodeProcess(process, &mut code).is_ok();
+        let _ = CloseHandle(process);
+        // STILL_ACTIVE
+        known && code == 259
+    }
+}
+
+/// Has the graphics card do what a recording needs at once instead of in turns with the game.
+/// It's little, and measured beside a game that keeps the card busy, waiting for turns made one
+/// frame in a hundred twice as long. OBS means to do the same, and doesn't manage without
+/// being an administrator.
+pub fn hurry() {
+    #[link(name = "gdi32")]
+    unsafe extern "system" {
+        fn D3DKMTSetProcessSchedulingPriorityClass(process: windows::Win32::Foundation::HANDLE, class: i32) -> i32;
+    }
+    const HIGH: i32 = 4;
+    unsafe { D3DKMTSetProcessSchedulingPriorityClass(windows::Win32::System::Threading::GetCurrentProcess(), HIGH) };
+}
+
+/// Whether what someone types now goes to this program.
+pub fn in_front(pid: u32) -> bool {
+    pid_of(unsafe { GetForegroundWindow() }) == pid
+}
+
+/// The program someone uses now, if that is on the same screen as this.
+pub fn front_on(source: &Source) -> Option<u32> {
+    let front = unsafe { GetForegroundWindow() };
+    (!front.is_invalid() && monitor(source) == Some(unsafe { MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST) })).then(|| pid_of(front))
+}
+
+/// Whether Windows says a game has a screen to itself.
+pub fn has_the_screen() -> bool {
+    unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN)
+}
+
+/// Programs people talk with, for when their voices play on the same device as the game.
+const CHATS: [&str; 17] = ["discord", "discordptb", "discordcanary", "vesktop", "ts3client_win64", "ts3client_win32", "teamspeak", "teamspeak3", "mumble",
+                           "element", "guilded", "slack", "ms-teams", "teams", "zoom", "skype", "telegram"];
+
+/// One thing to listen to.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Listen {
+    Program(u32),
+    Speakers(String),
+    Microphone(String),
+}
+
+fn devices_of(all: &IMMDeviceEnumerator, flow: EDataFlow) -> windows::core::Result<Vec<Device>> {
+    let list = unsafe { all.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)? };
+    Ok((0..unsafe { list.GetCount()? }).filter_map(|i| {
+        let device = unsafe { list.Item(i) }.ok()?;
+        let name = unsafe { device.OpenPropertyStore(STGM_READ).ok()?.GetValue(&PKEY_Device_FriendlyName).ok()? }.to_string();
+        Some(Device { id: id_of(&device)?, name })
+    }).collect())
+}
+
+fn id_of(device: &IMMDevice) -> Option<String> {
+    unsafe {
+        let id = device.GetId().ok()?;
+        let text = id.to_string().ok();
+        CoTaskMemFree(Some(id.0.cast()));
+        text
+    }
+}
+
+fn everything_there_is() -> Option<IMMDeviceEnumerator> {
+    prepare();
+    unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }.ok()
+}
+
+/// The speakers Windows uses, and those it gives to voices.
+fn usual(all: &IMMDeviceEnumerator) -> (Option<String>, Option<String>) {
+    let of = |role| unsafe { all.GetDefaultAudioEndpoint(eRender, role) }.ok().and_then(|d| id_of(&d));
+    (of(eConsole), of(eCommunications))
+}
+
+/// Microphones, speakers, and whether games and voices play on the same ones.
+pub fn devices() -> (Vec<Device>, Vec<Device>, bool) {
+    let Some(all) = everything_there_is() else { return (vec![], vec![], true) };
+    let (games, voices) = usual(&all);
+    (devices_of(&all, eCapture).unwrap_or_default(), devices_of(&all, eRender).unwrap_or_default(), games == voices)
+}
+
+/// What to listen to for one part of a recording. More than one for voices, or none: nobody
+/// is talking.
+pub fn listen_to(heard: &Heard, record: &Record, everything: bool) -> Vec<Listen> {
+    let Some(all) = everything_there_is() else { return vec![] };
+    let named = |flow, wanted: &str| devices_of(&all, flow).unwrap_or_default().into_iter()
+        .find(|d| d.id == wanted || d.name == wanted || wanted.contains(d.name.as_str())).map(|d| d.id);
+    match heard {
+        Heard::Game => match (record.pid, &record.source) {
+            (Some(pid), _) => vec![Listen::Program(pid)],
+            (None, Source::Window { handle }) => vec![Listen::Program(pid_of(hwnd(*handle)))],
+            // Of the whole screen there is no one program.
+            (None, Source::Screen { .. }) => vec![Listen::Speakers("default".into())],
+        },
+        Heard::Everything => vec![Listen::Speakers("default".into())],
+        Heard::Microphone { device } => vec![Listen::Microphone(device.as_deref().and_then(|d| named(eCapture, d)).unwrap_or_else(|| "default".into()))],
+        Heard::App => vec![Listen::Program(record.app_pid)],
+        Heard::Chat { device } => {
+            let (games, voices) = usual(&all);
+            let device = device.as_deref().and_then(|d| named(eRender, d)).or(voices);
+            match device {
+                Some(device) if Some(&device) != games.as_ref() => vec![Listen::Speakers(device)],
+                // The game plays there too, and would be in it twice.
+                _ if everything => vec![],
+                _ => {
+                    let processes = processes();
+                    let is_chat = |pid: &u32| processes.get(pid).is_some_and(|p| CHATS.contains(&p.name.to_lowercase().trim_end_matches(".exe")));
+                    let mut windows: Vec<u32> = all_windows().into_iter().filter(|&w| unsafe { IsWindowVisible(w) }.as_bool()).map(pid_of).filter(is_chat).collect();
+                    windows.sort_unstable();
+                    windows.dedup();
+                    windows.into_iter().map(Listen::Program).collect()
+                }
+            }
+        }
+    }
+}
+
+pub fn hear(obs: &Obs, what: &Listen) -> Option<*mut c_void> {
+    let (kind, settings) = match what {
+        Listen::Speakers(id) => ("wasapi_output_capture", Data::new(obs).str("device_id", id)),
+        Listen::Microphone(id) => ("wasapi_input_capture", Data::new(obs).str("device_id", id)),
+        Listen::Program(pid) => {
+            let window = all_windows().into_iter().find(|&w| pid_of(w) == *pid && unsafe { IsWindowVisible(w) }.as_bool())?;
+            ("wasapi_process_output_capture", Data::new(obs).str("window", &describe(window)?).int("priority", PRIORITY_EXE))
+        }
+    };
+    let p = unsafe { (obs.obs_source_create)(c(kind).as_ptr(), c(&format!("{what:?}")).as_ptr(), settings.ptr(), null_mut()) };
+    (!p.is_null()).then_some(p)
 }
 
 pub fn sound(obs: &Obs, pid: u32, start: &Start) -> Option<*mut c_void> {

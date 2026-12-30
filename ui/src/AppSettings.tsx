@@ -1,12 +1,13 @@
 // The settings of the app itself, whichever server is open, or none.
 import { type CSSProperties, useEffect, useRef, useState } from 'react'
 import { type Chime, LOUDEST, QUIETEST } from '../voice/messages'
-import { call } from './bridge'
+import { LINUX, call } from './bridge'
+import { RecordingDock, VoiceDock } from './CapturePages'
+import { useCapture } from './capture'
 import { Icon } from './icons'
 import { type Obs, useObsDownload } from './SharePicker'
-import { VoicePanel } from './Sidebar'
 import { isOn, loudOf, SOUNDS } from './sounds'
-import { note, openPrefs, type PrefsTab, saveSettings, useStore } from './store'
+import { awayAfter, note, openPrefs, type PrefsTab, saveSettings, useStore } from './store'
 import { busyWith, install, later, look, update, useLook, useUpdate } from './updates'
 import { Button, bytes, Check, cx, Field, IconButton, Loading, Select, useLoad } from './ui'
 import { askDevices, playSound, setOwnSound, soundChanged, soundOf, testMic, useVoice } from './voice'
@@ -18,7 +19,7 @@ export function PrefsSidebar({ tab }: { tab: PrefsTab }) {
   const live = useVoice().state !== 'off'
   return (
     <aside className="sidebar prefs-side">
-      <header><b>App settings</b><small>{update ? `Fireshare ${update.version}` : 'Fireshare'}</small></header>
+      <header><b>App settings</b><small>{update ? `Hearth ${update.version}` : 'Hearth'}</small></header>
       <div className="scroll">
         <nav aria-label="App settings">
           {TABS.map(([value, icon, name]) => (
@@ -28,14 +29,21 @@ export function PrefsSidebar({ tab }: { tab: PrefsTab }) {
           ))}
         </nav>
       </div>
-      {live && <footer><VoicePanel /></footer>}
+      <Docks live={live} />
     </aside>
   )
+}
+
+function Docks({ live }: { live: boolean }) {
+  const recording = useCapture((c) => !!c.now?.live)
+  return live || recording ? <footer><RecordingDock /><VoiceDock /></footer> : null
 }
 
 export function PrefsScreen({ tab }: { tab: PrefsTab }) {
   return <main className="page prefs"><div className="scroll pad settings">{tab === 'general' ? <GeneralTab /> : tab === 'voice' ? <VoiceTab /> : tab === 'sounds' ? <SoundsTab /> : <UpdatesTab />}</div></main>
 }
+
+const AWAY = [[5, '5 minutes'], [10, '10 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [0, 'Never']] as const
 
 function GeneralTab() {
   const settings = useStore((s) => s.settings)
@@ -43,12 +51,19 @@ function GeneralTab() {
     <>
       <h1>General</h1>
       <div className="card list">
-        <Check title="Start with Windows" hint="Opens quietly beside the clock" on={!!settings.start_with_windows} onChange={(on) => void saveSettings({ start_with_windows: on })} />
-        <Check title="Keep running when closed" hint="Stay in voice and get messages. Quit it from its icon beside the clock." on={!settings.close_quits} onChange={(on) => void saveSettings({ close_quits: !on })} />
+        {!LINUX && <><Check title="Start with Windows" hint="Opens quietly beside the clock" on={!!settings.start_with_windows} onChange={(on) => void saveSettings({ start_with_windows: on })} />
+        <Check title="Keep running when closed" hint="Stay in voice and get messages. Quit it from its icon beside the clock." on={!settings.close_quits} onChange={(on) => void saveSettings({ close_quits: !on })} /></>}
+        <div className="row line-item">
+          <span><b>Show me as away</b><small>After this long without touching the keyboard, mouse or controller, or talking in voice</small></span>
+          <Select label="Show me as away" value={awayAfter(settings)} options={AWAY.map(([value, name]) => ({ value: value as number, name }))} onChange={(away_after) => void saveSettings({ away_after })} />
+        </div>
+      </div>
+      <h3>Chat</h3>
+      <div className="card list">
+        <Check title="Compact clips" hint="Show clips in chats as a small row, not a large picture" on={!!settings.compact_clips} onChange={(on) => void saveSettings({ compact_clips: on })} />
       </div>
       <h3>Screen sharing</h3>
       <ObsCard />
-      <p className="hint">Fireshare shares your screen with parts of OBS Studio. A new version of it comes with an update of Fireshare. An OBS you installed yourself isn't touched.</p>
     </>
   )
 }
@@ -59,17 +74,17 @@ function UpdatesTab() {
   useVoice() // What closing the app would cut off.
   if (!now) return <Loading />
   const busy = now.is === 'ready' ? busyWith() : null
-  const says = !now.able ? 'This version can\'t update itself. Run a newer installer to update it.'
+  const says = !now.able ? 'This version can\'t update itself. Download a newer one to update it.'
     : now.error ? now.error.text
       : { unknown: 'Not looked for a newer version yet.', looking: 'Looking for a newer version…', newest: 'You have the newest version.', found: `Version ${now.new} is available.`, fetching: `Downloading version ${now.new}. ${now.size ? `${bytes(now.have)} of ${bytes(now.size)}` : ''}`,
-        ready: `Version ${now.new} is downloaded. ${busy ? `${busy} Updating closes the app for a moment.` : 'Fireshare closes for a moment to install it.'}` }[now.is]
+        ready: `Version ${now.new} is downloaded. ${busy ? `${busy} Updating closes the app for a moment.` : 'Hearth closes for a moment to install it.'}` }[now.is]
   return (
     <>
       <h1>Updates</h1>
       <div className="card list">
         <div className="row line-item">
           <Icon name="download" />
-          <span><b>Fireshare {now.version}</b><small className={cx(now.able && now.error && 'error')} role={now.able && now.error ? 'alert' : 'status'}>{says}</small>
+          <span><b>Hearth {now.version}</b><small className={cx(now.able && now.error && 'error')} role={now.able && now.error ? 'alert' : 'status'}>{says}</small>
             {now.is === 'fetching' && <progress max={now.size || undefined} value={now.size ? now.have : undefined} aria-label="Download" />}</span>
           {now.able && (now.is === 'found' ? <Button look="main" onClick={() => void update()}>Update now</Button>
             : now.is === 'ready' ? <Button look="main" onClick={() => void install()}>Restart and update</Button>
@@ -79,7 +94,7 @@ function UpdatesTab() {
           onChange={(on) => { void saveSettings({ auto_update: on }); if (on && now.is === 'found') void call('update_fetch').catch(() => {}) }} />
       </div>
       {now.new && now.notes && <><h3>New in {now.new}</h3><p className="release-notes selectable">{now.notes}</p></>}
-      {now.able && <p className="hint">Fireshare looks for a newer version when it opens, on GitHub. Each one is checked to be from Fireshare before it's installed.</p>}
+      {now.able && <p className="hint">Hearth looks for a newer version when it opens, on GitHub. Each one is checked to be from its makers before it's installed.</p>}
     </>
   )
 }
@@ -94,7 +109,7 @@ export function UpdateNote() {
     <section className="update-note" role="status" aria-label="Update">
       <Icon name="download" />
       <div>
-        <b>{now.is === 'ready' ? `Fireshare ${now.new} is ready` : `Fireshare ${now.new} is available`}</b>
+        <b>{now.is === 'ready' ? `Hearth ${now.new} is ready` : `Hearth ${now.new} is available`}</b>
         <small>{now.is === 'fetching' ? 'Downloading…' : now.is === 'ready' && auto ? 'It\'s installed the next time you open the app.' : 'The app closes for a moment to update.'}</small>
         {now.is === 'fetching' ? <progress max={now.size || undefined} value={now.size ? now.have : undefined} aria-label="Download" /> : (
           <footer>
@@ -243,8 +258,10 @@ function ObsCard() {
   const busy = !!data?.busy
   useEffect(() => { if (busy) void fetch() }, [busy])
   if (!data) return failed ? <p className="error" role="alert">{failed}</p> : null
+  if (data.by_page) return <p className="hint">On Linux your desktop asks what to share, and the browser sends it.</p>
   const going = have !== null
   return (
+    <>
     <div className="card list">
       <div className="row line-item">
         <Icon name="screen" />
@@ -257,5 +274,7 @@ function ObsCard() {
         <Button busy={going} onClick={() => void fetch(data.ready)}>{data.ready ? 'Download again' : data.outdated ? 'Update' : 'Download'}</Button>
       </div>
     </div>
+    <p className="hint">Hearth shares your screen with parts of OBS Studio. A new version of it comes with an update of Hearth. An OBS you installed yourself isn't touched.</p>
+    </>
   )
 }
