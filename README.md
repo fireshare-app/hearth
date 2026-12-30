@@ -35,9 +35,8 @@
   <a href="https://github.com/fireshare-app/fireshare-desktop/issues">Report a Bug</a>
 </p>
 
-<!-- SCREENSHOT hero: the whole app in a voice room, with someone sharing a game and the chat open beside it. -->
 <p align="center">
-  <img src=".github/images/hero.svg" alt="Placeholder for a screenshot of Hearth" width="100%">
+  <img src=".github/images/hero.webp" alt="Hearth with six friends in a voice room. One of them is sharing a racing game, and the room's chat is open beside it" width="100%">
 </p>
 
 > [!NOTE]
@@ -63,9 +62,8 @@ There is no central Hearth account and no subscription. Your friends join with a
 - Shared screens that can go [straight from PC to PC](#how-it-works), so they don't use up the server's upload
 - Watch in the app, in full screen or in a window of its own
 
-<!-- SCREENSHOT voice: a voice room with several people, one of them speaking and one of them live. -->
 <p align="center">
-  <img src=".github/images/voice.svg" alt="Placeholder for a screenshot of a voice room with a shared screen" width="100%">
+  <img src=".github/images/voice.webp" alt="A voice room with six people. Two of them are talking and one is live" width="100%">
 </p>
 
 ### Text rooms
@@ -76,9 +74,8 @@ There is no central Hearth account and no subscription. Your friends join with a
 - Files sent to a room can stay out of the website's library
 - Moderation with timeouts, bans and blocked words, shared with the rest of Fireshare
 
-<!-- SCREENSHOT chat: a text room with a clip playing, a few reactions and the list of people. -->
 <p align="center">
-  <img src=".github/images/chat.svg" alt="Placeholder for a screenshot of a text room with a clip in it" width="100%">
+  <img src=".github/images/chat.webp" alt="A text room with a clip in a message, reactions under it and the list of people beside it" width="100%">
 </p>
 
 ### Private messages
@@ -103,9 +100,8 @@ There is no central Hearth account and no subscription. Your friends join with a
 - Deletes the oldest recordings when space runs out, but never your clips or anything you chose to keep
 - Records the game's window from outside and puts no code into the game
 
-<!-- SCREENSHOT capture: the Sessions or Clips page, with recordings from a few games. -->
 <p align="center">
-  <img src=".github/images/capture.svg" alt="Placeholder for a screenshot of the game capture page" width="100%">
+  <img src=".github/images/capture.webp" alt="The game capture page while a game is being recorded, with buttons to stop, clip the last minute and mark a moment" width="100%">
 </p>
 
 ### Clip editor
@@ -115,9 +111,8 @@ There is no central Hearth account and no subscription. Your friends join with a
 - Add text, and set the volume of each sound track
 - The recording stays as it was: every clip is a new file
 
-<!-- SCREENSHOT editor: a session open in the editor, with the filmstrip and waveform visible. -->
 <p align="center">
-  <img src=".github/images/editor.svg" alt="Placeholder for a screenshot of the clip editor" width="100%">
+  <img src=".github/images/editor.webp" alt="The clip editor, with a recording's filmstrip and waveform, and a clip cut from it" width="100%">
 </p>
 
 ### Your library
@@ -127,9 +122,8 @@ There is no central Hearth account and no subscription. Your friends join with a
 - Uploads that pick up where they stopped after a dropped connection
 - A profile for each person, with their videos, images and games, a banner, a bio and an animated picture
 
-<!-- SCREENSHOT library: the Videos page, with a grid of clips from several games. -->
 <p align="center">
-  <img src=".github/images/library.svg" alt="Placeholder for a screenshot of the library" width="100%">
+  <img src=".github/images/library.webp" alt="The Videos page: a grid of clips from several games" width="100%">
 </p>
 
 ## Why Hearth
