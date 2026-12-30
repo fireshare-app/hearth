@@ -1,18 +1,44 @@
-# Signs an installer, writes the list by which apps find it, and drafts a GitHub release with
-# both. Run by the Windows workflow for a tag. -DryRun stops before GitHub.
+# Signs what was built for Windows and Linux, writes the list by which apps find it, and drafts
+# a GitHub release with all of it. Run by the Build workflow for a tag. -DryRun stops before GitHub.
 param([Parameter(Mandatory)][string]$Folder, [Parameter(Mandatory)][string]$Tag, [Parameter(Mandatory)][string]$Repo, [switch]$DryRun)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
+$Folder = (Resolve-Path $Folder).Path
 $version = $Tag -replace '^v', ''
-$name = "Hearth_${version}_x64-setup.exe"
-$installer = Join-Path (Resolve-Path $Folder) $name
-# Its name is signed along with it, and is how an app knows which version it was given.
-if (-not (Test-Path $installer)) { throw "There is no $name. Is the version in Cargo.toml the same as the tag?" }
-if (-not (Get-Content (Join-Path $root 'crates/core/update.pub') -Raw)) { throw 'crates/core/update.pub is empty: apps could not check this release. See BUILDING.md.' }
+$public = Get-Content (Join-Path $root 'crates/core/update.pub') -Raw
+if (-not $public) { throw 'crates/core/update.pub is empty: apps could not check this release. See BUILDING.md.' }
 if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { throw 'The secret TAURI_SIGNING_PRIVATE_KEY is not set.' }
 
-node (Join-Path $root 'ui/node_modules/@tauri-apps/cli/tauri.js') signer sign $installer
-if ($LASTEXITCODE -ne 0) { throw 'It could not be signed.' }
+# Which key it is, of a public key or a signature as Tauri writes them.
+function Read-KeyId([string]$text) {
+    $lines = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($text.Trim())) -split "`n"
+    [BitConverter]::ToString([Convert]::FromBase64String($lines[1].Trim()), 2, 8)
+}
+
+# `Built` is signed along with the file, and is how an app knows which version it was given, and for
+# what system (crates/core/src/update.rs). `Given` stays the same in every release, so that
+# github.com/<this>/releases/latest/download/<Given> is always the newest: Fireshare's website
+# links to it. Don't change it.
+$systems = @(
+    @{ Platform = 'windows-x86_64'; Name = 'Windows'; Built = "Hearth_${version}_x64-setup.exe"; Given = 'Hearth-Windows-x64.exe' }
+    @{ Platform = 'linux-x86_64'; Name = 'Linux'; Built = "Hearth_${version}_x64-linux.tar.gz"; Given = 'Hearth-Linux-x64.tar.gz' }
+)
+$platforms = @{}
+$sums = @()
+$files = @()
+foreach ($s in $systems) {
+    $built = Join-Path $Folder $s.Built
+    if (-not (Test-Path $built)) { throw "There is no $($s.Built). Is the version in Cargo.toml the same as the tag?" }
+    node (Join-Path $root 'ui/node_modules/@tauri-apps/cli/tauri.js') signer sign $built
+    if ($LASTEXITCODE -ne 0) { throw "$($s.Built) could not be signed." }
+    $signature = (Get-Content "$built.sig" -Raw).Trim()
+    if ((Read-KeyId $signature) -ne (Read-KeyId $public)) { throw 'The secret key is not the one crates/core/update.pub belongs to: no app would take this release.' }
+    $given = Join-Path $Folder $s.Given
+    Copy-Item $built $given
+    $platforms[$s.Platform] = @{ url = "https://github.com/$Repo/releases/download/$Tag/$($s.Given)"; signature = $signature }
+    $sums += "| $($s.Name) | ``$($s.Given)`` | ``$((Get-FileHash $given).Hash.ToLower())`` |"
+    $files += $given
+}
 
 # What is new, from the message of the tag.
 $notes = ''
@@ -25,13 +51,13 @@ $list = @{
     version = $version
     notes = $notes
     pub_date = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-    platforms = @{ 'windows-x86_64' = @{ url = "https://github.com/$Repo/releases/download/$Tag/$name"; signature = (Get-Content "$installer.sig" -Raw).Trim() } }
+    platforms = $platforms
 }
-$latest = Join-Path (Resolve-Path $Folder) 'latest.json'
+$latest = Join-Path $Folder 'latest.json'
 [IO.File]::WriteAllText($latest, ($list | ConvertTo-Json -Depth 5))
+$about = Join-Path $Folder 'notes.md'
+[IO.File]::WriteAllText($about, (@($notes, '', '| | File | SHA-256 |', '| --- | --- | --- |') + $sums -join "`n"))
 if ($DryRun) { return }
 
-$about = Join-Path (Resolve-Path $Folder) 'notes.md'
-[IO.File]::WriteAllText($about, "$notes`n`nSHA-256 of the installer: ``$((Get-FileHash $installer).Hash.ToLower())``")
-gh release create $Tag $installer $latest --repo $Repo --draft --title "Hearth $version" --notes-file $about
+gh release create $Tag @files $latest --repo $Repo --draft --title "Hearth $version" --notes-file $about
 if ($LASTEXITCODE -ne 0) { throw 'The release could not be drafted.' }
