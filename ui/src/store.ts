@@ -72,6 +72,10 @@ export type Settings = {
   chat_width?: number
   /** Clips in chats as a low row, and not as a large picture. */
   compact_clips?: boolean
+  /** What links lead to, which the app asks each site for. Not there: yes. */
+  link_previews?: boolean
+  /** The previews someone hid here, the newest last. */
+  hidden_previews?: string[]
   volumes?: Record<string, Record<number, number>>
   close_quits?: boolean; start_with_windows?: boolean; auto_update?: boolean
   share?: { height: number | null; fps: number }
@@ -231,6 +235,14 @@ export async function leaveServer(id: string) {
 export async function saveSettings(change: Partial<Settings>) {
   set({ settings: { ...state.settings, ...change } })
   await call('settings_save', Object.fromEntries(Object.entries(change).map(([k, v]) => [k, v ?? null]))).catch(complain)
+}
+
+/** The settings are one small file: past this many, the ones hidden first show again. */
+const MOST_HIDDEN = 400
+/** Hides the preview of one link in one message, on this PC only, or shows it again. */
+export function hidePreview(which: string, hide: boolean) {
+  const others = (state.settings.hidden_previews ?? []).filter((x) => x !== which)
+  void saveSettings({ hidden_previews: hide ? [...others, which].slice(-MOST_HIDDEN) : others })
 }
 
 // ---- rooms --------------------------------------------------------------------------------------

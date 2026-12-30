@@ -1,10 +1,12 @@
 //! Hearth's window: what fireshare-core does, with an interface in front of it.
 //!
-//! Three kinds of content are kept apart in it.
+//! Four kinds of content are kept apart in it.
 //! - The interface (ui/src), at the app's own address. It may call the commands below.
 //! - The voice frame (ui/voice), which runs LiveKit's client and connects to servers. It is on
 //!   an address of its own that Tauri takes for another site, so it can call nothing.
-//! - Pictures and videos from servers, at fsmedia:, which are never documents.
+//! - Pictures and videos from servers and of links, at fsmedia:, which are never documents.
+//! - The players of a few video sites, in a frame of their own (ui/src/PageCard.tsx). They're
+//!   on their site's address, so they can call nothing either.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod clipboard;
 #[cfg(windows)]

@@ -1,3 +1,4 @@
+import '../voice/freeze'
 import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/inter/wght.css'
 import './style.css'

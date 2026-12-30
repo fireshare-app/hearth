@@ -2,6 +2,7 @@
 // (direct.ts): it plays everyone, sends the microphone, and shows a shared screen. It is a page of its own on an address of its own, so
 // what a server sends into it can't reach the app's commands, and it holds nothing but a pass
 // into one room that is good for two minutes.
+import './freeze'
 import {
   createLocalAudioTrack, DisconnectReason, type LocalAudioTrack, type Participant, type RemoteParticipant, type RemoteTrack,
   type RemoteTrackPublication, Room, RoomEvent, Track,
