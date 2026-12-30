@@ -1,7 +1,7 @@
 // The settings of the app itself, whichever server is open, or none.
 import { type CSSProperties, useEffect, useRef, useState } from 'react'
 import { type Chime, LOUDEST, QUIETEST } from '../voice/messages'
-import { call } from './bridge'
+import { LINUX, call } from './bridge'
 import { RecordingDock, VoiceDock } from './CapturePages'
 import { useCapture } from './capture'
 import { Icon } from './icons'
@@ -51,8 +51,8 @@ function GeneralTab() {
     <>
       <h1>General</h1>
       <div className="card list">
-        <Check title="Start with Windows" hint="Opens quietly beside the clock" on={!!settings.start_with_windows} onChange={(on) => void saveSettings({ start_with_windows: on })} />
-        <Check title="Keep running when closed" hint="Stay in voice and get messages. Quit it from its icon beside the clock." on={!settings.close_quits} onChange={(on) => void saveSettings({ close_quits: !on })} />
+        {!LINUX && <><Check title="Start with Windows" hint="Opens quietly beside the clock" on={!!settings.start_with_windows} onChange={(on) => void saveSettings({ start_with_windows: on })} />
+        <Check title="Keep running when closed" hint="Stay in voice and get messages. Quit it from its icon beside the clock." on={!settings.close_quits} onChange={(on) => void saveSettings({ close_quits: !on })} /></>}
         <div className="row line-item">
           <span><b>Show me as away</b><small>After this long without touching the keyboard, mouse or controller, or talking in voice</small></span>
           <Select label="Show me as away" value={awayAfter(settings)} options={AWAY.map(([value, name]) => ({ value: value as number, name }))} onChange={(away_after) => void saveSettings({ away_after })} />
@@ -64,7 +64,6 @@ function GeneralTab() {
       </div>
       <h3>Screen sharing</h3>
       <ObsCard />
-      <p className="hint">Hearth shares your screen with parts of OBS Studio. A new version of it comes with an update of Hearth. An OBS you installed yourself isn't touched.</p>
     </>
   )
 }
@@ -75,7 +74,7 @@ function UpdatesTab() {
   useVoice() // What closing the app would cut off.
   if (!now) return <Loading />
   const busy = now.is === 'ready' ? busyWith() : null
-  const says = !now.able ? 'This version can\'t update itself. Run a newer installer to update it.'
+  const says = !now.able ? 'This version can\'t update itself. Download a newer one to update it.'
     : now.error ? now.error.text
       : { unknown: 'Not looked for a newer version yet.', looking: 'Looking for a newer version…', newest: 'You have the newest version.', found: `Version ${now.new} is available.`, fetching: `Downloading version ${now.new}. ${now.size ? `${bytes(now.have)} of ${bytes(now.size)}` : ''}`,
         ready: `Version ${now.new} is downloaded. ${busy ? `${busy} Updating closes the app for a moment.` : 'Hearth closes for a moment to install it.'}` }[now.is]
@@ -259,8 +258,10 @@ function ObsCard() {
   const busy = !!data?.busy
   useEffect(() => { if (busy) void fetch() }, [busy])
   if (!data) return failed ? <p className="error" role="alert">{failed}</p> : null
+  if (data.by_page) return <p className="hint">On Linux your desktop asks what to share, and the browser sends it.</p>
   const going = have !== null
   return (
+    <>
     <div className="card list">
       <div className="row line-item">
         <Icon name="screen" />
@@ -273,5 +274,7 @@ function ObsCard() {
         <Button busy={going} onClick={() => void fetch(data.ready)}>{data.ready ? 'Download again' : data.outdated ? 'Update' : 'Download'}</Button>
       </div>
     </div>
+    <p className="hint">Hearth shares your screen with parts of OBS Studio. A new version of it comes with an update of Hearth. An OBS you installed yourself isn't touched.</p>
+    </>
   )
 }

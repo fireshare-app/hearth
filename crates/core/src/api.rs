@@ -151,9 +151,10 @@ impl Api {
         self.call(method, path, Some(token), query, body).await
     }
 
-    /// Leave to send a screen into a room: the sharing program's token, which stays here.
+    /// Leave to send a screen into a room: which way it goes, and the token for sending it over
+    /// the server, which stays here.
     pub async fn share(&self, token: &str, room: u64) -> Result<Value> {
-        self.call(Method::POST, &format!("/api/rooms/{room}/share"), Some(token), &[], None).await
+        self.call(Method::POST, &format!("/api/rooms/{room}/share"), Some(token), &[], Some(&json!({"direct": true}))).await
     }
 }
 

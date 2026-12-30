@@ -4,7 +4,7 @@ import { call, failure, type Failure, host, listen, type Picked, thumb } from '.
 import type { Chime } from '../voice/messages'
 import type { CapPage } from './capture'
 import { forgetKept } from './kept'
-import type { Attached, InVoice, Me, Message, Person, Room, Server } from './types'
+import type { Attached, InVoice, Me, Message, Person, Room, Route, Server } from './types'
 
 export type Page =
   | { at: 'text'; room: number } | { at: 'voice'; room: number; chat?: true } | { at: 'videos' } | { at: 'video'; id: string }
@@ -33,6 +33,9 @@ export type Live = {
   pins: Record<number, number>
   /** The most a shared screen may be. A height of null: as large as the screen is. */
   share: { height: number | null; fps: number; mbps: number }
+  routes: { share: Route; voice: Route }
+  /** Who tells this PC how it is seen from outside, for connecting directly. */
+  stun: string[]
 }
 
 export type Sending = {
@@ -116,6 +119,8 @@ export function useStore<T>(pick: (s: State) => T): T {
 const NOTHING: Live = {
   status: 'connecting', me: null, rooms: [], people: [], voice: {}, newest: {}, read: {}, talk: {}, typing: {}, pins: {},
   share: { height: 1080, fps: 60, mbps: 8 },
+  // A server from before there was a choice says nothing of it.
+  routes: { share: 'server', voice: 'server' }, stun: [],
 }
 export const liveOf = (s: State, id: string | null): Live => (id && s.live[id]) || NOTHING
 export const useLive = (id: string | null) => useStore((s) => liveOf(s, id))
@@ -228,6 +233,7 @@ export async function saveSettings(change: Partial<Settings>) {
 type Incoming = {
   type: string; nonce?: string; message?: Message; id?: number; room?: number; user?: number; code?: string; text?: string
   rooms?: Room[]; people?: Person[]; voice?: Record<number, InVoice[]>; me?: Me
+  routes?: Live['routes']; stun?: string[]
   reactions?: Message['reactions']; pinned?: boolean
 }
 
@@ -244,7 +250,7 @@ function heard(id: string, is: string, m?: Incoming) {
   switch (m.type) {
     case 'hello':
       if (liveOf(state, id).status === 'offline') void refresh(id)
-      setLive(id, { status: 'online', me: m.me ?? null, rooms: m.rooms ?? [], people: m.people ?? [], voice: m.voice ?? {} })
+      setLive(id, { status: 'online', me: m.me ?? null, rooms: m.rooms ?? [], people: m.people ?? [], voice: m.voice ?? {}, routes: m.routes ?? NOTHING.routes, stun: m.stun ?? [] })
       if (left) sayLeft(id)
       return void catchUp(id)
     case 'rooms': return setLive(id, { rooms: m.rooms ?? [] })

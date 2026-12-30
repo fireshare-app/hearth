@@ -1,5 +1,6 @@
 import { type ButtonHTMLAttributes, type KeyboardEvent, useRef, useState } from 'react'
 import { RecordingDock } from './CapturePages'
+import { LINUX } from './bridge'
 import { openCapture, useCapture } from './capture'
 import { EditProfile } from './EditProfile'
 import { useHasGames } from './Games'
@@ -25,7 +26,7 @@ export function Rail() {
   const live = useStore((s) => s.live)
   return (
     <nav className="rail" aria-label="Capture, servers and settings">
-      {servers.length > 0 && <><button type="button" className="capture" title="Game capture" aria-label={recording ? 'Game capture, recording' : 'Game capture'} aria-current={capture} onClick={() => openCapture()}><Icon name="camera" size={24} />{recording && <b>REC</b>}</button>
+      {servers.length > 0 && !LINUX && <><button type="button" className="capture" title="Game capture" aria-label={recording ? 'Game capture, recording' : 'Game capture'} aria-current={capture} onClick={() => openCapture()}><Icon name="camera" size={24} />{recording && <b>REC</b>}</button>
       <hr /></>}
       {servers.map((s) => {
         const l = live[s.id]

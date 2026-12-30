@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 base64 = "0.22"
+fireshare-relay = { path = "../relay" }
 fireshare-share = { path = "../share" }
 flate2 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
@@ -15,17 +16,27 @@ http = "1"
 keyring = { version = "3", features = ["apple-native", "windows-native"] }
 minisign-verify = "0.3"
 rand = "0.9"
-# Windows' own TLS and certificates: a server with a certificate from a company's or a home's
-# own authority works once Windows trusts it, and there is no second list to keep up to date.
-reqwest = { version = "0.12", default-features = false, features = ["cookies", "json", "multipart", "native-tls", "stream", "charset"] }
+reqwest = { version = "0.12", default-features = false, features = ["cookies", "json", "multipart", "stream", "charset"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
-tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
+tokio-tungstenite = "0.26"
 tokio-util = { version = "0.7", features = ["io"] }
 url = "2"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
+
+# Windows' own TLS and certificates: a server with a certificate from a company's or a home's
+# own authority works once Windows trusts it, and there is no second list to keep up to date.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
+tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
+
+# The test build for Linux (tools/linux-test) is one file that needs no OpenSSL there. The
+# certificates it trusts are the system's all the same.
+[target.'cfg(target_os = "linux")'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-native-roots"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [

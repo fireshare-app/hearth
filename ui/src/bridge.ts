@@ -12,9 +12,12 @@ export type PopOut = { title: string; width: number; height: number } & ({ video
 export type OutWindow = { close: () => void; onTop: (on: boolean) => Promise<void> }
 export type Picked = { file: number; name: string; size: number; kind: 'video' | 'image' | null; title?: string }
 
-const DEV = import.meta.env.DEV
+/** Built with `--mode bridge`, it runs in a browser too: that is Hearth for Linux. */
+const DEV = import.meta.env.DEV || import.meta.env.MODE === 'bridge'
 const inApp = isTauri()
 const WINDOWS = navigator.userAgent.includes('Windows')
+/** Hearth for Linux, in a browser's window, which has no recording or start with the system. */
+export const LINUX = !inApp && navigator.userAgent.includes('Linux')
 const BRIDGE = 'http://127.0.0.1:5175'
 
 export function failure(e: unknown): Failure {
@@ -23,7 +26,7 @@ export function failure(e: unknown): Failure {
 }
 
 async function overHttp<T>(what: string, args: object): Promise<T> {
-  const r = await fetch(`${BRIDGE}/call/${what}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(args) })
+  const r = await fetch(`${BRIDGE}/call/${what}`, { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify(args) })
   const v = await r.json()
   if (!r.ok) throw v
   return v
@@ -36,7 +39,7 @@ export function call<T = null>(what: string, args: object = {}): Promise<T> {
 let source: EventSource | undefined
 export function listen<T>(event: string, heard: (payload: T) => void): () => void {
   if (DEV && !inApp) {
-    source ??= new EventSource(`${BRIDGE}/events`)
+    source ??= new EventSource(`${BRIDGE}/events`, { withCredentials: true })
     const on = (e: MessageEvent) => heard(JSON.parse(e.data))
     source.addEventListener(event, on)
     return () => source?.removeEventListener(event, on)
@@ -64,7 +67,7 @@ export const host = {
   pastePicture: async (picture: Blob): Promise<Picked[]> => {
     const bytes = new Uint8Array(await picture.arrayBuffer())
     if (!DEV || inApp) return invoke('paste_picture', bytes)
-    const r = await fetch(`${BRIDGE}/call/dev_paste_picture`, { method: 'POST', body: bytes })
+    const r = await fetch(`${BRIDGE}/call/dev_paste_picture`, { method: 'POST', credentials: 'include', body: bytes })
     if (!r.ok) throw await r.json()
     return r.json()
   },
@@ -86,7 +89,7 @@ export const host = {
   addGame: () => (DEV && !inApp ? overHttp<boolean>('dev_capture_game', {}) : invoke<boolean>('capture_pick', { what: 'game' })),
   openRecordings: (inside: string, folder: string) => (inApp ? invoke<null>('capture_open', { inside, folder }) : Promise.resolve(null)),
   showRecording: (id: number) => (inApp ? invoke<null>('capture_show', { id }) : Promise.resolve(null)),
-  showDownload: (id: number) => (inApp ? invoke<null>('download_show', { id }) : Promise.resolve(null)),
+  showDownload: (id: number) => (inApp ? invoke<null>('download_show', { id }) : overHttp<unknown>('dev_show_download', { id })),
   inVoice: (on: boolean) => { if (inApp) void invoke('in_voice', { on }) },
   minimize: () => { if (inApp) void getCurrentWindow().minimize() },
   maximize: () => { if (inApp) void getCurrentWindow().toggleMaximize() },
