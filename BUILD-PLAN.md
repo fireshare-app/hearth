@@ -365,7 +365,7 @@ The older `/setup-password?token=` links put their token in the query string. Wo
 - LiveKit and its clients use Google's STUN servers by default. We set our own list or a fixed address, so members'
   addresses aren't sent to a third party without the owner choosing it.
 - Sharing starts only from the picker. OBS turns off Windows' own capture border, so the app shows its own small "You're sharing"
-  bar, on top of other windows, for as long as the share runs.
+  bar, on top of other windows, until the share ends or the bar is hidden. Hiding it lasts for that share.
   Nothing on the server can start a share or open a microphone.
 - **OBS is cut down.** Only the capture, encoder and WHIP plugins ship: no browser source, scripting or remote control. It never opens
   data from a server except the WHIP reply, and never reads the person's own OBS settings.
