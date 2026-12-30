@@ -64,8 +64,8 @@ pub fn sound(_obs: &Obs, _pid: u32, _start: &Start) -> Option<*mut c_void> {
     None
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum Listen {}
+/// What was asked for: nothing here listens to it.
+pub type Listen = Heard;
 
 pub fn recorded(obs: &Obs, _source: &Source, _cursor: bool, _hdr: bool) -> Option<*mut c_void> {
     let p = unsafe { (obs.obs_source_create)(c("color_source_v3").as_ptr(), c("picture").as_ptr(), colour(obs, 7).ptr(), null_mut()) };
@@ -112,8 +112,8 @@ pub fn listen_to(_heard: &Heard, _record: &Record, _everything: bool) -> Vec<Lis
     vec![]
 }
 
-pub fn hear(_obs: &Obs, what: &Listen) -> Option<*mut c_void> {
-    match *what {}
+pub fn hear(_obs: &Obs, _what: &Listen) -> Option<*mut c_void> {
+    None
 }
 
 pub fn hurry() {}
