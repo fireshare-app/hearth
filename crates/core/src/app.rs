@@ -4,6 +4,7 @@ use crate::address::{self, Address};
 use crate::api::{Api, SignIn};
 use crate::capture::Capture;
 use crate::cards::Cards;
+use crate::download::{self, Wanted};
 use crate::pictures::Pictures;
 use crate::rooms::{self, Rooms};
 use crate::share::{Places, Share};
@@ -37,6 +38,12 @@ pub struct App {
     uploads: Mutex<HashMap<u64, tokio::task::AbortHandle>>,
     /// Uploads take turns, a file at a time.
     turn: Arc<tokio::sync::Semaphore>,
+    /// Where clips and pictures are saved, and those that were, by the number of their download.
+    downloads: Mutex<PathBuf>,
+    saving: Mutex<HashMap<u64, tokio::task::AbortHandle>>,
+    saved: Mutex<HashMap<u64, PathBuf>>,
+    /// A few at a time.
+    savers: Arc<tokio::sync::Semaphore>,
     pictures: Pictures,
     share: Arc<Share>,
     pub capture: Arc<Capture>,
@@ -72,6 +79,8 @@ struct SendRooms { server: String, message: Value }
 #[derive(Deserialize)]
 struct Upload { server: String, file: u64, #[serde(default)] details: Details }
 #[derive(Deserialize)]
+struct Download { server: String, #[serde(flatten)] wanted: Wanted }
+#[derive(Deserialize)]
 /// `height` null: as large as the source is, if the server allows that.
 struct ShareTo { server: String, room: u64, source: Source, sound: Sound, height: Option<u32>, fps: u32, #[serde(default)] cursor: bool }
 
@@ -89,6 +98,7 @@ impl App {
         let app = Arc::new(App {
             capture, updates, cards: Cards::new(), data: data.into(), device: device.into(), servers, pictures: Pictures::open(pictures),
             apis: Default::default(), rooms: Default::default(), files: Default::default(), uploads: Default::default(),
+            downloads: Mutex::new(crate::capture::windows::downloads()), saving: Default::default(), saved: Default::default(), savers: Arc::new(tokio::sync::Semaphore::new(3)),
             turn: Arc::new(tokio::sync::Semaphore::new(1)), share: Arc::new(Share::new(places)), fetching: Default::default(),
             settings: Mutex::new(settings), count: AtomicU64::new(1), emit,
         });
@@ -193,6 +203,13 @@ impl App {
             }
             "upload_stop" => {
                 if let Some(task) = a["id"].as_u64().and_then(|id| self.uploads.lock().unwrap().remove(&id)) {
+                    task.abort();
+                }
+                Ok(Value::Null)
+            }
+            "download" => self.download(args(a)?),
+            "download_stop" => {
+                if let Some(task) = a["id"].as_u64().and_then(|id| self.saving.lock().unwrap().remove(&id)) {
                     task.abort();
                 }
                 Ok(Value::Null)
@@ -470,6 +487,50 @@ impl App {
         });
         uploads.insert(id, task.abort_handle());
         Ok(id.into())
+    }
+
+    /// Saves a clip or a picture on this PC. The interface hears how it goes, and never where to.
+    fn download(self: &Arc<Self>, a: Download) -> Result<Value> {
+        let (api, token) = self.known(&a.server)?;
+        let folder = self.downloads.lock().unwrap().clone();
+        let id = self.count.fetch_add(1, Ordering::Relaxed);
+        let app = self.clone();
+        // Held until the task is on the list, so it can't come off it first.
+        let mut saving = self.saving.lock().unwrap();
+        let task = tokio::spawn(async move {
+            let title = a.wanted.name();
+            (app.emit)("download", json!({"id": id, "is": "going", "title": title, "have": 0, "size": null}));
+            let _turn = app.savers.clone().acquire_owned().await;
+            let last = Mutex::new(Instant::now());
+            let result = download::save(&api, &token, &a.wanted, &folder, |have, size| {
+                let mut last = last.lock().unwrap();
+                if last.elapsed() >= Duration::from_millis(200) {
+                    *last = Instant::now();
+                    (app.emit)("download", json!({"id": id, "is": "going", "title": title, "have": have, "size": size}));
+                }
+            }).await;
+            let said = match app.watched(&a.server, &token, result) {
+                Ok(path) => {
+                    app.saved.lock().unwrap().insert(id, path);
+                    json!({"id": id, "is": "done", "title": title})
+                }
+                Err(e) => json!({"id": id, "is": "failed", "title": title, "error": e}),
+            };
+            app.saving.lock().unwrap().remove(&id);
+            (app.emit)("download", said);
+        });
+        saving.insert(id, task.abort_handle());
+        Ok(id.into())
+    }
+
+    /// Where a download went, to show it there.
+    pub fn saved(&self, id: u64) -> Result<PathBuf> {
+        self.saved.lock().unwrap().get(&id).filter(|p| p.is_file()).cloned().ok_or_else(|| Error::new("file", "That file isn't there any more."))
+    }
+
+    /// Somewhere else than Windows' folder for it: for tests, and working on the interface.
+    pub fn save_in(&self, folder: PathBuf) {
+        *self.downloads.lock().unwrap() = folder;
     }
 
     async fn start_share(self: &Arc<Self>, a: ShareTo) -> Result<Value> {

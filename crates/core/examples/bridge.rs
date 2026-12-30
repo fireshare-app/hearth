@@ -139,6 +139,9 @@ async fn main() {
     let app = App::new(&data, "Development", Box::<InMemory>::default(), places, Arc::new(move |name: &str, v: Value| {
         let _ = to.send((name.into(), v.to_string()));
     }));
+    if let Some(folder) = std::env::var_os("FIRESHARE_DOWNLOADS") {
+        app.save_in(folder.into());
+    }
     tokio::spawn(app.clone().run());
     let routes = Router::new().route("/call/{what}", post(call)).route("/events", get(events)).route("/media/{*path}", get(media))
         .layer(from_fn(page_only)).with_state(Bridge { app, news, files: given.collect() });

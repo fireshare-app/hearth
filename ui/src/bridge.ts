@@ -86,6 +86,7 @@ export const host = {
   addGame: () => (DEV && !inApp ? overHttp<boolean>('dev_capture_game', {}) : invoke<boolean>('capture_pick', { what: 'game' })),
   openRecordings: (inside: string, folder: string) => (inApp ? invoke<null>('capture_open', { inside, folder }) : Promise.resolve(null)),
   showRecording: (id: number) => (inApp ? invoke<null>('capture_show', { id }) : Promise.resolve(null)),
+  showDownload: (id: number) => (inApp ? invoke<null>('download_show', { id }) : Promise.resolve(null)),
   inVoice: (on: boolean) => { if (inApp) void invoke('in_voice', { on }) },
   minimize: () => { if (inApp) void getCurrentWindow().minimize() },
   maximize: () => { if (inApp) void getCurrentWindow().toggleMaximize() },

@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { failure, host, media, thumb } from './bridge'
+import { copyLink, download, downloadHint, useCardMenu } from './Downloads'
 import { Icon } from './icons'
 import { Picture, picturesOf } from './Picture'
 import { ask, attach, back, can, complain, go, note, useLive, useStore } from './store'
@@ -14,11 +15,12 @@ const By = ({ server, who }: { server: string; who: Uploader }) => who && <span 
 
 export function VideoGrid({ server, videos, games }: { server: string; videos: Video[]; games?: Game[] | null }) {
   const { count, end } = useStretch(videos.length, [videos])
+  const { on, menu } = useCardMenu(server)
   return (
     <>
       <div className="grid">
         {videos.slice(0, count).map((v) => (
-          <button key={v.video_id} type="button" className="clip" onClick={() => go({ at: 'video', id: v.video_id })}>
+          <button key={v.video_id} type="button" className="clip" onClick={() => go({ at: 'video', id: v.video_id })} {...on(v)}>
             <span className="picture">
               <img src={thumb(server, { type: 'video', id: v.video_id })} alt="" loading="lazy" />
               <i>{v.view_count}<Icon name="eye" size={14} /></i><b>{duration(v.info.duration)}</b>
@@ -33,23 +35,26 @@ export function VideoGrid({ server, videos, games }: { server: string; videos: V
         ))}
       </div>
       {end}
+      {menu}
     </>
   )
 }
 
 export function ImageGrid({ server, images }: { server: string; images: Image[] }) {
   const { count, end } = useStretch(images.length, [images])
+  const { on, menu } = useCardMenu(server)
   return (
     <>
       <div className="masonry">
         {images.slice(0, count).map((i) => (
-          <button key={i.image_id} type="button" aria-label={i.info.title} onClick={() => go({ at: 'image', id: i.image_id })} style={{ aspectRatio: `${i.info.width || 16} / ${i.info.height || 9}` }}>
+          <button key={i.image_id} type="button" aria-label={i.info.title} onClick={() => go({ at: 'image', id: i.image_id })} {...on(i)} style={{ aspectRatio: `${i.info.width || 16} / ${i.info.height || 9}` }}>
             <img src={thumb(server, { type: 'image', id: i.image_id })} alt={i.info.title} loading="lazy" />
             <span>{i.info.title}</span>
           </button>
         ))}
       </div>
       {end}
+      {menu}
     </>
   )
 }
@@ -201,14 +206,13 @@ function Details({ server, item, mayEdit, mayDelete, onSaved }: { server: string
   )
 }
 
-function Actions({ server, kind, id }: { server: string; kind: 'video' | 'image'; id: string }) {
+/** `file` is what can be downloaded, unless it's locked. */
+function Actions({ server, kind, id, file }: { server: string; kind: 'video' | 'image'; id: string; file: Video | Image | null }) {
   const live = useLive(server)
-  const origin = useStore((s) => s.servers.find((x) => x.id === server)?.origin)
   const [choosing, setChoosing] = useState<{ x: number; y: number } | null>(null)
   const rooms = live.rooms.filter((r) => r.kind === 'text')
   // It waits there with what is being written, to be sent with that.
   const post = (room: number) => { attach(server, room, { type: kind, id }); go({ at: 'text', room }) }
-  const copy = () => navigator.clipboard.writeText(`${origin}/${kind === 'video' ? 'w' : 'i'}/${id}`).then(() => note('Link copied.'), () => note('The link couldn\'t be copied.', true))
   return (
     <>
       {live.status === 'online' && !live.me?.restriction && rooms.length > 0 && <Button icon="hash" className="shrinks" title="Post to a room" aria-haspopup={rooms.length > 1 ? 'menu' : undefined} onClick={(e) => {
@@ -216,7 +220,8 @@ function Actions({ server, kind, id }: { server: string; kind: 'video' | 'image'
         const { left, bottom } = e.currentTarget.getBoundingClientRect()
         setChoosing({ x: left, y: bottom + 4 })
       }}><span>Post to a room</span></Button>}
-      <Button icon="link" className="shrinks" title="Copy link" onClick={copy}><span>Copy link</span></Button>
+      <Button icon="link" className="shrinks" title="Copy link" onClick={() => void copyLink(server, kind, id)}><span>Copy link</span></Button>
+      {file && <Button icon="download" className="shrinks" title={downloadHint(file)} onClick={() => download(server, file)}><span>Download</span></Button>}
       {choosing && (
         <ContextMenu at={choosing} label="Post to a room" className="rooms-menu" onClose={() => setChoosing(null)}>
           {rooms.map((r) => <button key={r.id} type="button" role="menuitem" onClick={() => post(r.id)}><Icon name="hash" size={17} /><span>{r.name}</span></button>)}
@@ -386,7 +391,7 @@ export function VideoDetails({ server, id }: { server: string; id: string }) {
   return (
     <>
       <main className="page">
-        <header className="page-head"><IconButton icon="back" label="Back" onClick={back} /><h1>{v.info.title}</h1><p /><Actions server={server} kind="video" id={id} /></header>
+        <header className="page-head"><IconButton icon="back" label="Back" onClick={back} /><h1>{v.info.title}</h1><p /><Actions server={server} kind="video" id={id} file={locked ? null : v} /></header>
         <div className="scroll video-page">
           {locked ? <Locked server={server} id={id} onOpen={reload} /> : <Player server={server} video={v} />}
           <div className="pad">
@@ -417,7 +422,7 @@ export function ImageDetails({ server, id }: { server: string; id: string }) {
   return (
     <>
       <main className="page">
-        <header className="page-head"><IconButton icon="back" label="Back" onClick={back} /><h1>{i.info.title}</h1><p /><Actions server={server} kind="image" id={id} /></header>
+        <header className="page-head"><IconButton icon="back" label="Back" onClick={back} /><h1>{i.info.title}</h1><p /><Actions server={server} kind="image" id={id} file={i} /></header>
         <div className={cx('scroll', 'picture-page')}><Picture ways={picturesOf(i).map((w) => media(server, w))} alt={i.info.title} /></div>
       </main>
       <aside className="details"><h2>Details</h2><Details key={`${id}/${turn}`} server={server} mayEdit={mineOr(me, i.uploader, 'edit_any', 'edit_own')} mayDelete={mineOr(me, i.uploader, 'delete_any', 'delete_own')} onSaved={() => { reload(); setTimeout(() => setTurn((t) => t + 1), 600) }}

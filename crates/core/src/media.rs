@@ -132,9 +132,11 @@ async fn fetch(api: &Api, token: Option<&str>, path_and_query: &str, range: Opti
     let range_header = range.map(|(a, b)| format!("bytes={a}-{b}"));
     let pairs: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes()).into_owned().collect();
     let mut request = api.request(Method::GET, path, token)?.query(&pairs).timeout(Duration::from_secs(120));
-    if let Some(r) = &range_header {
-        request = request.header(header::RANGE, r);
+    let mut headers = HeaderMap::new();
+    if let Some(r) = range_header.as_deref().and_then(|r| HeaderValue::from_str(r).ok()) {
+        headers.insert(header::RANGE, r);
     }
+    request = request.headers(headers.clone());
     if let Some(etag) = etag {
         request = request.header(header::IF_NONE_MATCH, etag);
     }
@@ -145,7 +147,7 @@ async fn fetch(api: &Api, token: Option<&str>, path_and_query: &str, range: Opti
     }
     let moved = response.status().is_redirection();
     if moved {
-        response = follow(api, &response, range_header.as_deref()).await?;
+        response = follow(api, &response, &headers, Some(Duration::from_secs(120))).await?;
     }
     if !response.status().is_success() {
         return Err(match api::answer(response).await {
@@ -174,6 +176,36 @@ async fn fetch(api: &Api, token: Option<&str>, path_and_query: &str, range: Opti
     Ok(Again::New(Media { status, headers, body, keep }))
 }
 
+/// The file itself, to be saved: from `from` on, unless it isn't the one with this mark any more.
+/// It takes as long as it takes, while something keeps coming.
+pub(crate) async fn open(api: &Api, token: &str, path_and_query: &str, from: Option<u64>, mark: Option<&str>) -> Result<Response> {
+    let mut headers = HeaderMap::new();
+    if let Some(range) = from.and_then(|from| HeaderValue::from_str(&format!("bytes={from}-")).ok()) {
+        headers.insert(header::RANGE, range);
+        if let Some(mark) = mark.and_then(|m| HeaderValue::from_str(m).ok()) {
+            headers.insert(header::IF_RANGE, mark);
+        }
+    }
+    let (path, query) = path_and_query.split_once('?').unwrap_or((path_and_query, ""));
+    let pairs: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes()).into_owned().collect();
+    let mut response = api.request(Method::GET, path, Some(token))?.query(&pairs).headers(headers.clone()).send().await.map_err(net::failed)?;
+    if response.status().is_redirection() {
+        response = follow(api, &response, &headers, None).await?;
+    }
+    if !response.status().is_success() {
+        return Err(match api::answer(response).await {
+            Err(e) => e,
+            Ok(_) => Error::new("server", "The server had a problem."),
+        });
+    }
+    // The page of a sign-in in front of the server, say.
+    let said = response.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_ascii_lowercase();
+    if said.starts_with("text/") || said.contains("json") || said.contains("xml") {
+        return Err(Error::new("type", "That isn't a picture or a video."));
+    }
+    Ok(response)
+}
+
 /// A recording on this PC, a part at a time as from a server.
 pub(crate) async fn local(path: &std::path::Path, range: Option<&str>) -> Result<Media> {
     use tokio::io::{AsyncReadExt, AsyncSeekExt};
@@ -193,7 +225,7 @@ pub(crate) async fn local(path: &std::path::Path, range: Option<&str>) -> Result
 }
 
 /// Media kept in a bucket: once, to another place, without the token.
-async fn follow(api: &Api, response: &Response, range: Option<&str>) -> Result<Response> {
+async fn follow(api: &Api, response: &Response, headers: &HeaderMap, within: Option<Duration>) -> Result<Response> {
     let circle = || Error::new("redirect", "The server sent the app in a circle.");
     let to = response.headers().get(header::LOCATION).and_then(|v| v.to_str().ok())
         .and_then(|l| response.url().join(l).ok()).ok_or_else(circle)?;
@@ -202,9 +234,9 @@ async fn follow(api: &Api, response: &Response, range: Option<&str>) -> Result<R
         return Err(circle());
     }
     let leads = net::elsewhere(&api.address, &to, api.stranger).await?;
-    let mut request = api.bucket(leads)?.get(to).timeout(Duration::from_secs(120));
-    if let Some(r) = range {
-        request = request.header(header::RANGE, r);
+    let mut request = api.bucket(leads)?.get(to).headers(headers.clone());
+    if let Some(within) = within {
+        request = request.timeout(within);
     }
     let response = request.send().await.map_err(net::failed)?;
     match response.status() {

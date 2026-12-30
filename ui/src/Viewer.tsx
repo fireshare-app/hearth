@@ -2,6 +2,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { useAwake, useFull } from './awake'
 import { failure, host, media } from './bridge'
+import { download, downloadHint, Downloads } from './Downloads'
 import { Locked, Player, waysOf } from './Library'
 import { Picture, picturesOf } from './Picture'
 import { ask, complain, go, set, useStore } from './store'
@@ -52,12 +53,15 @@ function Open({ server, media: m, full: atOnce }: { server: string; media: Attac
         <header>
           <h2>{data?.info.title}</h2>
           <span className="buttons stay">
+            {data && !locked && <IconButton icon="download" label={downloadHint(data)} onClick={() => download(server, data)} />}
             {data && !locked && <IconButton icon="popout" label="Open in its own window" onClick={() => void out()} />}
             {data && !locked && <IconButton icon={full ? 'unfull' : 'full'} label={full ? 'Leave full screen' : 'Full screen'} onClick={toggle} />}
             {data && <IconButton icon="pencil" label="Edit details" onClick={() => { close(); go(m.type === 'video' ? { at: 'video', id: m.id } : { at: 'image', id: m.id }) }} />}
             <IconButton icon="close" label="Close" onClick={close} />
           </span>
         </header>
+        {/* The app's own is behind this. */}
+        <div className="corner"><Downloads /></div>
       </div>
     </dialog>
   )
