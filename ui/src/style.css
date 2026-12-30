@@ -364,6 +364,11 @@ kbd { font: 600 11px 'Cascadia Mono', Consolas, monospace; }
 .media-image img { max-width: 100%; max-height: 300px; min-height: 60px; }
 /* Snug against the bottom and what is beside it. */
 .composer { flex: none; min-height: var(--foot); border-top: 1px solid var(--line); background: var(--raised); }
+/* What went wrong, on top of the field. It grows from there, so it seems to slide out from behind it. */
+.field-note { flex: none; display: grid; grid-template-rows: 1fr; background: #4a1220; color: var(--text); animation: field-note .22s ease-out; } .field-note.leaving { animation: field-note-out .18s ease-in forwards; }
+.field-note > div { min-height: 0; overflow: hidden; } .field-note p { display: flex; align-items: center; gap: 10px; padding: 8px 11px 8px 21px; border-top: 1px solid #93293c; } .field-note span { flex: 1; overflow-wrap: anywhere; }
+.field-note svg { flex: none; } .field-note p > svg { color: var(--pink); } .field-note .icon-button { flex: none; width: 30px; height: 30px; } .field-note .icon-button:hover { background: #6d2032; } .side-chat .field-note p { padding-left: 14px; }
+@keyframes field-note { from { grid-template-rows: 0fr; } } @keyframes field-note-out { to { grid-template-rows: 0fr; } }
 .composer.held { display: flex; align-items: center; padding: 8px 16px; color: var(--dim); }
 .composer:focus-within { border-color: #3a6ea5; }
 .write { display: flex; align-items: flex-end; gap: 4px; padding: 11px; }
@@ -555,4 +560,5 @@ kbd { font: 600 11px 'Cascadia Mono', Consolas, monospace; }
   /* Only the icon, still named for whoever has it read out. */
   .shrinks > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .shrinks { padding: 0 11px; }
 }
-@media (prefers-reduced-motion: reduce) { .loading { animation-duration: 3s; } .slides:hover .sliding.long > span { animation: none; white-space: normal; } }
+/* Its end is waited for, so it is short and not left out. */
+@media (prefers-reduced-motion: reduce) { .field-note, .field-note.leaving { animation-duration: 1ms; } .loading { animation-duration: 3s; } .slides:hover .sliding.long > span { animation: none; white-space: normal; } }

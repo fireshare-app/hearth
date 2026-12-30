@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { host } from './bridge'
+import { failure, host } from './bridge'
 import { Icon } from './icons'
 import { Said } from './LinkCards'
 import { ClipPicker, MediaCard } from './MediaCard'
@@ -9,7 +9,7 @@ import { PostFiles, Waiting } from './PostFiles'
 import { usePeopleMenu } from './Talks'
 import { EmojiPicker, Reactions, react } from './Reactions'
 import { RoomDialog } from './Sidebar'
-import { addFiles, addRecording, attach, can, complain, dropUpload, go, has, isUnread, loadOlder, loadTalk, markRead, pasted, sendWritten, tell, useLive, useStore, write, writingIn } from './store'
+import { addFiles, addRecording, attach, can, closeFieldNote, complain, dropUpload, go, has, isUnread, loadOlder, loadTalk, markRead, noteAt, pasted, sendWritten, showField, tell, useLive, useStore, write, writingIn } from './store'
 import type { Attached, Message, Person } from './types'
 import { Avatar, Button, clock, Confirm, cx, Empty, IconButton, Loading, Modal, nameColorOf, Select } from './ui'
 import { goWatch } from './voice'
@@ -217,6 +217,17 @@ export function MessageList({ server, room, onReply, small, shown }: { server: s
   )
 }
 
+/** What went wrong with the message being written. It slides out from behind the field, and goes by itself. */
+function FieldNote({ text, onGone, onClose }: { text: string; onGone: () => void; onClose: () => void }) {
+  const [leaving, setLeaving] = useState(false)
+  useEffect(() => { const t = setTimeout(() => setLeaving(true), 15_000); return () => clearTimeout(t) }, [])
+  return (
+    <div className={cx('field-note', leaving && 'leaving')} role="alert" onAnimationEnd={() => { if (leaving) onGone() }}>
+      <div><p><Icon name="warn" size={17} /><span>{text}</span><IconButton icon="close" size={16} label="Close" onClick={() => { setLeaving(true); onClose() }} /></p></div>
+    </div>
+  )
+}
+
 export function Composer({ server, room, name, reply, onReplied }: { server: string; room: number; name: string; reply?: Message | null; onReplied?: () => void }) {
   const live = useLive(server)
   const { text, media } = useStore((s) => writingIn(s, server, room))
@@ -229,6 +240,8 @@ export function Composer({ server, room, name, reply, onReplied }: { server: str
   const count = media.length + files.length
   useEffect(() => { if (count) box.current?.focus() }, [count])
   const held = live.me?.restriction
+  const wrong = useStore((s) => (s.fieldNote?.at === `${server}/${room}` ? s.fieldNote : null))
+  useLayoutEffect(() => (held ? undefined : showField(server, room)), [server, room, !held])
   useEffect(() => {
     if (held) return
     const paste = (e: ClipboardEvent) => {
@@ -250,10 +263,11 @@ export function Composer({ server, room, name, reply, onReplied }: { server: str
     onReplied?.()
   }
   if (held) return <div className="composer held">{held.kind === 'ban' ? 'You\'re banned from chat here.' : 'You\'re timed out, and can read but not write.'}</div>
-  const upload = () => { setPicking(false); host.pickFiles().then((f) => addFiles(server, f, room), complain) }
+  const upload = () => { setPicking(false); host.pickFiles().then((f) => addFiles(server, f, room), (e) => noteAt(server, room, failure(e).text)) }
   return (
     <>
     <PostFiles server={server} room={room} name={name} />
+    {wrong && <FieldNote key={wrong.key} text={wrong.text} onGone={() => closeFieldNote(wrong.key)} onClose={() => box.current?.focus()} />}
     <div className="composer">
       {reply && <p className="replying"><Icon name="reply" size={14} />Replying to <b>{reply.name}</b><IconButton icon="close" size={14} label="Don't reply" onClick={onReplied} /></p>}
       {count > 0 && (
