@@ -103,6 +103,12 @@ async fn stop_sharing(core: State<'_, Core>) -> Result<(), Error> {
     core.call("share_stop", Value::Null).await.map(|_| ())
 }
 
+/// Only the bar may call this, and it's the window that asks which is hidden.
+#[tauri::command]
+fn hide_bar(window: tauri::WebviewWindow) {
+    let _ = window.hide();
+}
+
 /// The folder recordings go to, or a program that is a game, from Windows' own dialog. False
 /// when nothing was chosen.
 #[tauri::command]
@@ -184,7 +190,7 @@ fn main() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--quiet"])))
         .register_asynchronous_uri_scheme_protocol("fsmedia", protocols::media)
         .register_uri_scheme_protocol("fsvoice", |_, request| protocols::voice(&request))
-        .invoke_handler(tauri::generate_handler![call, pick_files, paste_files, paste_picture, open_link, take_link, in_voice, pop_out, stop_sharing, capture_pick, capture_open, capture_show])
+        .invoke_handler(tauri::generate_handler![call, pick_files, paste_files, paste_picture, open_link, take_link, in_voice, pop_out, stop_sharing, hide_bar, capture_pick, capture_open, capture_show])
         .setup(|app| {
             let handle = app.handle().clone();
             let emit = {
