@@ -127,12 +127,12 @@ impl Updates {
     pub fn new(data: &Path, emit: Emit) -> Updates {
         // To try it out with a list and a key of one's own. Not in a release.
         let own = |name: &str| if cfg!(debug_assertions) { std::env::var(name).ok() } else { None };
-        Updates::from(&own("FIRESHARE_UPDATE_LIST").unwrap_or_else(|| LIST.into()), &own("FIRESHARE_UPDATE_KEY").unwrap_or_else(|| KEY.into()), env!("CARGO_PKG_VERSION"), data, emit)
+        Updates::from(OURS, &own("FIRESHARE_UPDATE_LIST").unwrap_or_else(|| LIST.into()), &own("FIRESHARE_UPDATE_KEY").unwrap_or_else(|| KEY.into()), env!("CARGO_PKG_VERSION"), data, emit)
     }
 
-    fn from(list: &str, public: &str, version: &str, data: &Path, emit: Emit) -> Updates {
+    fn from(system: System, list: &str, public: &str, version: &str, data: &Path, emit: Emit) -> Updates {
         let updates = Updates {
-            system: OURS, list: list.into(), key: key(public), version: version.into(), folder: data.join("update"),
+            system, list: list.into(), key: key(public), version: version.into(), folder: data.join("update"),
             now: Mutex::new(Now { is: Is::Unknown, found: None, error: None, have: 0, size: 0 }), one: Default::default(), emit,
         };
         if updates.waiting().is_some() {
@@ -326,7 +326,7 @@ mod tests {
 
     fn app(list: &str, version: &str, data: &Path) -> Updates {
         // What was signed for these tests is one for Windows.
-        Updates { system: WINDOWS, ..Updates::from(list, PUBLIC, version, data, Arc::new(|_: &str, _: Value| ())) }
+        Updates::from(WINDOWS, list, PUBLIC, version, data, Arc::new(|_: &str, _: Value| ()))
     }
 
     #[test]
@@ -378,7 +378,7 @@ mod tests {
             assert!(!data.join("update").exists());
         }
         // Without the owner's key.
-        let none = Updates::from(&release("9.9.9", INSTALLER).await, "", "0.1.0", &data, Arc::new(|_: &str, _: Value| ()));
+        let none = Updates::from(OURS, &release("9.9.9", INSTALLER).await, "", "0.1.0", &data, Arc::new(|_: &str, _: Value| ()));
         assert_eq!(none.state()["able"], false);
         assert!(none.look().await.is_err());
     }
