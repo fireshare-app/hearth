@@ -6,13 +6,14 @@ use crate::capture::Capture;
 use crate::cards::Cards;
 use crate::direct::{Direct, Lately};
 use crate::download::{self, Wanted};
+use crate::pages::Pages;
 use crate::pictures::Pictures;
 use crate::rooms::{self, Rooms};
 use crate::share::{Places, Share};
 use crate::store::{Secrets, Server, Servers};
 use crate::update::{self, Updates};
 use crate::upload::{self, Details};
-use crate::{Error, Result, media, runtime};
+use crate::{Error, Result, media, private, runtime};
 use fireshare_share::protocol::{ANY_HEIGHT, Event, Sound, Source, Start, bitrate};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -53,6 +54,8 @@ pub struct App {
     pub capture: Arc<Capture>,
     pub updates: Updates,
     cards: Cards,
+    pub(crate) posts: private::Posts,
+    pages: Pages,
     fetching: tokio::sync::Mutex<()>,
     settings: Mutex<Value>,
     count: AtomicU64,
@@ -96,11 +99,12 @@ impl App {
         let servers = Servers::open(&data.join("servers.json"), secrets);
         let pictures = places.data.join("pictures");
         let (folder, known) = (pictures.clone(), servers.list().into_iter().map(|s| s.id).collect::<Vec<_>>());
+        private::tidy(data, &known);
         std::thread::spawn(move || Pictures::tidy(&folder, &known));
         let capture = Capture::new(data, places.clone(), emit.clone());
         let updates = Updates::new(&places.data, emit.clone());
         let app = Arc::new(App {
-            capture, updates, cards: Cards::new(), data: data.into(), device: device.into(), servers, pictures: Pictures::open(pictures),
+            capture, updates, cards: Cards::new(), posts: Default::default(), pages: Pages::new(), data: data.into(), device: device.into(), servers, pictures: Pictures::open(pictures),
             apis: Default::default(), rooms: Default::default(), files: Default::default(), uploads: Default::default(),
             downloads: Mutex::new(crate::capture::windows::downloads()), saving: Default::default(), saved: Default::default(), savers: Arc::new(tokio::sync::Semaphore::new(3)),
             turn: Arc::new(tokio::sync::Semaphore::new(1)), share: Arc::new(Share::new(places)), direct: Default::default(), lately: Default::default(), fetching: Default::default(),
@@ -129,6 +133,9 @@ impl App {
         }
         if let Some(what) = what.strip_prefix("capture_") {
             return self.capture.call(what, a).await;
+        }
+        if let Some(what) = what.strip_prefix("private_") {
+            return self.private_call(what, a).await;
         }
         match what {
             "servers" => Ok(self.servers.list().iter().map(|s| self.about(s)).collect()),
@@ -169,6 +176,7 @@ impl App {
                 self.capture.leave(&a.server);
                 self.apis.lock().unwrap().remove(&a.server);
                 self.pictures.forget(&a.server);
+                self.drop_post(&a.server, true);
                 let told = match (token, api) { (Ok(token), Ok(api)) => api.sign_out(&token).await.is_ok(), _ => true };
                 Ok(json!({"told": told}))
             }
@@ -280,7 +288,11 @@ impl App {
             }
             "link_card" => {
                 let known: Vec<_> = self.servers.list().into_iter().map(|s| s.address).collect();
-                Ok(json!(self.cards.get(a["link"].as_str().unwrap_or_default(), &known).await?))
+                let link = a["link"].as_str().unwrap_or_default();
+                match self.cards.get(link, &known).await {
+                    Ok(card) => Ok(json!(card)),
+                    Err(_) => Ok(json!(self.pages.get(link).await?)),
+                }
             }
             "update_state" => Ok(self.updates.state()),
             "update_look" => self.updates.look().await.map(|()| Value::Null),
@@ -379,6 +391,7 @@ impl App {
         self.rooms.lock().unwrap().remove(&server.id);
         // It may be someone else who signs in now.
         self.pictures.forget(&server.id);
+        self.drop_post(&server.id, false);
         self.apis.lock().unwrap().insert(server.id.clone(), api);
         Ok(json!({"server": self.about(&server)}))
     }
@@ -411,6 +424,7 @@ impl App {
         if self.servers.token(id).is_ok_and(|t| t == token) {
             self.servers.forget_token(id);
             self.pictures.forget(id);
+            self.drop_post(id, false);
             self.rooms.lock().unwrap().remove(id);
             (self.emit)("signed_out", json!({"server": id}));
         }
@@ -422,7 +436,7 @@ impl App {
         let connection = Rooms::connect(api.address, token, move |event| {
             let Some(app) = app.upgrade() else { return };
             let payload = match event {
-                rooms::Event::Message(m) if app.direct_news(&server, &m) => return,
+                rooms::Event::Message(m) if app.direct_news(&server, &m) || app.private_news(&server, &m) => return,
                 rooms::Event::Message(m) => json!({"server": server, "is": "message", "message": m}),
                 rooms::Event::Online => json!({"server": server, "is": "online"}),
                 rooms::Event::Offline => json!({"server": server, "is": "offline"}),
@@ -433,6 +447,18 @@ impl App {
         });
         self.rooms.lock().unwrap().insert(id.into(), connection);
         Ok(())
+    }
+
+    pub fn has_server(&self, id: &str) -> bool {
+        self.servers.get(id).is_ok()
+    }
+
+    pub(crate) fn data(&self) -> &Path {
+        &self.data
+    }
+
+    pub(crate) fn servers(&self) -> &Servers {
+        &self.servers
     }
 
     pub(crate) fn sharer(&self) -> Arc<Share> {
@@ -685,6 +711,9 @@ impl App {
         }
         if id == "link" {
             return self.cards.picture(path).await;
+        }
+        if id == "page" {
+            return self.pages.media(path, range).await;
         }
         let (api, token) = self.known(id)?;
         let path = format!("/{path}");

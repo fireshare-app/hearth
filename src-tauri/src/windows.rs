@@ -10,7 +10,8 @@ use tauri::{App, AppHandle, DragDropEvent, Emitter, Manager, WebviewUrl, Webview
 
 /// The same for all windows, which share a browser. Tauri's own, and sound without a click:
 /// the voice frame is never clicked. LocalNetworkAccess keeps websites off the machines of a
-/// home network, and would keep voice off a server that is one. No website is ever open here.
+/// home network, and would keep voice off a server that is one. The only websites here are the
+/// players in tauri.conf.json's `frame-src`, once someone plays a video of theirs.
 pub const BROWSER: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,LocalNetworkAccessChecks,\
                        LocalNetworkAccessChecksWebSockets,LocalNetworkAccessChecksWebRTC --autoplay-policy=no-user-gesture-required";
 

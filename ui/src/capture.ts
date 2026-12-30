@@ -150,7 +150,7 @@ export function useFollowedMic() {
 }
 
 export const press = (what: keyof Keys) => call('capture_press', { what }).catch(complain)
-export const openCapture = (page: CapPage = 'capture') => setApp({ capture: page, prefs: null, adding: null })
+export const openCapture = (page: CapPage = 'capture') => setApp({ capture: page, prefs: null, inbox: null, adding: null })
 export function edit(id: number) {
   put({ editing: id })
   openCapture('edit')

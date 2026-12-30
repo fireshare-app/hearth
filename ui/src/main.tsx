@@ -1,3 +1,4 @@
+import '../voice/freeze'
 import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/inter/wght.css'
 import './style.css'
@@ -5,6 +6,7 @@ import './capture.css'
 import { App } from './App'
 import { startAway } from './away'
 import { startCapture } from './capture'
+import { startPrivate } from './private'
 import { startDownloads } from './Downloads'
 import { start } from './store'
 import { startUpdates } from './updates'
@@ -17,6 +19,7 @@ window.addEventListener('contextmenu', (e) => { if (!(e.target as Element).close
 begin()
 startAway()
 startDownloads()
+startPrivate()
 createRoot(document.getElementById('root')!).render(<App />)
 void start().then(startCapture)
 void startUpdates()

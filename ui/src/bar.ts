@@ -1,4 +1,5 @@
 // The bar that is on top of everything while sharing, until it's hidden.
+import '../voice/freeze'
 import { invoke } from '@tauri-apps/api/core'
 import '@fontsource-variable/inter/wght.css'
 import './bar.css'

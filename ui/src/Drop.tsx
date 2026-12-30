@@ -1,7 +1,7 @@
 // Files dragged over the window from outside: where letting go would put them, and that.
 import { useEffect, useState } from 'react'
 import { listen, type Picked } from './bridge'
-import { addFiles, can, get, go, liveOf, note } from './store'
+import { addFiles, can, get, go, liveOf, note, noteAt } from './store'
 import { cx } from './ui'
 
 type Point = [number, number]
@@ -35,7 +35,7 @@ function drop(files: Picked[], at: Point) {
   const { server, page } = get()
   const place = placeAt(at)
   if (!server || !place) return
-  if (place.no) return note(place.no, true)
+  if (place.no) return place.room === null ? note(place.no, true) : noteAt(server, place.room, place.no)
   const room = liveOf(get(), server).rooms.find((r) => r.id === place.room)
   if (room && files.some((f) => f.kind) && !('room' in page && page.room === room.id)) go({ at: room.kind, room: room.id })
   addFiles(server, files, place.room)

@@ -11,11 +11,13 @@ import logo from './flame.svg'
 import { Icon } from './icons'
 import { ImageDetails, Images, VideoDetails, Videos } from './Library'
 import { Opening } from './Opening'
+import { ready } from './private'
+import { Inbox } from './Talks'
 import { ProfilePage } from './Profile'
 import { SettingsPage } from './Settings'
 import { Rail, Sidebar } from './Sidebar'
 import { Stage } from './Stage'
-import { get, type Page, set, useLive, useStore } from './store'
+import { get, openInbox, type Page, set, useLive, useStore } from './store'
 import { TextRoom } from './TextRoom'
 import { cx, IconButton, Loading } from './ui'
 import { UploadPage } from './Upload'
@@ -70,6 +72,7 @@ export function App() {
   const adding = useStore((s) => s.adding)
   const capture = useStore((s) => s.capture)
   const prefs = useStore((s) => s.prefs)
+  const inbox = useStore((s) => s.inbox)
   const said = useStore((s) => s.note)
   const [finding, setFinding] = useState(false)
   const [opening, setOpening] = useState(() => !document.hidden) // Not when it starts with Windows, beside the clock.
@@ -80,14 +83,15 @@ export function App() {
     invited()
     const off = listen('link', invited)
     const offPage = listen<CapPage>('capture_page', openCapture)
+    const offInbox = listen<{ server: string; user: number }>('open_private', ({ server, user }) => { if (ready(server)) openInbox(server, user) })
     const key = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (get().server) setFinding(true) }
     }
     window.addEventListener('keydown', key)
-    return () => { off(); offPage(); window.removeEventListener('keydown', key) }
+    return () => { off(); offPage(); offInbox(); window.removeEventListener('keydown', key) }
   }, [])
 
-  const welcome = started && (adding || (!prefs && (!server || (!server.signed_in && !capture))))
+  const welcome = started && (adding || (!prefs && !inbox && (!server || (!server.signed_in && !capture))))
   return (
     <>
       <TitleBar find={server?.signed_in && !welcome ? () => setFinding(true) : undefined} opening={opening} />
@@ -96,6 +100,7 @@ export function App() {
         {!started ? <main className="page">{!opening && <Loading />}</main>
           : welcome ? <Welcome key={adding ? `${adding.key ?? ''} ${adding.text}` : server?.id ?? 'first'} text={adding?.text ?? ''} again={adding ? adding.again : server} />
             : prefs ? <><PrefsSidebar tab={prefs} /><PrefsScreen key={prefs} tab={prefs} /></>
+              : inbox ? <Inbox server={inbox.server} user={inbox.user} />
               : capture ? <>{capture !== 'edit' && <CaptureSidebar page={capture} />}<CaptureScreen page={capture} /></>
                 : <><Sidebar server={server!} /><Screen server={server!.id} page={page} /></>}
       </div>

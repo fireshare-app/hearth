@@ -90,6 +90,8 @@ export const host = {
   openRecordings: (inside: string, folder: string) => (inApp ? invoke<null>('capture_open', { inside, folder }) : Promise.resolve(null)),
   showRecording: (id: number) => (inApp ? invoke<null>('capture_show', { id }) : Promise.resolve(null)),
   showDownload: (id: number) => (inApp ? invoke<null>('download_show', { id }) : overHttp<unknown>('dev_show_download', { id })),
+  /** A notification of the system's own, which opens the conversation. */
+  notify: (title: string, text: string, server: string, user: number) => { if (inApp) void invoke('notify', { title, text, server, user }) },
   inVoice: (on: boolean) => { if (inApp) void invoke('in_voice', { on }) },
   minimize: () => { if (inApp) void getCurrentWindow().minimize() },
   maximize: () => { if (inApp) void getCurrentWindow().toggleMaximize() },

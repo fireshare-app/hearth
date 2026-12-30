@@ -1,14 +1,15 @@
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { host } from './bridge'
+import { failure, host } from './bridge'
 import { Icon } from './icons'
 import { Said } from './LinkCards'
 import { ClipPicker, MediaCard } from './MediaCard'
 import { MessageMenu, type MenuAt } from './MessageMenu'
 import { PinsButton, useShown, type Shown } from './Pins'
 import { PostFiles, Waiting } from './PostFiles'
+import { usePeopleMenu } from './Talks'
 import { EmojiPicker, Reactions, react } from './Reactions'
 import { RoomDialog } from './Sidebar'
-import { addFiles, addRecording, attach, can, complain, dropUpload, go, has, isUnread, loadOlder, loadTalk, markRead, pasted, sendWritten, tell, useLive, useStore, write, writingIn } from './store'
+import { addFiles, addRecording, attach, can, closeFieldNote, complain, dropUpload, go, has, isUnread, loadOlder, loadTalk, markRead, noteAt, pasted, sendWritten, showField, tell, useLive, useStore, write, writingIn } from './store'
 import type { Attached, Message, Person } from './types'
 import { Avatar, Button, clock, Confirm, cx, Empty, IconButton, Loading, Modal, nameColorOf, Select } from './ui'
 import { goWatch } from './voice'
@@ -27,6 +28,7 @@ export function Words({ text }: { text: string }) {
 }
 
 function People({ server }: { server: string }) {
+  const { on, menu } = usePeopleMenu(server)
   const live = useLive(server)
   const roomOf = (p: Person) => live.rooms.find((r) => live.voice[r.id]?.some((x) => x.user === p.id))
   const sharesIn = (p: Person) => live.rooms.find((r) => live.voice[r.id]?.some((x) => x.user === p.id && x.sharing))
@@ -41,14 +43,14 @@ function People({ server }: { server: string }) {
       {list.map((p) => {
         const sharing = sharesIn(p)
         return (
-          <button key={p.id} type="button" className={cx('person', !p.online && 'off')} title={sharing && `Watch ${p.name}'s stream`} onClick={() => (sharing ? goWatch(server, sharing.id, p.id) : go({ at: 'profile', username: p.username }))}>
+          <button key={p.id} type="button" {...on(p)} className={cx('person', !p.online && 'off')} title={sharing && `Watch ${p.name}'s stream`} onClick={() => (sharing ? goWatch(server, sharing.id, p.id) : go({ at: 'profile', username: p.username }))}>
             <Avatar server={server} who={p} size={34} dot={p.online && (p.away ? 'away' : 'online')} /><span><b>{p.name}</b>{where(p) && <small>{where(p)}</small>}</span>{sharing && <b className="live">LIVE</b>}
           </button>
         )
       })}
     </>
   )
-  return <aside className="people">{group('Online', live.people.filter((p) => p.online))}{group('Offline', live.people.filter((p) => !p.online))}</aside>
+  return <aside className="people">{menu}{group('Online', live.people.filter((p) => p.online))}{group('Offline', live.people.filter((p) => !p.online))}</aside>
 }
 
 const TIMES = [{ value: 60, name: '1 minute' }, { value: 300, name: '5 minutes' }, { value: 600, name: '10 minutes' }, { value: 3600, name: '1 hour' }, { value: 86400, name: '1 day' }]
@@ -163,7 +165,7 @@ export function MessageList({ server, room, onReply, small, shown }: { server: s
                     e.preventDefault()
                     const on = e.target as Element
                     setMenu({ id: m.id, x: e.clientX, y: e.clientY, key: Date.now(), media: mediaOf(on.closest('.media') ?? e.currentTarget.querySelector('.media')),
-                      link: on.closest('.as-link')?.textContent ?? on.closest<HTMLElement>('.far-card')?.dataset.link ?? null, picked: e.currentTarget.contains(getSelection()?.anchorNode ?? null) ? getSelection()!.toString().trim() : '' })
+                      link: on.closest('.as-link')?.textContent ?? on.closest<HTMLElement>('[data-link]')?.dataset.link ?? null, picked: e.currentTarget.contains(getSelection()?.anchorNode ?? null) ? getSelection()!.toString().trim() : '' })
                   }}>
                   {!follows && <button type="button" className="face" aria-label={`${m.name}'s profile`} disabled={!m.username} onClick={() => m.username && go({ at: 'profile', username: m.username })}><Avatar server={server} who={m} size={small ? 26 : 40} /></button>}
                   <div className="said">
@@ -188,7 +190,7 @@ export function MessageList({ server, room, onReply, small, shown }: { server: s
                     <IconButton icon="more" label="More" size={16} aria-haspopup="menu" onClick={(e) => {
                       const { left, bottom } = e.currentTarget.getBoundingClientRect()
                       const all = e.currentTarget.closest('article')!
-                      setMenu({ id: m.id, x: left, y: bottom + 4, key: Date.now(), media: mediaOf(all.querySelector('.media')), link: all.querySelector<HTMLElement>('.far-card')?.dataset.link ?? null, picked: '' })
+                      setMenu({ id: m.id, x: left, y: bottom + 4, key: Date.now(), media: mediaOf(all.querySelector('.media')), link: all.querySelector<HTMLElement>('[data-link]')?.dataset.link ?? null, picked: '' })
                     }} />
                   </div>
                 </article>
@@ -215,6 +217,17 @@ export function MessageList({ server, room, onReply, small, shown }: { server: s
   )
 }
 
+/** What went wrong with the message being written. It slides out from behind the field, and goes by itself. */
+function FieldNote({ text, onGone, onClose }: { text: string; onGone: () => void; onClose: () => void }) {
+  const [leaving, setLeaving] = useState(false)
+  useEffect(() => { const t = setTimeout(() => setLeaving(true), 15_000); return () => clearTimeout(t) }, [])
+  return (
+    <div className={cx('field-note', leaving && 'leaving')} role="alert" onAnimationEnd={() => { if (leaving) onGone() }}>
+      <div><p><Icon name="warn" size={17} /><span>{text}</span><IconButton icon="close" size={16} label="Close" onClick={() => { setLeaving(true); onClose() }} /></p></div>
+    </div>
+  )
+}
+
 export function Composer({ server, room, name, reply, onReplied }: { server: string; room: number; name: string; reply?: Message | null; onReplied?: () => void }) {
   const live = useLive(server)
   const { text, media } = useStore((s) => writingIn(s, server, room))
@@ -227,6 +240,8 @@ export function Composer({ server, room, name, reply, onReplied }: { server: str
   const count = media.length + files.length
   useEffect(() => { if (count) box.current?.focus() }, [count])
   const held = live.me?.restriction
+  const wrong = useStore((s) => (s.fieldNote?.at === `${server}/${room}` ? s.fieldNote : null))
+  useLayoutEffect(() => (held ? undefined : showField(server, room)), [server, room, !held])
   useEffect(() => {
     if (held) return
     const paste = (e: ClipboardEvent) => {
@@ -248,10 +263,11 @@ export function Composer({ server, room, name, reply, onReplied }: { server: str
     onReplied?.()
   }
   if (held) return <div className="composer held">{held.kind === 'ban' ? 'You\'re banned from chat here.' : 'You\'re timed out, and can read but not write.'}</div>
-  const upload = () => { setPicking(false); host.pickFiles().then((f) => addFiles(server, f, room), complain) }
+  const upload = () => { setPicking(false); host.pickFiles().then((f) => addFiles(server, f, room), (e) => noteAt(server, room, failure(e).text)) }
   return (
     <>
     <PostFiles server={server} room={room} name={name} />
+    {wrong && <FieldNote key={wrong.key} text={wrong.text} onGone={() => closeFieldNote(wrong.key)} onClose={() => box.current?.focus()} />}
     <div className="composer">
       {reply && <p className="replying"><Icon name="reply" size={14} />Replying to <b>{reply.name}</b><IconButton icon="close" size={14} label="Don't reply" onClick={onReplied} /></p>}
       {count > 0 && (

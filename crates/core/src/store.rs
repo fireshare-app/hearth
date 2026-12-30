@@ -106,6 +106,11 @@ impl Servers {
         self.get(id)
     }
 
+    /// Where the tokens are, for what else has to be kept as safe as they are.
+    pub(crate) fn secrets(&self) -> &dyn Secrets {
+        &*self.secrets
+    }
+
     pub fn forget_token(&self, id: &str) {
         self.secrets.remove(id);
     }

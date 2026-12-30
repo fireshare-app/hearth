@@ -6,8 +6,9 @@ import { EditProfile } from './EditProfile'
 import { useHasGames } from './Games'
 import { Icon } from './icons'
 import { InviteDialog } from './Invite'
-import { ask, can, go, has, isUnread, liveOf, open, openPrefs, type Page, set, setLive, tell, useLive, useStore } from './store'
+import { ask, can, go, has, isUnread, liveOf, open, openInbox, openPrefs, type Page, set, setLive, tell, useLive, useStore } from './store'
 import { usePersonMenu } from './PersonMenu'
+import { lastTalk, unreadOf, usePrivate, waitingPCs } from './private'
 import { DeleteRoom, useRoomTools } from './RoomTools'
 import { SharePicker } from './SharePicker'
 import type { InVoice, Room, Server, Status } from './types'
@@ -17,9 +18,13 @@ import { deafen, goWatch, join, leave, mute, showVoice, stopSharing, useVoice } 
 
 export function Rail() {
   const servers = useStore((s) => s.servers)
-  const now = useStore((s) => (s.adding || s.capture || s.prefs ? null : s.server))
+  const now = useStore((s) => (s.adding || s.capture || s.prefs || s.inbox ? null : s.server))
   const capture = useStore((s) => !!s.capture && !s.adding)
   const prefs = useStore((s) => !!s.prefs && !s.adding)
+  const inbox = useStore((s) => !!s.inbox && !s.adding)
+  const posts = usePrivate((s) => s.posts)
+  const written = unreadOf(posts)
+  const asks = Object.values(posts).some((p) => waitingPCs(p).length)
   const newer = useUpdate().update?.new
   const home = useStore((s) => s.settings.home_server)
   const recording = useCapture((c) => !!c.now?.live?.file)
@@ -27,6 +32,8 @@ export function Rail() {
   return (
     <nav className="rail" aria-label="Capture, servers and settings">
       {servers.length > 0 && !LINUX && <><button type="button" className="capture" title="Game capture" aria-label={recording ? 'Game capture, recording' : 'Game capture'} aria-current={capture} onClick={() => openCapture()}><Icon name="camera" size={24} />{recording && <b>REC</b>}</button>
+      {!Object.keys(posts).length && <hr />}</>}
+      {Object.keys(posts).length > 0 && <><button type="button" className="capture" title="Private messages" aria-label={`Private messages${written ? `, ${written} unread` : asks ? ', a PC waits to be approved' : ''}`} aria-current={inbox} onClick={() => openInbox(...lastTalk(posts))}><Icon name="chat" size={24} />{written > 0 ? <em>{written > 99 ? '99+' : written}</em> : asks && <em className="asks">!</em>}</button>
       <hr /></>}
       {servers.map((s) => {
         const l = live[s.id]
@@ -179,7 +186,7 @@ function MyArea({ server }: { server: Server }) {
             <button key={s.value} type="button" role="menuitemradio" aria-checked={s === mine} onClick={() => choose(s.value)}><i className={cx('status', s.dot)} /><span>{s.name}{s.about && <small>{s.about}</small>}</span>{s === mine && <Icon name="check" size={16} />}</button>
           ))}</div>}
           <button type="button" role="menuitem" onClick={() => { setAt(null); setEditing(true) }}><Icon name="pencil" size={17} />Change name or picture</button>
-          <button type="button" role="menuitem" onClick={() => { setAt(null); go({ at: 'profile', username: me.username }) }}><Icon name="user" size={17} />My profile</button>
+          <button type="button" role="menuitem" onClick={() => { setAt(null); open(server.id, { at: 'profile', username: me.username }) }}><Icon name="user" size={17} />My profile</button>
         </ContextMenu>
       )}
       {editing && me && <EditProfile server={server.id} username={me.username} onClose={() => setEditing(false)} />}
@@ -189,9 +196,27 @@ function MyArea({ server }: { server: Server }) {
 
 const GamesItem = ({ server }: { server: string }) => useHasGames(server) && <Item page={{ at: 'games' }} icon="pad" name="Games" />
 
+/** Voice, and who one is here, under any list of a server's. */
+export function Foot({ server }: { server: Server }) {
+  const status = useLive(server.id).status
+  const v = useVoice()
+  return (
+    <footer>
+      {status === 'offline' && <p className="offline" role="status">Reconnecting to {server.name}…</p>}
+      <RecordingDock />
+      <VoicePanel />
+      <div className="me">
+        <MyArea key={server.id} server={server} />
+        <IconButton icon={v.muted ? 'micOff' : 'mic'} label={v.muted ? 'Unmute' : 'Mute'} className={cx(v.muted && 'red')} onClick={() => mute()} />
+        <IconButton icon={v.deaf ? 'deaf' : 'headphones'} label={v.deaf ? 'Hear again' : 'Stop hearing others'} className={cx(v.deaf && 'red')} onClick={() => deafen()} />
+        <IconButton icon="sliders" label="Server settings" onClick={() => open(server.id, { at: 'settings', tab: 'devices' })} />
+      </div>
+    </footer>
+  )
+}
+
 export function Sidebar({ server }: { server: Server }) {
   const live = useLive(server.id)
-  const v = useVoice()
   const [inviting, setInviting] = useState(false)
   const [making, setMaking] = useState<'text' | 'voice' | null>(null)
   const { me } = live
@@ -227,17 +252,7 @@ export function Sidebar({ server }: { server: Server }) {
           </>
         )}
       </div>
-      <footer>
-        {live.status === 'offline' && <p className="offline" role="status">Reconnecting to {server.name}…</p>}
-        <RecordingDock />
-        <VoicePanel />
-        <div className="me">
-          <MyArea key={server.id} server={server} />
-          <IconButton icon={v.muted ? 'micOff' : 'mic'} label={v.muted ? 'Unmute' : 'Mute'} className={cx(v.muted && 'red')} onClick={() => mute()} />
-          <IconButton icon={v.deaf ? 'deaf' : 'headphones'} label={v.deaf ? 'Hear again' : 'Stop hearing others'} className={cx(v.deaf && 'red')} onClick={() => deafen()} />
-          <IconButton icon="sliders" label="Server settings" onClick={() => go({ at: 'settings', tab: 'devices' })} />
-        </div>
-      </footer>
+      <Foot server={server} />
       {extras}
       {inviting && <InviteDialog server={server} onClose={() => setInviting(false)} />}
       {making && <RoomDialog server={server.id} kind={making} onClose={() => setMaking(null)} />}

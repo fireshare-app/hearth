@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { WriteTo } from './Talks'
 import { media } from './bridge'
 import { EditProfile } from './EditProfile'
 import { GameGrid, useHasGames } from './Games'
@@ -28,7 +29,7 @@ export function ProfilePage({ server, username, first = 'videos' }: { server: st
           <div className="who">
             <Avatar server={server} who={p} size={108} play />
             <div><h1>{p.name}</h1><p>@{p.username}</p></div>
-            {p.is_self && <Button icon="pencil" onClick={() => setEditing(true)}>Edit profile</Button>}
+            {p.is_self ? <Button icon="pencil" onClick={() => setEditing(true)}>Edit profile</Button> : <WriteTo server={server} username={p.username} />}
           </div>
           <div className="bio"><p className="selectable">{p.bio}</p><dl>{([['videos', p.stats.videos], ['images', p.stats.images], ...(hasGames ? [['games', p.stats.games ?? 0]] as const : []), ['views', p.stats.total_views]] as const).map(([k, n]) => <div key={k}><dt>{n.toLocaleString()}</dt><dd>{k}</dd></div>)}</dl></div>
           <Tabs value={tab} onChange={setTab} options={[{ value: 'videos', name: 'Videos' }, { value: 'images', name: 'Images' }, ...(hasGames ? [{ value: 'games', name: 'Games' } as const] : [])]} />

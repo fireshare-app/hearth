@@ -5,3 +5,7 @@ node_modules/
 .DS_Store
 *.log
 /src-tauri/binaries/
+
+# Plans for the work on it, kept on this PC only.
+/BUILD-PLAN.md
+/CAPTURE-PLAN.md

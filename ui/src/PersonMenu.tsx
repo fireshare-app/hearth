@@ -1,7 +1,8 @@
 // What a right click on someone in voice offers.
 import { type MouseEvent, type ReactNode, useState } from 'react'
 import { Icon } from './icons'
-import { ask, complain, go, tell, useLive } from './store'
+import { canWrite } from './private'
+import { ask, complain, go, openInbox, tell, useLive } from './store'
 import type { InVoice } from './types'
 import { ContextMenu, cx } from './ui'
 import { goWatch, popOutScreen, setVolume, useVoice, volumeOf } from './voice'
@@ -47,6 +48,7 @@ function PersonMenu({ server, room, person, at, onClose }: { server: string; roo
       {person.sharing && item('eye', me ? 'View your stream' : 'Watch their screen', () => goWatch(server, room, person.user))}
       {person.sharing && here && v.state === 'on' && item('popout', me ? 'Your stream in its own window' : 'Their screen in its own window', () => void popOutScreen(person.user))}
       {who && item('user', 'Profile', () => go({ at: 'profile', username: who.username }))}
+      {!me && who && canWrite(server, who.id) && item('lock', 'Private message', () => openInbox(server, who.id))}
       {!me && live.me?.moderator && item('hangup', 'Remove from voice', () => void (live.routes.voice === 'direct' ? tell(server, { type: 'mod', action: 'kick', user: person.user }) : ask(server, `/api/rooms/${room}/voice/${person.user}`, { method: 'DELETE' })).catch(complain), true)}
     </ContextMenu>
   )

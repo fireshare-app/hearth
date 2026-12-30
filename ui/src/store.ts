@@ -13,7 +13,7 @@ export type Page =
   | { at: 'games' } | { at: 'game'; id: number; by?: string }
   | { at: 'settings'; tab: SettingsTab } | { at: 'home' }
 export type ProfileTab = 'videos' | 'images' | 'games'
-export type SettingsTab = 'devices' | 'server' | 'rooms'
+export type SettingsTab = 'devices' | 'private' | 'server' | 'rooms'
 /** The app's own settings. */
 export type PrefsTab = 'general' | 'voice' | 'sounds' | 'updates'
 
@@ -72,11 +72,17 @@ export type Settings = {
   chat_width?: number
   /** Clips in chats as a low row, and not as a large picture. */
   compact_clips?: boolean
+  /** What links lead to, which the app asks each site for. Not there: yes. */
+  link_previews?: boolean
+  /** The previews someone hid here, the newest last. */
+  hidden_previews?: string[]
   volumes?: Record<string, Record<number, number>>
   close_quits?: boolean; start_with_windows?: boolean; auto_update?: boolean
   share?: { height: number | null; fps: number }
   /** After how many minutes without a touch someone is shown as away. 0: never. */
   away_after?: number
+  /** What notifications of private messages say. Both are on until turned off. */
+  private_text?: boolean; private_hide?: boolean
 }
 
 export type State = {
@@ -88,6 +94,8 @@ export type State = {
   capture: CapPage | null
   /** The app's settings, while those are open and not a server. */
   prefs: PrefsTab | null
+  /** Private messages, while those are open and not a server: with whom, if with anyone. */
+  inbox: { server?: string; user?: number } | null
   /** Where the clip or picture on screen was opened from. */
   from: Page | null
   /** Adding a server, and the invite or address that was opened with. */
@@ -100,10 +108,12 @@ export type State = {
   /** What is open over the app, and whether it is to fill the screen. */
   viewing: { server: string; media: Attached; full: boolean } | null
   note: { text: string; bad: boolean; key: number } | null
+  /** What went wrong with what is being written in a room, said at its message field. `at` is its `server/room`. */
+  fieldNote: { at: string; text: string; key: number } | null
 }
 
 let state: State = {
-  started: false, servers: [], server: null, page: { at: 'home' }, capture: null, prefs: null, from: null, adding: null, live: {}, sending: [], writing: {}, settings: {}, viewing: null, note: null,
+  started: false, servers: [], server: null, page: { at: 'home' }, capture: null, prefs: null, inbox: null, from: null, adding: null, live: {}, sending: [], writing: {}, settings: {}, viewing: null, note: null, fieldNote: null,
 }
 const watchers = new Set<() => void>()
 
@@ -136,6 +146,23 @@ export function note(text: string, bad = false) {
   setTimeout(() => { if (state.note?.key === key) set({ note: null }) }, bad ? 7000 : 3500)
 }
 export const complain = (e: unknown) => note(failure(e).text, true)
+
+/** The message fields on screen, by `server/room`. */
+const fields = new Set<string>()
+export function showField(server: string, room: number) {
+  const at = `${server}/${room}`
+  fields.add(at)
+  return () => { fields.delete(at); if (state.fieldNote?.at === at) set({ fieldNote: null }) }
+}
+export const closeFieldNote = (key: number) => { if (state.fieldNote?.key === key) set({ fieldNote: null }) }
+/** Says what went wrong at a room's message field, or where the rest is said when that isn't on screen. */
+export function noteAt(server: string, room: number, text: string) {
+  const at = `${server}/${room}`
+  const key = ++noteKey
+  set({ fieldNote: { at, text, key } })
+  // The room may only just be opening.
+  setTimeout(() => { if (!fields.has(at) && state.fieldNote?.key === key) { set({ fieldNote: null }); note(text, true) } }, 100)
+}
 
 // ---- asking a server ------------------------------------------------------------------------
 
@@ -194,11 +221,12 @@ export async function connect(id: string) {
 }
 
 export function open(server: string, page: Page = { at: 'home' }) {
-  set({ server, page, capture: null, prefs: null, from: null, adding: null })
+  set({ server, page, capture: null, prefs: null, inbox: null, from: null, adding: null })
 }
 const isMedia = (p: Page) => p.at === 'video' || p.at === 'image'
-export const go = (page: Page) => set((s) => ({ page, capture: null, prefs: null, from: !isMedia(page) ? null : isMedia(s.page) ? s.from : s.page }))
-export const openPrefs = (prefs: PrefsTab = 'general') => set({ prefs, capture: null, adding: null })
+export const go = (page: Page) => set((s) => ({ page, capture: null, prefs: null, inbox: null, from: !isMedia(page) ? null : isMedia(s.page) ? s.from : s.page }))
+export const openPrefs = (prefs: PrefsTab = 'general') => set({ prefs, capture: null, inbox: null, adding: null })
+export const openInbox = (server?: string, user?: number) => set({ inbox: { server, user }, capture: null, prefs: null, adding: null })
 const above = (p: Page): Page => (p.at !== 'game' ? { at: p.at === 'image' ? 'images' : 'videos' } : p.by ? { at: 'profile', username: p.by, tab: 'games' } : { at: 'games' })
 /** From a clip, picture or game to where it was opened. */
 export const back = () => set((s) => ({ page: s.from ?? above(s.page), from: null }))
@@ -216,7 +244,7 @@ export async function leaveServer(id: string) {
   const servers = state.servers.filter((s) => s.id !== id)
   const { [id]: _, ...live } = state.live
   set({
-    servers, live, server: firstOf(servers, state.settings), page: { at: 'home' }, from: null,
+    servers, live, server: firstOf(servers, state.settings), page: { at: 'home' }, from: null, inbox: state.inbox?.server === id ? null : state.inbox,
     sending: state.sending.filter((s) => s.server !== id || s.state !== 'added'),
     writing: Object.fromEntries(Object.entries(state.writing).filter(([at]) => !at.startsWith(`${id}/`))),
   })
@@ -226,6 +254,14 @@ export async function leaveServer(id: string) {
 export async function saveSettings(change: Partial<Settings>) {
   set({ settings: { ...state.settings, ...change } })
   await call('settings_save', Object.fromEntries(Object.entries(change).map(([k, v]) => [k, v ?? null]))).catch(complain)
+}
+
+/** The settings are one small file: past this many, the ones hidden first show again. */
+const MOST_HIDDEN = 400
+/** Hides the preview of one link in one message, on this PC only, or shows it again. */
+export function hidePreview(which: string, hide: boolean) {
+  const others = (state.settings.hidden_previews ?? []).filter((x) => x !== which)
+  void saveSettings({ hidden_previews: hide ? [...others, which].slice(-MOST_HIDDEN) : others })
 }
 
 // ---- rooms --------------------------------------------------------------------------------------
@@ -388,7 +424,7 @@ export async function sendWritten(server: string, room: number, reply_to?: numbe
   for (const [i, one] of all.entries()) {
     const error = await sendMessage(server, room, i ? '' : words, { reply_to: i ? undefined : reply_to, media: one })
     if (error) {
-      note(error, true)
+      noteAt(server, room, error)
       // Back where it was, unless something new is being written.
       return write(server, room, (now) => ({ text: now.text || (i ? '' : text), media: [...media.slice(i), ...now.media] }))
     }
@@ -414,28 +450,32 @@ export const isUnread = (l: Live, room: number) => (l.newest[room] ?? 0) > (l.re
 
 // ---- uploads -------------------------------------------------------------------------------------
 
-const mayUpload = (server: string) => {
+const mayUpload = (server: string, room: number) => {
   const may = can(liveOf(state, server).me, 'upload')
-  if (!may) note('You can\'t upload here. Ask an administrator for permission.', true)
+  if (!may) noteAt(server, room, 'You can\'t upload here. Ask an administrator for permission.')
   return may
 }
 /** What was copied: files, which only the app can tell, or else a picture of no file. */
 export async function pasted(server: string, room: number, copied: File) {
-  if (!mayUpload(server)) return
+  if (!mayUpload(server, room)) return
   try {
     const files = await host.pasteFiles()
     if (files.length) return addFiles(server, files, room)
     const title = `Picture, ${new Date().toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
     addFiles(server, (await host.pastePicture(copied)).map((f) => ({ ...f, title })), room)
-  } catch (e) { complain(e) }
+  } catch (e) { noteAt(server, room, failure(e).text) }
 }
 
 let sendKey = 0
 export function addFiles(server: string, files: Picked[], room: number | null = null) {
-  if (room !== null && files.length && !mayUpload(server)) return
+  if (room !== null && files.length && !mayUpload(server, room)) return
   const good = files.filter((f) => f.kind)
   const chat_only = room !== null && has(liveOf(state, server).me, 'chat_only')
-  if (good.length < files.length) note('Hearth takes MP4, MOV, WebM, JPG, PNG, WebP, GIF and AVIF files. The others were left out.', true)
+  if (good.length < files.length) {
+    const why = 'Hearth takes MP4, MOV, WebM, JPG, PNG, WebP, GIF and AVIF files. The others were left out.'
+    if (room === null) note(why, true)
+    else noteAt(server, room, why)
+  }
   if (!good.length) return
   const added: Sending[] = good.map((f) => ({
     key: ++sendKey, id: null, server, file: f.file, name: f.name, size: f.size, kind: f.kind, postTo: room, inRoom: room !== null, sent: 0, began: 0, state: 'draft',
@@ -445,12 +485,12 @@ export function addFiles(server: string, files: Picked[], room: number | null = 
 }
 /** Puts one of this PC's clips with what is being written in a room, without asking anything more. */
 export async function addRecording(server: string, room: number, id: number, title: string) {
-  if (!mayUpload(server)) return
+  if (!mayUpload(server, room)) return
   try {
     const last = sendKey
     addFiles(server, (await call<Picked[]>('upload_recording', { id })).map((f) => ({ ...f, title })), room)
     for (const s of state.sending.filter((x) => x.key > last && x.server === server)) changeSending(s.key, { recording: id, state: 'added' })
-  } catch (e) { complain(e) }
+  } catch (e) { noteAt(server, room, failure(e).text) }
 }
 export const changeSending = (key: number, c: Partial<Sending>) => set({ sending: state.sending.map((s) => (s.key === key ? { ...s, ...c } : s)) })
 

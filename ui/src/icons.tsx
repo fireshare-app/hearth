@@ -72,6 +72,11 @@ const shapes: Record<string, ReactNode> = {
   frame: <path d="M7 3v14h14M3 7h14v14" />,
   text: <path d="M5 7V5h14v2M12 5v14M9 19h6" />,
   color: <path d="M12 3.500c3.500 4 6 6.800 6 10a6 6 0 0 1-12 0c0-3.200 2.500-6 6-10z" />,
+  shield: <path d="M12 3.200 5 5.800v5.700c0 4.300 2.900 7.300 7 9.300 4.100-2 7-5 7-9.300V5.800zM8.800 12l2.300 2.300 4.200-4.400" />,
+  bell: <path d="M6 16.500V11a6 6 0 0 1 12 0v5.500l1.500 2h-15zM10 21h4" />,
+  bellOff: <path d="M6 16.500V11a6 6 0 0 1 12 0v5.500l1.500 2h-15zM10 21h4M4 4l16 16" />,
+  block: <><circle cx="12" cy="12" r="8.500" /><path d="m6 6 12 12" /></>,
+  clock: <><circle cx="12" cy="12" r="8.500" /><path d="M12 7v5l3.200 2" /></>,
   warn: <path d="M12 4 2.500 20h19zM12 10v4.500M12 17v.1" />,
 }
 

@@ -1,10 +1,12 @@
 //! Hearth's window: what fireshare-core does, with an interface in front of it.
 //!
-//! Three kinds of content are kept apart in it.
+//! Four kinds of content are kept apart in it.
 //! - The interface (ui/src), at the app's own address. It may call the commands below.
 //! - The voice frame (ui/voice), which runs LiveKit's client and connects to servers. It is on
 //!   an address of its own that Tauri takes for another site, so it can call nothing.
-//! - Pictures and videos from servers, at fsmedia:, which are never documents.
+//! - Pictures and videos from servers and of links, at fsmedia:, which are never documents.
+//! - The players of a few video sites, in a frame of their own (ui/src/PageCard.tsx). They're
+//!   on their site's address, so they can call nothing either.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod clipboard;
 #[cfg(windows)]
@@ -83,6 +85,14 @@ fn open_link(app: AppHandle, url: String) -> Result<(), Error> {
 #[tauri::command]
 fn take_link(link: State<'_, Link>) -> Option<String> {
     link.0.lock().unwrap().take()
+}
+
+/// A private message came while the window isn't in front.
+#[tauri::command]
+fn notify(app: AppHandle, core: State<'_, Core>, title: String, text: String, server: String, user: u64) {
+    if core.has_server(&server) {
+        note::message(&app, &title, &text, &format!("fireshare://private/{server}/{user}"));
+    }
 }
 
 /// The push-to-talk key is only ever looked at during a call.
@@ -168,6 +178,9 @@ fn opened_with(app: &AppHandle, urls: impl IntoIterator<Item = String>) {
     if let Some(page) = urls.iter().find_map(|u| u.strip_prefix("fireshare://capture/")).map(|p| p.trim_end_matches('/')) && ["sessions", "storage"].contains(&page) {
         let _ = app.emit_to("main", "capture_page", page);
     }
+    if let Some((server, user)) = urls.iter().find_map(|u| u.strip_prefix("fireshare://private/")?.trim_end_matches('/').split_once('/')) && let Ok(user) = user.parse::<u64>() {
+        let _ = app.emit_to("main", "open_private", serde_json::json!({"server": server, "user": user}));
+    }
     if let Some(url) = urls.into_iter().find(|u| address::invite(u).is_ok()) {
         *app.state::<Link>().0.lock().unwrap() = Some(url);
         let _ = app.emit_to("main", "link", ());
@@ -196,7 +209,7 @@ fn main() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--quiet"])))
         .register_asynchronous_uri_scheme_protocol("fsmedia", protocols::media)
         .register_uri_scheme_protocol("fsvoice", |_, request| protocols::voice(&request))
-        .invoke_handler(tauri::generate_handler![call, pick_files, paste_files, paste_picture, open_link, take_link, in_voice, pop_out, stop_sharing, hide_bar, capture_pick, capture_open, capture_show, download_show])
+        .invoke_handler(tauri::generate_handler![call, pick_files, paste_files, paste_picture, open_link, take_link, notify, in_voice, pop_out, stop_sharing, hide_bar, capture_pick, capture_open, capture_show, download_show])
         .setup(|app| {
             let handle = app.handle().clone();
             let emit = {
