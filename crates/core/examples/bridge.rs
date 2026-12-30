@@ -4,6 +4,9 @@
 //!
 //!   cargo run -p fireshare-core --example bridge -- <data folder> [files the picker gives]
 //!
+//! With HEARTH_PAGES, a folder with the interface as `app` and `voice`, it serves that too, and
+//! needs no Vite: this is the test build for Linux (tools/linux-test).
+//!
 //! FIRESHARE_SHARE_HELPER and FIRESHARE_OBS point at a sharing program and an OBS, to share with.
 use axum::Router;
 use axum::body::{Body, Bytes};
@@ -122,6 +125,34 @@ async fn page_only(request: Request, next: Next) -> Response<Body> {
     r
 }
 
+/// A file of the built interface.
+async fn page(State(folder): State<PathBuf>, request: Request) -> Response<Body> {
+    let path = request.uri().path().trim_start_matches('/');
+    let path = std::path::Path::new(if path.is_empty() { "index.html" } else { path });
+    let kind = match path.extension().and_then(|e| e.to_str()) {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("woff2") => "font/woff2",
+        Some("wasm") => "application/wasm",
+        _ => "application/octet-stream",
+    };
+    let inside = path.components().all(|c| matches!(c, std::path::Component::Normal(_)));
+    match if inside { tokio::fs::read(folder.join(path)).await.ok() } else { None } {
+        Some(file) => Response::builder().header(header::CONTENT_TYPE, kind).header(header::CACHE_CONTROL, "no-store").body(file.into()).unwrap(),
+        None => json(StatusCode::NOT_FOUND, &"no"),
+    }
+}
+
+async fn listen(port: u16) -> tokio::net::TcpListener {
+    tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap_or_else(|e| {
+        eprintln!("Port {port} on this computer can't be used: {e}. Is it running already?");
+        std::process::exit(1)
+    })
+}
+
 #[tokio::main]
 async fn main() {
     let mut given = std::env::args_os().skip(1).map(PathBuf::from);
@@ -142,7 +173,13 @@ async fn main() {
     tokio::spawn(app.clone().run());
     let routes = Router::new().route("/call/{what}", post(call)).route("/events", get(events)).route("/media/{*path}", get(media))
         .layer(from_fn(page_only)).with_state(Bridge { app, news, files: given.collect() });
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:5175").await.unwrap();
+    let listener = listen(5175).await;
+    if let Some(pages) = std::env::var_os("HEARTH_PAGES").map(PathBuf::from) {
+        for (port, folder) in [(5173, "app"), (5174, "voice")] {
+            let (listener, routes) = (listen(port).await, Router::new().fallback(get(page)).with_state(pages.join(folder)));
+            tokio::spawn(async move { axum::serve(listener, routes).await });
+        }
+    }
     println!("ready");
     axum::serve(listener, routes).await.unwrap();
 }

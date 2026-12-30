@@ -12,7 +12,8 @@ export type PopOut = { title: string; width: number; height: number } & ({ video
 export type OutWindow = { close: () => void; onTop: (on: boolean) => Promise<void> }
 export type Picked = { file: number; name: string; size: number; kind: 'video' | 'image' | null; title?: string }
 
-const DEV = import.meta.env.DEV
+/** Built with `--mode bridge`, it runs in a browser too: the test build for Linux. */
+const DEV = import.meta.env.DEV || import.meta.env.MODE === 'bridge'
 const inApp = isTauri()
 const WINDOWS = navigator.userAgent.includes('Windows')
 const BRIDGE = 'http://127.0.0.1:5175'

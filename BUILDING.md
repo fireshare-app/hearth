@@ -48,6 +48,19 @@ npm --prefix ui run dev:voice
 
 Open <http://127.0.0.1:5173>. The bridge answers only that page, on this computer, and forgets its sign-ins when it stops.
 
+## A test build for Linux
+
+For trying connections between a Linux PC and a Windows one. WebKitGTK, which Tauri uses on Linux, comes without WebRTC,
+so there is no Linux app yet: this is the bridge above and the built interface, in a window of a Chrome-like browser.
+On Linux, with Rust and a C compiler:
+
+```sh
+cargo build --release -p fireshare-core --example bridge
+cd ui && npx vite build --mode bridge --outDir ../target/linux/ui/app && npx vite build --config vite.voice.ts --mode bridge --outDir ../../target/linux/ui/voice && cd ..
+cp target/release/examples/bridge target/linux/hearth-core && cp tools/linux-test/hearth.sh target/linux/
+./target/linux/hearth.sh
+```
+
 ## Tests
 
 ```sh

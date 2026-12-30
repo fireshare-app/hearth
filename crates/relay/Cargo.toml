@@ -1,0 +1,20 @@
+[package]
+name = "fireshare-relay"
+description = "Sends a shared screen straight to the apps of those who watch, encoded once"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rand = "0.9"
+socket2 = "0.6"
+# WebRTC without threads, sockets or a clock of its own.
+str0m = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
+[lints]
+workspace = true

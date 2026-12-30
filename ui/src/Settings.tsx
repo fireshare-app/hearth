@@ -3,6 +3,7 @@ import { failure } from './bridge'
 import { Icon } from './icons'
 import { dataOf, fitted, PICTURES } from './pictures'
 import { ask, can, complain, go, leaveServer, note, refresh, type SettingsTab, useLive, useStore } from './store'
+import type { Route } from './types'
 import { Button, Confirm, cx, day, Loading, Select, ServerIcon, TextField, useLoad } from './ui'
 import { useVoice } from './voice'
 
@@ -143,9 +144,10 @@ function RoomsTab({ server }: { server: string }) {
 
 function Connection({ server }: { server: string }) {
   const here = useStore((s) => s.servers.find((x) => x.id === server))
-  const { data, error, reload } = useLoad(() => ask<{ running: boolean; error: string | null; udp_port: number; tcp_port: number }>(server, '/api/hearth/check'), [server])
+  const { data, error, reload } = useLoad(() => ask<{ running: boolean; error: string | null; udp_port: number; tcp_port: number; routes?: { voice: Route } }>(server, '/api/hearth/check'), [server])
   const v = useVoice()
   const talking = v.server === server && v.state === 'on'
+  const direct = data?.routes?.voice === 'direct'
   const line = (state: 'good' | 'bad' | 'open', title: string, text: ReactNode) => (
     <div className={cx('row line-item', state)}><Icon name={state === 'good' ? 'check' : state === 'bad' ? 'warn' : 'info'} /><span><b>{title}</b><small>{text}</small></span></div>
   )
@@ -155,14 +157,14 @@ function Connection({ server }: { server: string }) {
       {!data ? <Loading error={error} retry={reload} /> : (
         <div className="card list">
           {here?.encrypted ? line('good', 'Encrypted sign-in and chat', 'The server is reached over HTTPS with a valid certificate.') : line('bad', 'Sign-in and chat aren\'t encrypted', 'Put the server behind HTTPS before people join from outside your network.')}
-          {data.running ? line('good', 'The voice server is running', 'It answers on that machine.') : line('bad', 'The voice server isn\'t running', data.error)}
-          {!talking ? line('open', 'Whether voice gets through', 'Join a voice room, ideally from outside the server\'s network, and look here again.')
+          {direct ? line('good', 'Voice goes straight between people\'s PCs', 'This server only introduces them to each other, and needs no ports for it.') : data.running ? line('good', 'The voice server is running', 'It answers on that machine.') : line('bad', 'The voice server isn\'t running', data.error)}
+          {direct ? talking && (v.apart.length ? line('bad', 'Not everyone can be connected to', 'Someone\'s network lets no direct connection in. Only voice over the server would reach them.') : line('good', 'Voice gets through', v.ms != null ? `Directly, ${v.ms} ms.` : 'Nobody else is in the room.')) : !talking ? line('open', 'Whether voice gets through', 'Join a voice room, ideally from outside the server\'s network, and look here again.')
             : v.over === 'udp' ? line('good', 'Voice gets through directly', `Over UDP${v.ms != null ? `, ${v.ms} ms` : ''}.`)
               : v.over === 'tcp' ? line('bad', 'Voice falls back to TCP', `It may stutter. Forward UDP port ${data.udp_port} to the server, and publish it in the compose file: "${data.udp_port}:${data.udp_port}/udp".`)
                 : line('open', 'Whether voice gets through', 'Measuring…')}
         </div>
       )}
-      <p className="hint with-icon"><Icon name="info" size={16} />Voice goes straight to this server, so people in a room can learn its public IP address, even behind Cloudflare.</p>
+      <p className="hint with-icon"><Icon name="info" size={16} />{direct ? 'People in a voice room can see each other\'s IP address.' : 'Voice goes straight to this server, so people in a room can learn its public IP address, even behind Cloudflare.'}</p>
     </>
   )
 }

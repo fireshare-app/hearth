@@ -15,15 +15,31 @@ export type Chime =
   | 'live' | 'ended' | 'someone_live' | 'someone_ended' | 'watched' | 'unwatched' | 'uploaded' | 'upload_failed'
   | 'record_on' | 'record_off' | 'clipped' | 'record_failed'
 
+/** What two people's apps say to each other to connect directly, by way of the server. */
+export type Signal = { kind: string; sid: string; sdp?: string; full?: boolean }
+/** For being connected to everyone in the room directly: who this is, and who tells a PC how it is
+ *  seen from outside. */
+export type Direct = { me: number; stun: string[]; people: number[] }
+
 export type ToVoice =
-  | { do: 'join'; url: string; token: string; sound: Sound; muted: boolean; deaf: boolean; volumes: Record<number, number> }
+  /** Over the server with `url` and `token`, directly with `direct`, and with both of them directly
+   *  to whom that works with. */
+  | { do: 'join'; url?: string; token?: string; direct?: Direct; sound: Sound; muted: boolean; deaf: boolean; volumes: Record<number, number> }
   | { do: 'leave' }
   | { do: 'mute'; on: boolean }
   | { do: 'deafen'; on: boolean }
   /** 1 is as loud as they come in, 2 twice that. */
   | { do: 'volume'; user: number; value: number }
   | { do: 'sound'; sound: Sound }
-  | { do: 'watch'; url: string; token: string; user: number; volume: number }
+  /** Directly, or with a pass over the server. */
+  | { do: 'watch'; stun: string[]; user: number; volume: number }
+  /** With `again`, whoever shares sends it to the server only while it's needed, and it may come back. */
+  | { do: 'watch'; url: string; token: string; again: boolean; user: number; volume: number }
+  /** They no longer share. Over the server, without `again`, the frame sees that by itself. */
+  | { do: 'watch_over'; user: number }
+  /** Who is in the room now. */
+  | { do: 'people'; users: number[] }
+  | { do: 'signal'; from: number; data: Signal }
   | { do: 'unwatch' }
   | { do: 'watch_volume'; value: number }
   | { do: 'devices' }
@@ -45,7 +61,11 @@ export type FromVoice =
   | { is: 'line'; ms: number | null; over: 'udp' | 'tcp' | null }
   | { is: 'mic'; ok: boolean; why?: 'blocked' | 'none' | 'busy' }
   | { is: 'watch'; state: 'waiting' | 'playing' | 'reconnecting'; user: number; width?: number; height?: number }
-  | { is: 'watch'; state: 'ended'; user: number; why: Ended | 'over' }
+  /** 'direct': it didn't work that way, or no longer does. */
+  | { is: 'watch'; state: 'ended'; user: number; why: Ended | 'over' | 'direct' }
+  | { is: 'signal'; to: number; data: Signal }
+  /** Who can't be connected to directly, where there is no other way. */
+  | { is: 'apart'; users: number[] }
   | { is: 'devices'; mics: Device[]; speakers: Device[] }
   /** How loud the microphone is, from 0 to 1, and whether that is sent. */
   | { is: 'level'; value: number; open: boolean }

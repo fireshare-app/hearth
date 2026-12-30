@@ -68,7 +68,7 @@ function Setup({ size, onDone }: { size: number; onDone: () => void }) {
 }
 
 function Pick({ onClose }: { onClose: () => void }) {
-  const most = liveOf(get(), voice().server).share
+  const { share: most, routes } = liveOf(get(), voice().server)
   const sizes = SIZES.filter((h) => most.height === null || (h !== null && h <= most.height))
   const rates = RATES.filter((f) => f <= most.fps)
   const liked = get().settings.share
@@ -147,7 +147,9 @@ function Pick({ onClose }: { onClose: () => void }) {
       {tab === 'screen' && <p className="card warn"><Icon name="warn" size={18} />Everyone watching sees everything on this screen, notifications and messages too.</p>}
       {error && found && <p className="error" role="alert">{error}</p>}
       <footer className="split">
-        <p className="hint">Uses about {Math.round(mbps * 10) / 10} Mbps of your upload, and the same from the server for each person watching.</p>
+        <p className="hint">{routes.share === 'server'
+          ? `Uses about ${Math.round(mbps * 10) / 10} Mbps of your upload, and the same from the server for each person watching.`
+          : `Goes straight to who watches, and uses about ${Math.round(mbps * 10) / 10} Mbps of your upload for each of them. Your IP address is visible to them.`}</p>
         <Button onClick={onClose}>Cancel</Button>
         <Button look="main" icon="share" busy={busy} disabled={!picked} onClick={start}>Start sharing</Button>
       </footer>

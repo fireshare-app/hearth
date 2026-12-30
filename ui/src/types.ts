@@ -16,6 +16,9 @@ export type Me = {
 export type Room = { id: number; kind: 'text' | 'voice'; name: string; topic: string | null; position: number; people_limit: number | null; newest?: number; read?: number }
 export type Person = { id: number; username: string; name: string; avatar_url: string | null; role: string | null; online: boolean; away?: boolean }
 export type InVoice = { user: number; muted: boolean; sharing: boolean; watching: boolean; since: number }
+/** Whether something goes through the server or straight from app to app: only one of them, or
+ *  directly where that works and over the server where it doesn't. */
+export type Route = 'server' | 'prefer-direct' | 'direct'
 export type Reaction = { emoji: string; users: number[] }
 export type Attached = { type: 'video' | 'image'; id: string }
 export type Message = {

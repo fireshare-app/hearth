@@ -8,6 +8,7 @@ pub mod api;
 pub mod app;
 pub mod capture;
 pub mod cards;
+mod direct;
 pub mod media;
 pub mod net;
 pub mod pictures;

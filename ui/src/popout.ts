@@ -79,7 +79,11 @@ function showStream(title: string, { key, own, volume }: Stream) {
     const m = e.data
     if (m?.is === 'ready') return start()
     if (m?.is === 'unsafe') return say('This can\'t be shown in this build of the app. Please report this.')
+    if (m?.is === 'signal') return app.postMessage({ ask: key, signal: m.data } satisfies FromStream)
     if (m?.is !== 'watch') return
+    if (m.state === 'playing' || m.state === 'ended') app.postMessage({ ask: key, direct: m.state === 'playing' } satisfies FromStream)
+    // The app knows whether it may come over the server instead.
+    if (m.state === 'ended' && m.why === 'direct') return app.postMessage({ ask: key, server: true } satisfies FromStream)
     if (m.state === 'ended') return m.why === 'over' ? say('They stopped sharing.') : say('The shared screen was cut off.', true)
     say({ waiting: 'Connecting…', reconnecting: 'Reconnecting…', playing: '' }[m.state])
   })

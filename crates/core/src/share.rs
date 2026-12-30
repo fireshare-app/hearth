@@ -187,6 +187,12 @@ impl Share {
         Ok(())
     }
 
+    pub async fn set_bitrate(&self, kbps: u32) {
+        if let Some(input) = self.live.lock().await.as_mut().and_then(|r| r.input.as_mut()) {
+            let _ = write(input, &Request::SetBitrate { kbps }).await;
+        }
+    }
+
     pub async fn stop(self: &Arc<Self>) {
         let mut live = self.live.lock().await;
         let Some(running) = live.as_mut() else { return };

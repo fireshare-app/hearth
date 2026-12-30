@@ -2,7 +2,8 @@
 
 A Windows app for [Fireshare](https://github.com/fireshare-app/fireshare) servers. Browse and upload clips and images,
 and, on servers that turn rooms on, chat, talk and share your screen. Everything goes through the server you
-connect to. There is no central account.
+connect to, except that shared screens, and voice where its owner chooses so, can go straight from PC to PC.
+There is no central account.
 
 **Status:** built, not yet tried on Windows. See [what to test](BUILDING.md#what-to-test-first).
 
@@ -17,10 +18,11 @@ connect to. There is no central account.
 | Folder | What it is |
 | --- | --- |
 | `crates/core` | Everything the app does without a window: servers, sign-in, media, uploads, rooms |
+| `crates/relay` | Sends a shared screen straight to the apps of those who watch |
 | `crates/share` | `hearth-share.exe`, a small program that shares a screen, or records, with OBS's engine |
 | `src-tauri` | The window, the tray, push to talk, and the short list of commands the interface may use |
 | `ui/src` | The interface, in React |
-| `ui/voice` | The voice frame: LiveKit's client, kept apart from the interface |
+| `ui/voice` | The voice frame: LiveKit's client and the direct connections, kept apart from the interface |
 | `tools` | Makes the list of OBS files the app downloads |
 
 [BUILDING.md](BUILDING.md) has how to build, test and release it. [BUILD-PLAN.md](BUILD-PLAN.md) has the design, and why.
