@@ -12,12 +12,12 @@
 //! FIRESHARE_SHARE_HELPER and FIRESHARE_OBS point at a sharing program and an OBS, to share with.
 use axum::Router;
 use axum::body::{Body, Bytes};
-use axum::extract::{Path, Request, State};
+use axum::extract::{ConnectInfo, Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, Response, StatusCode, header};
 use axum::middleware::{Next, from_fn};
 use axum::response::sse::{Event, Sse};
 use axum::routing::{get, post};
-use fireshare_core::Error;
+use fireshare_core::{Error, disk, peer};
 use fireshare_core::app::App;
 use fireshare_core::share::Places;
 use fireshare_core::store::Secrets;
@@ -25,6 +25,7 @@ use futures_util::stream::unfold;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::convert::Infallible;
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::broadcast;
@@ -32,7 +33,7 @@ use tokio::sync::broadcast;
 const PAGE: &str = "http://127.0.0.1:5173";
 /// What the window that was let in is known by. Unset while developing.
 static LET_IN: OnceLock<String> = OnceLock::new();
-/// Lets one window in. A browser's address is no secret: other accounts can list what runs.
+/// Lets one window in, of a browser this account runs.
 static KEY: Mutex<Option<String>> = Mutex::new(None);
 /// How it ends when a newer version is in its place, for linux/hearth to start.
 const ANEW: i32 = 75;
@@ -46,8 +47,8 @@ fn let_in(headers: &HeaderMap) -> bool {
 #[derive(Default)]
 struct InMemory(Mutex<HashMap<String, String>>);
 impl Secrets for InMemory {
-    fn get(&self, id: &str) -> Option<String> {
-        self.0.lock().unwrap().get(id).cloned()
+    fn get(&self, id: &str) -> fireshare_core::Result<Option<String>> {
+        Ok(self.0.lock().unwrap().get(id).cloned())
     }
     fn set(&self, id: &str, token: &str) -> fireshare_core::Result<()> {
         self.0.lock().unwrap().insert(id.into(), token.into());
@@ -62,23 +63,22 @@ impl Secrets for InMemory {
 struct InFile(PathBuf, Mutex<HashMap<String, String>>);
 impl InFile {
     fn open(file: PathBuf) -> InFile {
-        let all = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        // The keys of the private messages are in it. One that is there and can't be opened
+        // isn't started without, or the next save would take its place.
+        if let Err(e) = std::fs::read(&file) && e.kind() != std::io::ErrorKind::NotFound {
+            eprintln!("Hearth can't read {}: {e}.", file.display());
+            std::process::exit(1);
+        }
+        let all = disk::read(&file).unwrap_or_default();
         InFile(file, Mutex::new(all))
     }
     fn save(&self, all: &HashMap<String, String>) -> std::io::Result<()> {
-        let new = self.0.with_extension("new");
-        let _ = std::fs::remove_file(&new);
-        let mut how = std::fs::OpenOptions::new();
-        how.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut how, 0o600);
-        std::io::Write::write_all(&mut how.open(&new)?, &serde_json::to_vec(all)?)?;
-        std::fs::rename(new, &self.0)
+        disk::write(&self.0, &serde_json::to_vec(all)?)
     }
 }
 impl Secrets for InFile {
-    fn get(&self, id: &str) -> Option<String> {
-        self.1.lock().unwrap().get(id).cloned()
+    fn get(&self, id: &str) -> fireshare_core::Result<Option<String>> {
+        Ok(self.1.lock().unwrap().get(id).cloned())
     }
     fn set(&self, id: &str, token: &str) -> fireshare_core::Result<()> {
         let mut all = self.1.lock().unwrap();
@@ -188,9 +188,11 @@ async fn page_only(request: Request, next: Next) -> Response<Body> {
 }
 
 /// A file of the built interface.
-async fn page(State(folder): State<PathBuf>, request: Request) -> Response<Body> {
+async fn page(State((folder, ours)): State<(PathBuf, SocketAddr)>, ConnectInfo(from): ConnectInfo<SocketAddr>, request: Request) -> Response<Body> {
     if let Some(key) = request.uri().query().and_then(|q| q.strip_prefix("key=")) {
-        let good = KEY.lock().unwrap().take_if(|k| k == key).is_some();
+        // It is on the browser's command line, which other accounts can read too.
+        let known = matches!((from, ours), (SocketAddr::V4(from), SocketAddr::V4(ours)) if peer::is_ours(from, ours));
+        let good = known && KEY.lock().unwrap().take_if(|k| k == key).is_some();
         let answer = Response::builder().status(StatusCode::SEE_OTHER).header(header::LOCATION, "/");
         return match LET_IN.get().filter(|_| good) {
             Some(ours) => answer.header(header::SET_COOKIE, format!("hearth={ours}; HttpOnly; SameSite=Strict; Path=/")),
@@ -233,7 +235,9 @@ async fn main() {
         Box::new(InFile::open(data.join("signed-in.json")))
     } else {
         // The tokens of the last time are gone, so its servers are too.
-        let _ = std::fs::remove_file(data.join("servers.json"));
+        for list in ["servers.json", "servers.json.bak"] {
+            let _ = std::fs::remove_file(data.join(list));
+        }
         Box::<InMemory>::default()
     };
     let (news, _) = broadcast::channel(1000);
@@ -260,8 +264,9 @@ async fn main() {
         let _ = LET_IN.set(format!("{:032x}", rand::random::<u128>()));
         *KEY.lock().unwrap() = Some(format!("{:032x}", rand::random::<u128>()));
         for (port, folder) in [(5173, "app"), (5174, "voice")] {
-            let (listener, routes) = (listen(port).await, Router::new().fallback(get(page)).with_state(pages.join(folder)));
-            tokio::spawn(async move { axum::serve(listener, routes).await });
+            let listener = listen(port).await;
+            let routes = Router::new().fallback(get(page)).with_state((pages.join(folder), SocketAddr::from(([127, 0, 0, 1], port))));
+            tokio::spawn(async move { axum::serve(listener, routes.into_make_service_with_connect_info::<SocketAddr>()).await });
         }
     }
     println!("ready{}", KEY.lock().unwrap().as_ref().map(|k| format!(" {k}")).unwrap_or_default());

@@ -44,8 +44,13 @@ show() {
 }
 
 mkdir -p "$data/core" "$profile" && chmod 700 "$data" || wrong "Hearth can't write to $data."
+# Whether the core of the last time still runs. After a crash another program can have its number.
+runs() {
+    old=$(cat "$data/running" 2>/dev/null) && [ -n "$old" ] && kill -0 "$old" 2>/dev/null || return 1
+    [ ! -r "/proc/$old/comm" ] || [ "$(cat "/proc/$old/comm")" = hearth-core ]
+}
 # It is running: another window of it, in the same browser.
-if [ -f "$data/running" ] && kill -0 "$(cat "$data/running")" 2>/dev/null; then
+if runs; then
     show "$page/"
     exit
 fi

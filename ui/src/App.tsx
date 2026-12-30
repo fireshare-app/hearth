@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
 import { PrefsScreen, PrefsSidebar, UpdateNote } from './AppSettings'
-import { host, listen } from './bridge'
+import { host, listen, MAC } from './bridge'
 import { CaptureScreen, CaptureSidebar } from './CapturePages'
 import { type CapPage, openCapture } from './capture'
 import { Downloads } from './Downloads'
@@ -28,13 +28,13 @@ import { Welcome } from './Welcome'
 
 function TitleBar({ find, opening }: { find?: () => void; opening: boolean }) {
   return (
-    <header className="title-bar" data-tauri-drag-region onDoubleClick={(e) => { if ((e.target as Element).hasAttribute('data-tauri-drag-region')) host.maximize() }}>
+    <header className="title-bar" style={MAC ? { paddingLeft: 80 } : undefined} data-tauri-drag-region onDoubleClick={(e) => { if ((e.target as Element).hasAttribute('data-tauri-drag-region')) host.maximize() }}>
       <span className="brand" data-tauri-drag-region><img src={logo} alt="" className={cx(opening && 'away')} data-tauri-drag-region draggable={false} />Hearth</span>
       {find && <button type="button" className="find" onClick={find}><Icon name="search" size={15} />Find a clip, room or person <kbd>Ctrl K</kbd></button>}
       <span className="window-buttons" data-tauri-drag-region>
-        <IconButton icon="minimize" label="Minimize" size={17} onClick={host.minimize} />
+        {!MAC && <><IconButton icon="minimize" label="Minimize" size={17} onClick={host.minimize} />
         <IconButton icon="maximize" label="Maximize" size={17} onClick={host.maximize} />
-        <IconButton icon="close" label="Close" size={17} className="close" onClick={host.close} />
+        <IconButton icon="close" label="Close" size={17} className="close" onClick={host.close} /></>}
       </span>
     </header>
   )

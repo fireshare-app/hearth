@@ -32,7 +32,7 @@
   &nbsp;&middot;&nbsp;
   <a href="#development">Development</a>
   &nbsp;&middot;&nbsp;
-  <a href="https://github.com/fireshare-app/fireshare-desktop/issues">Report a Bug</a>
+  <a href="https://github.com/fireshare-app/hearth/issues">Report a Bug</a>
 </p>
 
 <p align="center">
@@ -40,7 +40,7 @@
 </p>
 
 > [!NOTE]
-> Hearth is in early development. The app has no public release yet, and neither does the version of Fireshare that supports it. Until then, you can [build the app from source](BUILDING.md).
+> Hearth is in beta. Expect rough edges, and [tell us](https://github.com/fireshare-app/hearth/issues) what goes wrong. The first beta isn't out yet, and neither is the version of Fireshare that supports it. Until then, you can [build the app from source](BUILDING.md).
 
 ## About
 
@@ -135,7 +135,7 @@ There is no central Hearth account and no subscription. Your friends join with a
 - **Your own profile.** Your videos and images are gathered on one page, with your games, your view counts, a picture and a banner.
 - **Catalogued for you.** Clips you record are uploaded and filed under their game. Add tags and descriptions, and find any of them again by title, game or tag.
 - **Post it anywhere.** Pick a clip from the library and it plays right in the chat. Outside Hearth, every file has its own link that opens in any browser.
-- **You decide who sees it.** Make a clip public or private. A file you drop straight into a chat stays there, unless you choose to add it to the library too.
+- **You decide who sees it.** Make a clip public or private. What you add to a chat is public on the server, unless you make it private or it already was.
 
 **Your data isn't shared with businesses.** Discord's [privacy policy](https://discord.com/privacy) allows it to pass information to vendors, advertising platforms and measurement partners, and other hosted apps have terms of their own. When you host Hearth's server yourself, there is no company in the middle to share anything. Hearth has no ads, no analytics and no telemetry, and there is nowhere for it to phone home to.
 
@@ -157,14 +157,14 @@ There is no central Hearth account and no subscription. Your friends join with a
 | **Media library for your clips** | Yes | No | No | No |
 | **Chat in a browser or on a phone** | Not yet | Yes | Phone | Yes |
 
-<sub>As of December 2026. Something out of date? <a href="https://github.com/fireshare-app/fireshare-desktop/issues">Tell us</a>.</sub>
+<sub>As of December 2026. Something out of date? <a href="https://github.com/fireshare-app/hearth/issues">Tell us</a>.</sub>
 
 ### When something else fits better
 
 Hearth is made for groups of friends. Pick another app if you need:
 
 - **Large or public communities.** A voice room holds up to 25 people, and there is no server directory.
-- **Voice and chat on a phone, on a Mac or in a browser.** The library works in any browser, but rooms need the app.
+- **Voice and chat on a phone or in a browser.** The library works in any browser, but rooms need the app.
 - **End-to-end encryption for everything.** In Hearth it's in development for private messages only. Whoever runs the server can read what's written in rooms, and voice that goes through the server isn't end-to-end encrypted either. Discord has it for calls, and Element for both messages and calls.
 - **Chat and voice without hosting anything.** Someone in your group has to run the server for now. Hearth on [Fireshare Cloud](https://fireshare.net/cloud) is planned.
 
@@ -238,14 +238,23 @@ Fireshare is now running at `http://localhost:8080`, and anyone on your own netw
 
 Requires 64-bit Windows 10 version 2004 or later.
 
-1. Download the installer from the [latest release](https://github.com/fireshare-app/fireshare-desktop/releases/latest).
+1. Download the installer from the [latest release](https://github.com/fireshare-app/hearth/releases/latest).
 2. Run it. It isn't code-signed yet, so Windows may warn that the publisher is unknown. Choose **More info**, then **Run anyway**.
 
 #### Linux
 
-An early build for 64-bit Intel and AMD PCs opens Hearth in a window of a Chromium-based browser you already have. Download the `.tar.gz` from the [latest release](https://github.com/fireshare-app/fireshare-desktop/releases/latest), unpack it, and run `./install.sh` in the `hearth` folder.
+An early build for 64-bit Intel and AMD PCs opens Hearth in a window of a Chromium-based browser you already have. Download the `.tar.gz` from the [latest release](https://github.com/fireshare-app/hearth/releases/latest), unpack it, and run `./install.sh` in the `hearth` folder.
 
 It has the library, chat, voice and screen sharing. Sound with a shared screen, game capture, notifications, and push to talk outside the window aren't there yet. See the [Linux notes](linux/README.txt).
+
+#### Mac
+
+An early build for macOS 14 or later, on Apple's processors and Intel's.
+
+1. Download `Hearth-macOS.dmg` from the [latest release](https://github.com/fireshare-app/hearth/releases/latest), open it, and drag Hearth to **Applications**.
+2. Open it. It isn't notarized by Apple yet, so macOS stops it the first time. Open **System Settings**, **Privacy & Security**, scroll down, and choose **Open Anyway**.
+
+It has the library, chat, voice and watching shared screens. Sharing your own screen, game capture, push to talk, notifications and updating itself aren't there yet, so download new versions here.
 
 ### 3. Connect, and invite your friends
 
@@ -293,7 +302,7 @@ A direct connection spares the server's upload and uses the sharer's instead, bu
 - **Servers are treated as untrusted.** A server can't start a share, open your microphone or see your sign-in for another server.
 - **Checked downloads.** Every OBS and FFmpeg file is checked against a hash built into the app, and updates must be signed with the project's key.
 
-Please report vulnerabilities privately through [GitHub's vulnerability reporting](https://github.com/fireshare-app/fireshare/security/advisories/new), not in public issues.
+Please report vulnerabilities privately through [GitHub's vulnerability reporting](https://github.com/fireshare-app/hearth/security/advisories/new), not in public issues.
 
 ## Development
 
@@ -316,7 +325,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 | `linux` | What goes into the Linux package |
 | `tools` | Scripts for releases, and for the list of OBS files the app downloads |
 
-Contributions are welcome. Please open an [issue](https://github.com/fireshare-app/fireshare-desktop/issues) and agree on the scope before you start on a feature.
+Contributions are welcome. Please open an [issue](https://github.com/fireshare-app/hearth/issues) and agree on the scope before you start on a feature.
 
 ## Support
 

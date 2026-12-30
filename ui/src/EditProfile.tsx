@@ -6,6 +6,7 @@ import { dataOf, fitted, moving, PICTURES } from './pictures'
 import { ask, complain, has, note, setLive, useLive } from './store'
 import type { Me, Profile } from './types'
 import { Avatar, Button, Field, Loading, Modal, pathOf, TextField, useLoad } from './ui'
+import { SHOWN, shownError } from './names'
 
 type Kind = 'avatar' | 'banner'
 /** A new one as a data: URL, null to take it off, and undefined to leave it be. */
@@ -42,7 +43,11 @@ function Form({ server, p, onClose }: { server: string; p: Profile; onClose: () 
       setLooks((l) => ({ ...l, [k]: url }))
     } catch (e) { setError((e as { text: string }).text) }
   }
+  const old = p.display_name ?? ''
   const save = async () => {
+    // One from before the limits may stay.
+    const bad = name.trim() === old ? null : shownError(name)
+    if (bad) return setError(bad)
     setBusy(true)
     setError(null)
     let stopped = false
@@ -56,7 +61,7 @@ function Form({ server, p, onClose }: { server: string; p: Profile; onClose: () 
         // Done, so it isn't sent again if what follows fails.
         if (now !== undefined) setLooks((l) => ({ ...l, [k]: undefined }))
       }
-      if (name !== (p.display_name ?? '') || bio !== (p.bio ?? '')) await ask(server, '/api/account/profile', { method: 'PUT', body: { display_name: name, bio } })
+      if (name !== old || bio !== (p.bio ?? '')) await ask(server, '/api/account/profile', { method: 'PUT', body: { display_name: name, bio } })
       await ask<Me>(server, '/api/app/me').then((me) => setLive(server, { me }), complain)
       note(stopped ? 'Saved. That animation has too much in it for this server, so it stands still.' : 'Saved.')
       onClose()
@@ -77,7 +82,7 @@ function Form({ server, p, onClose }: { server: string; p: Profile; onClose: () 
           </div>
         ) : <p className="hint">This server needs an update before the app can change your picture and banner. Until then, use its website.</p>}
       </div>
-      <TextField label="Display name" data-first value={name} placeholder={p.username} maxLength={64} onChange={(e) => setName(e.target.value)} />
+      <TextField label="Display name" data-first value={name} placeholder={p.username} maxLength={Math.max(SHOWN.most, old.length)} onChange={(e) => setName(e.target.value)} />
       <Field label="About you">{(id) => <textarea id={id} rows={4} value={bio} maxLength={280} onChange={(e) => setBio(e.target.value)} />}</Field>
       {error && <p className="error" role="alert">{error}</p>}
       <input ref={chooser} type="file" hidden accept={PICTURES} onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void chosen(file) }} />

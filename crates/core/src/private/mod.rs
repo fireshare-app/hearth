@@ -62,22 +62,30 @@ fn off() -> Error {
     Error::new("private", "Private messages aren't ready on this server yet. Try again in a moment.")
 }
 
-/// What is left of servers that were signed out of, where it was in use at the time.
-pub fn tidy(data: &Path, known: &[String]) {
+/// Says of a server that it was signed out of, until nothing of it is left.
+const LEFT: &str = "left";
+
+/// What is left of servers that were signed out of, where it was in use at the time. Only of
+/// those: that a server isn't on the list may also mean that the list was lost, and these
+/// conversations are nowhere else.
+pub fn tidy(data: &Path) {
     for f in std::fs::read_dir(folder(data)).into_iter().flatten().flatten() {
-        if !known.iter().any(|id| f.file_name().to_string_lossy().starts_with(&format!("{id}-"))) {
-            let _ = std::fs::remove_file(f.path());
+        if let Some(server) = f.file_name().to_string_lossy().strip_suffix(&format!(".{LEFT}")) {
+            forget(data, server);
         }
     }
 }
 
 /// Signed out for good: the conversations and their keys go from this PC.
 pub fn forget(data: &Path, server: &str) {
+    let mark = folder(data).join(format!("{server}.{LEFT}"));
+    let mut left = false;
     for f in std::fs::read_dir(folder(data)).into_iter().flatten().flatten() {
         if f.file_name().to_string_lossy().starts_with(&format!("{server}-")) {
-            let _ = std::fs::remove_file(f.path());
+            left |= std::fs::remove_file(f.path()).is_err();
         }
     }
+    let _ = if left { std::fs::write(mark, "") } else { std::fs::remove_file(mark) };
 }
 
 impl App {
@@ -94,9 +102,11 @@ impl App {
         }
     }
 
-    fn open_vault(&self, server: &str, me: u64) -> Result<Vault> {
+    pub(crate) fn open_vault(&self, server: &str, me: u64) -> Result<Vault> {
         let file = folder(self.data()).join(format!("{server}-{me}.db"));
-        let key = match self.servers().secrets().get(&secret(server)).and_then(|k| B64.decode(k).ok()).and_then(|k| <[u8; 32]>::try_from(k).ok()) {
+        // Not being able to look is no reason to make another: that would take the place of this
+        // one, and nobody could read what is there again.
+        let key = match self.servers().secrets().get(&secret(server))?.and_then(|k| B64.decode(k).ok()).and_then(|k| <[u8; 32]>::try_from(k).ok()) {
             Some(key) => key,
             None => {
                 // Without their key they can't be read again by anyone. Kept, should it turn up.

@@ -100,11 +100,39 @@ jobs:
           path: target/linux/Hearth_*_x64-linux.tar.gz
           if-no-files-found: error
 
-  # For a tag: signs both and drafts a release with them. Apps and Fireshare's website are told
+  # One app for Apple's own processors and Intel's. GitHub counts a Mac's minutes several times
+  # over while the repository is private.
+  mac:
+    needs: ready
+    if: ${{ !cancelled() && needs.ready.result != 'failure' }}
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+      - name: Build the image
+        run: bash build-mac.sh
+      - name: Try the image
+        run: bash tools/try-mac.sh target/universal-apple-darwin/release/bundle/dmg/Hearth_*_universal.dmg
+      - name: Test
+        run: cargo test --locked --workspace
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Hearth for Mac
+          path: target/universal-apple-darwin/release/bundle/dmg/Hearth_*_universal.dmg
+          if-no-files-found: error
+
+  # For a tag: signs all three and drafts a release with them. Apps and Fireshare's website are told
   # of it once someone publishes the draft. See "Releases" in BUILDING.md.
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [ready, windows, linux]
+    needs: [ready, windows, linux, mac]
     runs-on: windows-latest
     timeout-minutes: 15
     permissions:
@@ -127,7 +155,7 @@ jobs:
         run: |
           npm.cmd ci --prefix ui --ignore-scripts
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          gh run download $env:RUN --repo $env:REPO --name 'Hearth for Windows' --name 'Hearth for Linux' --dir built
+          gh run download $env:RUN --repo $env:REPO --name 'Hearth for Windows' --name 'Hearth for Linux' --name 'Hearth for Mac' --dir built
           if ($LASTEXITCODE -ne 0) { exit 1 }
           New-Item -ItemType Directory out | Out-Null
           Get-ChildItem built -Recurse -File | Move-Item -Destination out

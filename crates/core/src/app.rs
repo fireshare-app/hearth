@@ -13,7 +13,7 @@ use crate::share::{Places, Share};
 use crate::store::{Secrets, Server, Servers};
 use crate::update::{self, Updates};
 use crate::upload::{self, Details};
-use crate::{Error, Result, media, private, runtime};
+use crate::{Error, Result, disk, media, private, runtime};
 use fireshare_share::protocol::{ANY_HEIGHT, Event, Sound, Source, Start, bitrate};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -95,13 +95,13 @@ struct ShareTo { server: String, room: u64, source: Source, sound: Sound, height
 
 impl App {
     pub fn new(data: &Path, device: &str, secrets: Box<dyn Secrets>, places: Places, emit: Emit) -> Arc<App> {
-        let settings = std::fs::read(data.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+        let settings = disk::read::<Value>(&data.join("settings.json")).filter(Value::is_object).unwrap_or_else(|| json!({}));
         // What was pasted the last time and never sent.
         let _ = std::fs::remove_dir_all(pasted(&places));
         let servers = Servers::open(&data.join("servers.json"), secrets);
         let pictures = places.data.join("pictures");
         let (folder, known) = (pictures.clone(), servers.list().into_iter().map(|s| s.id).collect::<Vec<_>>());
-        private::tidy(data, &known);
+        private::tidy(data);
         std::thread::spawn(move || Pictures::tidy(&folder, &known));
         let capture = Capture::new(data, places.clone(), emit.clone());
         let updates = Updates::new(&places.data, emit.clone());
@@ -253,6 +253,7 @@ impl App {
             }
             "share_sources" => Ok(json!(self.share.sources().await?)),
             "share_preview" => Ok(json!(self.share.preview(args(a["source"].clone())?).await?)),
+            "share_icon" => Ok(json!(self.share.icon(args(a["handle"].clone())?).await?)),
             "share_close" => {
                 self.share.close_picker().await;
                 Ok(Value::Null)
@@ -722,11 +723,7 @@ impl App {
         if text.len() > 64 * 1024 {
             return Err(Error::new("args", "Those settings are too large."));
         }
-        let failed = |_| Error::new("store", "The settings could not be saved.");
-        std::fs::create_dir_all(&self.data).map_err(failed)?;
-        let file = self.data.join("settings.json");
-        std::fs::write(file.with_extension("new"), text).map_err(failed)?;
-        std::fs::rename(file.with_extension("new"), &file).map_err(failed)?;
+        disk::write(&self.data.join("settings.json"), &text).map_err(|_| Error::new("store", "The settings could not be saved."))?;
         *settings = next.clone();
         Ok(next)
     }
@@ -803,8 +800,8 @@ mod tests {
 
     struct NoSecrets;
     impl Secrets for NoSecrets {
-        fn get(&self, _: &str) -> Option<String> {
-            None
+        fn get(&self, _: &str) -> Result<Option<String>> {
+            Ok(None)
         }
         fn set(&self, _: &str, _: &str) -> Result<()> {
             Ok(())
@@ -814,8 +811,8 @@ mod tests {
 
     struct Signed;
     impl Secrets for Signed {
-        fn get(&self, _: &str) -> Option<String> {
-            Some("fsd_t".into())
+        fn get(&self, _: &str) -> Result<Option<String>> {
+            Ok(Some("fsd_t".into()))
         }
         fn set(&self, _: &str, _: &str) -> Result<()> {
             Ok(())
@@ -930,6 +927,58 @@ mod tests {
         ] {
             assert_eq!(lines(chosen, &limits), height, "{chosen:?} {limits}");
         }
+    }
+
+    /// Private messages are on this PC and nowhere else.
+    #[test]
+    fn private_messages_outlive_what_goes_wrong_around_them() {
+        use crate::store::testing::MemorySecrets;
+        /// A credential store that can't be asked right now.
+        #[derive(Clone, Default)]
+        struct Moody(Arc<MemorySecrets>, Arc<std::sync::atomic::AtomicBool>);
+        impl Secrets for Moody {
+            fn get(&self, id: &str) -> Result<Option<String>> {
+                if self.1.load(Ordering::Relaxed) { Err(Error::new("store", "Not now.")) } else { self.0.get(id) }
+            }
+            fn set(&self, id: &str, token: &str) -> Result<()> {
+                self.0.set(id, token)
+            }
+            fn remove(&self, id: &str) {
+                self.0.remove(id)
+            }
+        }
+        let data = std::env::temp_dir().join(format!("fireshare-kept-{:x}", rand::random::<u64>()));
+        let secrets = Moody::default();
+        let start = || App::new(&data, "Test", Box::new(secrets.clone()), Places { helper: PathBuf::new(), data: data.clone(), obs: None }, Arc::new(|_: &str, _: Value| ()));
+        let app = start();
+        let server = app.servers.add(Address::parse("a.example").unwrap(), "A", "sam", "fsd_t").unwrap().id;
+        let ed = app.open_vault(&server, 1).unwrap().ed();
+        let vaults = || std::fs::read_dir(data.join("private")).unwrap().flatten().map(|f| f.file_name().to_string_lossy().into_owned()).filter(|n| !n.ends_with("-journal")).collect::<Vec<_>>();
+
+        // The key can't be read: nothing is opened, and no other is made in its place.
+        secrets.1.store(true, Ordering::Relaxed);
+        assert_eq!(app.open_vault(&server, 1).err().map(|e| e.code), Some("store"));
+        secrets.1.store(false, Ordering::Relaxed);
+        assert_eq!(app.open_vault(&server, 1).unwrap().ed(), ed);
+
+        // The list was cut off as it was written: the copy of it is read.
+        std::fs::write(data.join("servers.json"), "[{\"id\"").unwrap();
+        let app = start();
+        assert_eq!(app.servers.list().iter().map(|s| s.id.clone()).collect::<Vec<_>>().join(" "), server);
+        assert_eq!(app.open_vault(&server, 1).unwrap().ed(), ed);
+
+        // And without one the list is lost, but not the messages, however often the app starts.
+        std::fs::write(data.join("servers.json"), "").unwrap();
+        std::fs::write(data.join("servers.json.bak"), "").unwrap();
+        assert!(start().servers.list().is_empty());
+        start().servers.add(Address::parse("b.example").unwrap(), "B", "sam", "fsd_t").unwrap();
+        assert_eq!(start().open_vault(&server, 1).unwrap().ed(), ed);
+
+        // What was signed out of goes, also what was in use at the time.
+        std::fs::write(data.join("private").join(format!("{server}.left")), "").unwrap();
+        start();
+        assert_eq!(vaults(), Vec::<String>::new());
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]

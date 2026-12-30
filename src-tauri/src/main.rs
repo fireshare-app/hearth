@@ -3,7 +3,9 @@
 //! Four kinds of content are kept apart in it.
 //! - The interface (ui/src), at the app's own address. It may call the commands below.
 //! - The voice frame (ui/voice), which runs LiveKit's client and connects to servers. It is on
-//!   an address of its own that Tauri takes for another site, so it can call nothing.
+//!   an address of its own that Tauri takes for another site, so it can call nothing. On a Mac
+//!   Tauri takes it for the app's, but gives the key that each call needs to the window's own
+//!   page alone and not to the frames in it.
 //! - Pictures and videos from servers and of links, at fsmedia:, which are never documents.
 //! - The players of a few video sites, in a frame of their own (ui/src/PageCard.tsx). They're
 //!   on their site's address, so they can call nothing either.
@@ -224,14 +226,16 @@ fn main() {
                     let _ = handle.emit_to("main", event, payload);
                 })
             };
-            let beside = std::env::current_exe()?.with_file_name(if cfg!(windows) { "hearth-share.exe" } else { "hearth-share" });
+            // None on a Mac: the parts of OBS that the app downloads are for Windows.
+            let beside = if cfg!(target_os = "macos") { Default::default() } else { std::env::current_exe()?.with_file_name(if cfg!(windows) { "hearth-share.exe" } else { "hearth-share" }) };
             let places = Places {
                 helper: beside, data: app.path().app_local_data_dir()?,
                 obs: if cfg!(debug_assertions) { std::env::var_os("FIRESHARE_OBS").map(Into::into) } else { None },
             };
             // What the account's list of devices calls this one. Not the PC's name, which is
             // often the name of whoever owns it.
-            let core = App::new(&app.path().app_config_dir()?, "Hearth for Windows", Box::new(SystemSecrets), places, emit);
+            let name = if cfg!(target_os = "macos") { "Hearth for Mac" } else { "Hearth for Windows" };
+            let core = App::new(&app.path().app_config_dir()?, name, Box::new(SystemSecrets), places, emit);
             // Not when a link opened it, which would be lost.
             let quiet = std::env::args().any(|a| a == "--quiet");
             if core.setting("auto_update") == true && std::env::args().skip(1).all(|a| a == "--quiet") && core.updates.install_waiting(quiet) {
@@ -256,6 +260,11 @@ fn main() {
         .expect("Hearth could not start");
     let ending = AtomicBool::new(false);
     app.run(move |app, event| {
+        // Its icon in the Dock, after the window was closed.
+        #[cfg(target_os = "macos")]
+        if let RunEvent::Reopen { .. } = event {
+            windows::show(app);
+        }
         // What is being recorded is saved before the app ends.
         if let RunEvent::ExitRequested { api, code, .. } = event && app.state::<Core>().capture.is_live() {
             api.prevent_exit();

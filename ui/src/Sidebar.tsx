@@ -1,6 +1,6 @@
 import { type ButtonHTMLAttributes, type KeyboardEvent, useRef, useState } from 'react'
 import { RecordingDock } from './CapturePages'
-import { LINUX } from './bridge'
+import { LINUX, MAC } from './bridge'
 import { openCapture, useCapture } from './capture'
 import { EditProfile } from './EditProfile'
 import { useHasGames } from './Games'
@@ -31,7 +31,7 @@ export function Rail() {
   const live = useStore((s) => s.live)
   return (
     <nav className="rail" aria-label="Capture, servers and settings">
-      {servers.length > 0 && !LINUX && <><button type="button" className="capture" title="Game capture" aria-label={recording ? 'Game capture, recording' : 'Game capture'} aria-current={capture} onClick={() => openCapture()}><Icon name="camera" size={24} />{recording && <b>REC</b>}</button>
+      {servers.length > 0 && !LINUX && !MAC && <><button type="button" className="capture" title="Game capture" aria-label={recording ? 'Game capture, recording' : 'Game capture'} aria-current={capture} onClick={() => openCapture()}><Icon name="camera" size={24} />{recording && <b>REC</b>}</button>
       {!Object.keys(posts).length && <hr />}</>}
       {Object.keys(posts).length > 0 && <><button type="button" className="capture" title="Private messages" aria-label={`Private messages${written ? `, ${written} unread` : asks ? ', a PC waits to be approved' : ''}`} aria-current={inbox} onClick={() => openInbox(...lastTalk(posts))}><Icon name="chat" size={24} />{written > 0 ? <em>{written > 99 ? '99+' : written}</em> : asks && <em className="asks">!</em>}</button>
       <hr /></>}
@@ -106,7 +106,7 @@ function VoiceItem({ server, room, look, on }: { server: string; room: Room; loo
 export function VoicePanel() {
   const v = useVoice()
   const room = useStore((s) => liveOf(s, v.server).rooms.find((r) => r.id === v.room)?.name)
-  const mayShare = useStore((s) => can(liveOf(s, v.server).me, 'share_screen'))
+  const mayShare = useStore((s) => !MAC && can(liveOf(s, v.server).me, 'share_screen'))
   const [sharing, setSharing] = useState(false)
   if (v.state === 'off') return null
   return (

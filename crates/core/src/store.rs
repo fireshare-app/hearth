@@ -1,7 +1,7 @@
 //! The servers someone has added, and their device tokens. The list is a file; the tokens are
 //! in the system's credential store (Windows Credential Manager), never in the file.
 use crate::address::Address;
-use crate::{Error, Result};
+use crate::{Error, Result, disk};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -19,31 +19,38 @@ pub struct Server {
 }
 
 pub trait Secrets: Send + Sync {
-    fn get(&self, id: &str) -> Option<String>;
+    /// None when there is none. That it couldn't be looked up is an error, and not the same:
+    /// taken for it, a key that is there would be written over.
+    fn get(&self, id: &str) -> Result<Option<String>>;
     fn set(&self, id: &str, token: &str) -> Result<()>;
     fn remove(&self, id: &str);
 }
 
-/// Windows Credential Manager, or the Mac's keychain while developing.
+const KEEPER: &str = if cfg!(target_os = "macos") { "The keychain" } else { "Windows" };
+
+/// Windows Credential Manager, or the Mac's keychain.
 pub struct SystemSecrets;
 
 impl SystemSecrets {
-    fn entry(id: &str) -> Option<keyring::Entry> {
+    fn entry(id: &str) -> keyring::Result<keyring::Entry> {
         // The app's first name. Under another, everyone would be signed out.
-        keyring::Entry::new("Fireshare", id).ok()
+        keyring::Entry::new("Fireshare", id)
     }
 }
 
 impl Secrets for SystemSecrets {
-    fn get(&self, id: &str) -> Option<String> {
-        SystemSecrets::entry(id)?.get_password().ok()
+    fn get(&self, id: &str) -> Result<Option<String>> {
+        match SystemSecrets::entry(id).and_then(|e| e.get_password()) {
+            Ok(secret) => Ok(Some(secret)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(_) => Err(Error::new("store", format!("{KEEPER} didn't let Hearth read what it keeps there. Try again, or restart the app."))),
+        }
     }
     fn set(&self, id: &str, token: &str) -> Result<()> {
-        SystemSecrets::entry(id).and_then(|e| e.set_password(token).ok())
-            .ok_or_else(|| Error::new("store", "Windows would not save the sign-in. Try again."))
+        SystemSecrets::entry(id).and_then(|e| e.set_password(token)).map_err(|_| Error::new("store", format!("{KEEPER} would not save the sign-in. Try again.")))
     }
     fn remove(&self, id: &str) {
-        if let Some(e) = SystemSecrets::entry(id) {
+        if let Ok(e) = SystemSecrets::entry(id) {
             let _ = e.delete_credential();
         }
     }
@@ -57,8 +64,8 @@ pub struct Servers {
 
 impl Servers {
     pub fn open(file: &Path, secrets: Box<dyn Secrets>) -> Servers {
-        // One that can't be read starts empty; what it held is signed in to again.
-        let list = std::fs::read(file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        // One that can't be read, nor its copy, starts empty; what it held is signed in to again.
+        let list = disk::read(file).unwrap_or_default();
         Servers { file: file.into(), list: Mutex::new(list), secrets }
     }
 
@@ -71,7 +78,7 @@ impl Servers {
     }
 
     pub fn token(&self, id: &str) -> Result<String> {
-        self.secrets.get(id).ok_or_else(signed_out)
+        self.secrets.get(id)?.ok_or_else(signed_out)
     }
 
     /// Keep a sign-in. Signing in again to a server that is here takes the old one's place.
@@ -123,13 +130,7 @@ impl Servers {
     }
 
     fn save(&self, list: &[Server]) -> Result<()> {
-        let failed = |_| Error::new("store", "The list of servers could not be saved.");
-        if let Some(folder) = self.file.parent() {
-            std::fs::create_dir_all(folder).map_err(failed)?;
-        }
-        let new = self.file.with_extension("new");
-        std::fs::write(&new, serde_json::to_vec_pretty(list).unwrap_or_default()).map_err(failed)?;
-        std::fs::rename(&new, &self.file).map_err(failed)
+        disk::write(&self.file, &serde_json::to_vec_pretty(list).unwrap_or_default()).map_err(|_| Error::new("store", "The list of servers could not be saved."))
     }
 }
 
@@ -148,8 +149,8 @@ pub mod testing {
     #[derive(Default)]
     pub struct MemorySecrets(Mutex<std::collections::HashMap<String, String>>);
     impl Secrets for MemorySecrets {
-        fn get(&self, id: &str) -> Option<String> {
-            self.0.lock().unwrap().get(id).cloned()
+        fn get(&self, id: &str) -> Result<Option<String>> {
+            Ok(self.0.lock().unwrap().get(id).cloned())
         }
         fn set(&self, id: &str, token: &str) -> Result<()> {
             self.0.lock().unwrap().insert(id.into(), token.into());
@@ -190,7 +191,8 @@ mod tests {
         assert_eq!(servers.token(&a.id).unwrap_err().code, "signed_out");
         // An address no one could have added doesn't come back from an edited file.
         std::fs::write(&file, text.replace("https://a.example", "http://a.example")).unwrap();
-        assert!(Servers::open(&file, Box::new(testing::MemorySecrets::default())).list().is_empty());
+        let list = Servers::open(&file, Box::new(testing::MemorySecrets::default())).list();
+        assert!(list.iter().all(|s| s.address.is_encrypted()), "{list:?}");
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

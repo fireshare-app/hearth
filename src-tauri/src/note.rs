@@ -160,6 +160,7 @@ pub fn message(app: &AppHandle, title: &str, text: &str, opens: &str) {
 }
 
 /// Text that someone else wrote, as what it says in Windows' XML and nothing more.
+#[cfg(any(windows, test))]
 fn safe(text: &str) -> String {
     text.chars().filter(|c| !c.is_control() || *c == '\n').take(400).collect::<String>().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }

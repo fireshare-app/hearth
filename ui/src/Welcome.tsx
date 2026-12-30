@@ -6,6 +6,7 @@ import logo from './logo.png'
 import { joined, open, openPrefs, set, useStore } from './store'
 import type { Server } from './types'
 import { Button, Check, ServerIcon, Tabs, TextField } from './ui'
+import { NAME, nameError, SHOWN, shownError } from './names'
 
 type Found = {
   kind: 'invite' | 'server'; origin: string; shown: string; encrypted: boolean; from: string | null; known: string | null
@@ -94,6 +95,7 @@ type Answer = { server?: Server; needs_code?: boolean; step?: string }
 function Account({ text, found, again, back }: { text: string; found: Found; again?: string; back?: () => void }) {
   const [way, setWay] = useState<'new' | 'have'>(found.kind === 'invite' ? 'new' : 'have')
   const [username, setUsername] = useState(again ?? '')
+  const [shown, setShown] = useState('')
   const [password, setPassword] = useState('')
   const [twice, setTwice] = useState('')
   const [step, setStep] = useState<string | null>(null)
@@ -106,12 +108,14 @@ function Account({ text, found, again, back }: { text: string; found: Found; aga
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setError(null)
+    const bad = way === 'new' && (nameError(username) ? { text: nameError(username)!, field: 'username' } : shownError(shown) ? { text: shownError(shown)!, field: 'display_name' } : null)
+    if (bad) return setError(bad)
     if (way === 'new' && password !== twice) return setError({ text: 'The two passwords aren\'t the same.', field: 'twice' })
     setBusy(true)
     try {
       const common = { address: found.origin, plain_ok: plain }
       const answer = step ? await call<Answer>('sign_in_code', { ...common, step, code })
-        : way === 'new' ? await call<Answer>('join', { link: text.trim(), plain_ok: plain, username, password })
+        : way === 'new' ? await call<Answer>('join', { link: text.trim(), plain_ok: plain, username, display_name: shown.trim(), password })
           : await call<Answer>('sign_in', { ...common, username, password })
       if (answer.needs_code) return setStep(answer.step ?? null)
       if (answer.server) await joined(answer.server)
@@ -139,7 +143,9 @@ function Account({ text, found, again, back }: { text: string; found: Found; aga
         ) : (
           <>
             {found.kind === 'invite' && <Tabs boxed value={way} onChange={(w) => { setWay(w); setError(null) }} options={[{ value: 'new', name: 'New account' }, { value: 'have', name: 'I have an account' }]} />}
-            <TextField label="Username" autoFocus={!again} autoComplete="off" spellCheck={false} value={username} error={at('username')} onChange={(e) => setUsername(e.target.value)} />
+            <TextField label="Username" autoFocus={!again} autoComplete="off" spellCheck={false} value={username} error={at('username')} maxLength={way === 'new' ? NAME.most : undefined} onChange={(e) => setUsername(e.target.value)}
+              hint={way === 'new' ? `${NAME.least} to ${NAME.most} letters, numbers, dots, dashes or underscores. You sign in with it.` : undefined} />
+            {way === 'new' && <TextField label="Display name (optional)" autoComplete="off" value={shown} error={at('display_name')} maxLength={SHOWN.most} hint="What others see. You can change it later." onChange={(e) => setShown(e.target.value)} />}
             <TextField label="Password" type="password" autoFocus={!!again} value={password} error={at('password')} onChange={(e) => setPassword(e.target.value)}
               hint={way === 'new' ? 'At least 8 characters. Don\'t reuse one from another site.' : undefined} />
             {way === 'new' && <TextField label="Password again" type="password" value={twice} error={at('twice')} onChange={(e) => setTwice(e.target.value)} />}

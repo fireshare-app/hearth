@@ -7,7 +7,8 @@ import { ClipEditor } from './ClipEditor'
 import { Icon } from './icons'
 import { ask, can, complain, note, open, saveSettings, useStore } from './store'
 import type { Me, Server } from './types'
-import { clock, Confirm, ContextMenu, cx, IconButton, Loading, Modal, Select, ServerIcon, TextField, useLoad } from './ui'
+import { SEEN, seenBy } from './Upload'
+import { clock, Confirm, ContextMenu, cx, Field, IconButton, Loading, Modal, Select, ServerIcon, Tabs, TextField, useLoad } from './ui'
 import { gameOf, Watch } from './Watch'
 import { askDevices, leave, mute, showVoice, soundOf, useVoice } from './voice'
 
@@ -152,8 +153,15 @@ const makeHome = async (server: Server) => {
 
 function Setup() {
   const servers = useStore((s) => s.servers)
+  const s = useCapture((c) => c.settings)
   const [picked, setPicked] = useState<string | null>(null)
+  const [hidden, setHidden] = useState(!!s?.private)
   const chosen = servers.find((s) => s.id === picked) ?? servers.find((s) => s.signed_in)
+  const use = async (server: Server) => {
+    if (hidden !== !!s?.private) await saveCapture({ private: hidden })
+    await makeHome(server)
+    openCapture()
+  }
   return (
     <div className="cap-scroll" style={{ padding: '56px 40px' }}>
       <div className="cap-settings cap-setup">
@@ -161,8 +169,9 @@ function Setup() {
         <h1>Choose your home server</h1>
         <p className="lead">Game capture works with one of your servers. Game names and covers come from it, and your clips go there unless you pick another.</p>
         <div className="cap-choices">{servers.map((s) => <ServerChoice key={s.id} server={s} on={s === chosen} now={false} onPick={() => setPicked(s.id)} />)}</div>
-        {chosen ? <button type="button" className="plain-button main large" onClick={() => void makeHome(chosen).then(() => openCapture())}>Use {chosen.name}</button> : <Info warm icon="warn">Sign in to a server first.</Info>}
-        <small>You can change it later in Settings. Your other servers work as before.</small>
+        <div className="cap-card"><div className="cap-row w210"><div className="grow"><b>Who can see your clips</b><small>{s?.up_clips === false ? 'For the ones you upload.' : 'Clips upload on their own once saved.'} {hidden ? 'Private ones are for you and people who may see private media.' : 'Public ones are for everyone on the server.'}</small></div><Select label="Who can see your clips" value={hidden ? 'private' : 'public'} onChange={(v) => setHidden(v === 'private')} options={SEEN} /></div></div>
+        {chosen ? <button type="button" className="plain-button main large" onClick={() => void use(chosen)}>Use {chosen.name}</button> : <Info warm icon="warn">Sign in to a server first.</Info>}
+        <small>You can change both later in Settings. Your other servers work as before.</small>
       </div>
     </div>
   )
@@ -366,7 +375,7 @@ function CapturePage({ s }: { s: CapSettings }) {
 // ---- what was recorded ----------------------------------------------------------------------------
 
 export type Told = { text: string; look: 'good' | 'warm' | 'blue' | ''; icon: string; act?: () => void; tip: string }
-function useStatus(i: Recording): Told {
+function useStatus(i: Recording, ask: () => void): Told {
   const sending = useCapture((c) => c.sending[i.id])
   const made = useCapture((c) => c.making[i.id])
   const servers = useStore((s) => s.servers)
@@ -379,20 +388,23 @@ function useStatus(i: Recording): Told {
   const on = i.on.find((o) => servers.some((s) => s.id === o.server))
   if (on) return { text: `On ${name(on.server)}`, look: 'good', icon: 'check', act: on.video ? () => open(on.server, { at: 'video', id: on.video! }) : undefined, tip: on.video ? `Show it on ${name(on.server)}` : `On ${name(on.server)}` }
   const to = target(i.folder)
-  return { text: 'On this PC', look: '', icon: 'upload', act: () => void upload(i, null), tip: to ? `Upload to ${name(to)}` : 'Upload' }
+  return { text: 'On this PC', look: '', icon: 'upload', act: ask, tip: to ? `Upload to ${name(to)}` : 'Upload' }
 }
 
-async function upload(i: Recording, server: string | null) {
+/** Without saying who can see it, it is as chosen for it before. */
+async function upload(i: Recording, server: string | null, hidden?: boolean) {
   const to = server ?? target(i.folder)
-  if (await call('capture_upload', { id: i.id, server: to }).catch(complain)) note(`Uploading to ${nameOf(to ?? '')}.`)
+  if (await call('capture_upload', { id: i.id, server: to, private: hidden ?? null }).catch(complain)) note(`Uploading to ${nameOf(to ?? '')}.`)
 }
 
 export function Card({ i }: { i: Recording }) {
   const session = i.kind === 'session'
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
-  const [now, setNow] = useState<'play' | 'rename' | 'delete' | null>(null)
+  const [now, setNow] = useState<'play' | 'rename' | 'upload' | 'delete' | null>(null)
   const [bad, setBad] = useState(false)
-  const status = useStatus(i)
+  const [to, setTo] = useState<string | null>(null)
+  const ask = (server: string | null) => { setTo(server); setNow('upload') }
+  const status = useStatus(i, () => ask(null))
   const cutter = useCapture((c) => !!c.now?.cutter)
   const servers = useStore((s) => s.servers).filter((s) => s.signed_in)
   const idle = !i.open && !i.making
@@ -417,7 +429,7 @@ export function Card({ i }: { i: Recording }) {
           <button type="button" role="menuitem" disabled={!idle} onClick={() => { setMenu(null); setNow('play') }}><Icon name="playing" size={17} />Play</button>
           <button type="button" role="menuitem" disabled={!idle} onClick={() => { setMenu(null); edit(i.id) }}><Icon name="cut" size={17} />Make a clip</button>
           {i.send && !i.making ? <button type="button" role="menuitem" onClick={() => { setMenu(null); void call('capture_upload_stop', { id: i.id }).catch(complain) }}><Icon name="close" size={17} />Don't upload it</button>
-            : idle && servers.filter((s) => !i.on.some((o) => o.server === s.id)).map((s) => <button key={s.id} type="button" role="menuitem" onClick={() => { setMenu(null); void upload(i, s.id) }}><Icon name="upload" size={17} />Upload to {s.name}</button>)}
+            : idle && servers.filter((s) => !i.on.some((o) => o.server === s.id)).map((s) => <button key={s.id} type="button" role="menuitem" onClick={() => { setMenu(null); ask(s.id) }}><Icon name="upload" size={17} />Upload to {s.name}</button>)}
           <button type="button" role="menuitem" disabled={!idle} onClick={() => { setMenu(null); setNow('rename') }}><Icon name="pencil" size={17} />Rename</button>
           <button type="button" role="menuitem" onClick={() => { setMenu(null); void host.showRecording(i.id).catch(complain) }}><Icon name="folder" size={17} />Show in its folder</button>
           <hr />
@@ -425,9 +437,33 @@ export function Card({ i }: { i: Recording }) {
         </ContextMenu>
       )}
       {now === 'play' && <Watch i={i} status={status} onDelete={() => setNow('delete')} onClose={() => setNow(null)} />}
+      {now === 'upload' && <SendOut i={i} to={to} onClose={() => setNow(null)} />}
       {now === 'rename' && <Rename i={i} onClose={() => setNow(null)} />}
       {now === 'delete' && <Confirm title={`Delete "${i.title}"?`} text={`It goes to the recycle bin.${i.on.length ? ' What\'s on a server stays there.' : ''}`} yes="Delete" onClose={() => setNow(null)} onYes={() => call('capture_delete', { id: i.id }).catch(complain)} />}
     </article>
+  )
+}
+
+/** Where a recording goes, and who can see it there. */
+function SendOut({ i, to, onClose }: { i: Recording; to: string | null; onClose: () => void }) {
+  const servers = useStore((s) => s.servers).filter((s) => s.signed_in && !i.on.some((o) => o.server === s.id))
+  const [picked, setPicked] = useState(to ?? target(i.folder))
+  const [hidden, setHidden] = useState(!!captured().settings?.private)
+  const server = servers.find((s) => s.id === picked) ?? servers[0]
+  return (
+    <Modal title={`Upload the ${i.kind}`} onClose={onClose}>
+      <form className="stack" onSubmit={(e) => { e.preventDefault(); onClose(); void upload(i, server.id, hidden) }}>
+        <p>{i.title}</p>
+        {server ? <>
+          <Field label="Upload to">{(id) => <Select id={id} value={server.id} onChange={setPicked} options={servers.map((s) => ({ value: s.id, name: s.name }))} />}</Field>
+          <div className="field"><label>Who can see it</label>
+            <Tabs boxed value={hidden ? 'private' : 'public'} onChange={(v) => setHidden(v === 'private')} options={SEEN} />
+            <p className="hint">{seenBy(hidden)}</p>
+          </div>
+        </> : <p className="hint">Sign in to a server first.</p>}
+        <footer><button type="submit" className="button main" disabled={!server}>Upload</button></footer>
+      </form>
+    </Modal>
   )
 }
 

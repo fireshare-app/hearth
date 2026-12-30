@@ -1,6 +1,6 @@
 // What a link to some page is of: its picture, its name and a few words, and the video in it.
 import { useState } from 'react'
-import { host, media } from './bridge'
+import { host, MAC, media } from './bridge'
 import { Icon } from './icons'
 import { cx } from './ui'
 
@@ -12,7 +12,8 @@ export type PageInfo = {
 
 const at = (key: string) => media('page', `/${key}`)
 
-/** Nothing of a site's player is loaded until someone chooses to play it. */
+/** Nothing of a site's player is loaded until someone chooses to play it. On a Mac it opens in the
+ *  browser: the app's window lets no other site in there, not even in a frame (`is_ours`). */
 function Playing({ page }: { page: PageInfo }) {
   const [bad, setBad] = useState(false)
   const plays = page.plays!
@@ -36,7 +37,7 @@ export function PageCard({ page }: { page: PageInfo }) {
     <div className={cx('page-card', large ? 'large' : 'low', page.plays && page.ratio < 1 && 'tall')} data-link={page.link}>
       {page.plays ? (
         <span className="picture" style={{ aspectRatio: page.ratio }}>
-          {playing ? <Playing page={page} /> : <button type="button" aria-label={`Play ${page.title}`} onClick={() => setPlaying(true)}>{picture}<i><Icon name="playing" size={28} /></i></button>}
+          {playing ? <Playing page={page} /> : <button type="button" aria-label={`Play ${page.title}`} onClick={() => (MAC && page.plays!.in === 'frame' ? show() : setPlaying(true))}>{picture}<i><Icon name="playing" size={28} /></i></button>}
         </span>
       ) : large && <button type="button" className="picture" tabIndex={-1} aria-hidden="true" onClick={show}>{picture}</button>}
       <button type="button" className="words" title={`Open ${page.link}`} onClick={show}>

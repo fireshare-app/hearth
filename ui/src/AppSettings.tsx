@@ -1,7 +1,7 @@
 // The settings of the app itself, whichever server is open, or none.
 import { type CSSProperties, useEffect, useRef, useState } from 'react'
 import { type Chime, LOUDEST, QUIETEST } from '../voice/messages'
-import { LINUX, call } from './bridge'
+import { LINUX, MAC, call } from './bridge'
 import { RecordingDock, VoiceDock } from './CapturePages'
 import { useCapture } from './capture'
 import { Icon } from './icons'
@@ -51,12 +51,12 @@ function GeneralTab() {
     <>
       <h1>General</h1>
       <div className="card list">
-        {!LINUX && <><Check title="Start with Windows" hint="Opens quietly beside the clock" on={!!settings.start_with_windows} onChange={(on) => void saveSettings({ start_with_windows: on })} />
-        <Check title="Keep running when closed" hint="Stay in voice and get messages. Quit it from its icon beside the clock." on={!settings.close_quits} onChange={(on) => void saveSettings({ close_quits: !on })} /></>}
-        <div className="row line-item">
+        {!LINUX && <><Check title={MAC ? 'Open when you sign in' : 'Start with Windows'} hint={MAC ? 'Opens quietly, with its icon in the menu bar' : 'Opens quietly beside the clock'} on={!!settings.start_with_windows} onChange={(on) => void saveSettings({ start_with_windows: on })} />
+        <Check title="Keep running when closed" hint={`Stay in voice and get messages. Quit it from its icon ${MAC ? 'in the menu bar' : 'beside the clock'}.`} on={!settings.close_quits} onChange={(on) => void saveSettings({ close_quits: !on })} /></>}
+        {!MAC && <div className="row line-item">
           <span><b>Show me as away</b><small>After this long without touching the keyboard, mouse or controller, or talking in voice</small></span>
           <Select label="Show me as away" value={awayAfter(settings)} options={AWAY.map(([value, name]) => ({ value: value as number, name }))} onChange={(away_after) => void saveSettings({ away_after })} />
-        </div>
+        </div>}
       </div>
       <h3>Chat</h3>
       <div className="card list">
@@ -64,7 +64,7 @@ function GeneralTab() {
         <Check title="Link previews" hint="Show the title, picture and video of links in chats. Hearth gets these from each site, which can see your IP address." on={settings.link_previews ?? true} onChange={(on) => void saveSettings({ link_previews: on })} />
       </div>
       <h3>Screen sharing</h3>
-      <ObsCard />
+      {MAC ? <p className="hint">Sharing your screen from a Mac isn't possible yet. You can watch what others share.</p> : <ObsCard />}
     </>
   )
 }
@@ -163,7 +163,7 @@ function VoiceTab() {
   const hold = async (change: { by_hand?: boolean; least?: number }) => { await saveSettings({ sound: { ...sound, ...change } }); soundChanged() }
   const open = !settings.push_to_talk || !settings.push_to_talk_key
   const talk = async (change: Parameters<typeof saveSettings>[0]) => { await saveSettings(change); soundChanged() }
-  const list = (all: { id: string; name: string }[]) => [{ value: '', name: 'Windows\' default' }, ...all.map((d) => ({ value: d.id, name: d.name }))]
+  const list = (all: { id: string; name: string }[]) => [{ value: '', name: MAC ? 'Your Mac\'s default' : 'Windows\' default' }, ...all.map((d) => ({ value: d.id, name: d.name }))]
   return (
     <>
       <h1>Voice</h1>
@@ -173,10 +173,12 @@ function VoiceTab() {
       </div>
       <div className="row"><Button onClick={() => testMic(!testing)}>{testing ? 'Stop the test' : 'Test microphone'}</Button><meter className={cx(!v.open && 'held')} min={0} max={1} value={v.level ?? 0} aria-label="How loud you are" />{testing && open && <span className="sent">{v.open ? 'Sent' : 'Held back'}</span>}</div>
       <h3>When to send your voice</h3>
+      {!MAC && (
       <div className="choices" role="radiogroup" aria-label="When to send your voice">
         <button type="button" role="radio" aria-checked={!settings.push_to_talk} onClick={() => void talk({ push_to_talk: false })}><b>When I talk</b><small>Your microphone is open, and silence isn't sent</small></button>
         <button type="button" role="radio" aria-checked={!!settings.push_to_talk} onClick={() => void talk({ push_to_talk: true })}><b>Push to talk</b><small>Only while you hold a key, in any game</small></button>
       </div>
+      )}
       {settings.push_to_talk && <KeyPicker value={settings.push_to_talk_name} onPick={(push_to_talk_key, push_to_talk_name) => void talk({ push_to_talk_key, push_to_talk_name })} />}
       {settings.push_to_talk && !settings.push_to_talk_key && <p className="hint">Until you choose a key, your microphone stays open.</p>}
       {open && (

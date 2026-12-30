@@ -1,4 +1,5 @@
 import { type PointerEvent, useEffect, useState } from 'react'
+import { MAC } from './bridge'
 import { Icon } from './icons'
 import { usePersonMenu } from './PersonMenu'
 import { PinsButton, useShown } from './Pins'
@@ -20,7 +21,7 @@ export function Controls({ server, over }: { server: string; over?: boolean }) {
     <div className="controls">
       <IconButton icon={v.muted ? 'micOff' : 'mic'} size={22} label={v.muted ? 'Unmute' : 'Mute'} className={cx(v.muted && 'off')} onClick={() => mute()} />
       <IconButton icon={v.deaf ? 'deaf' : 'headphones'} size={22} label={v.deaf ? 'Hear again' : 'Stop hearing others'} className={cx(v.deaf && 'off')} onClick={() => deafen()} />
-      {can(me, 'share_screen') && (!over || v.sharing) && <IconButton icon="share" size={22} label={v.sharing ? 'Stop sharing' : 'Share your screen'} className={cx(v.sharing && 'on')} disabled={v.state !== 'on'} onClick={() => (v.sharing ? void stopSharing() : setPicking(true))} />}
+      {can(me, 'share_screen') && !MAC && (!over || v.sharing) && <IconButton icon="share" size={22} label={v.sharing ? 'Stop sharing' : 'Share your screen'} className={cx(v.sharing && 'on')} disabled={v.state !== 'on'} onClick={() => (v.sharing ? void stopSharing() : setPicking(true))} />}
       <IconButton icon="hangup" size={24} label="Leave voice" className="hangup" onClick={() => void leave()} />
     </div>
     {picking && <SharePicker onClose={() => setPicking(false)} />}

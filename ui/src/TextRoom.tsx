@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { failure, host } from './bridge'
+import { captured } from './capture'
 import { Icon } from './icons'
 import { Said } from './LinkCards'
 import { ClipPicker, MediaCard } from './MediaCard'
@@ -290,7 +291,7 @@ export function Composer({ server, room, name, reply, onReplied }: { server: str
           }} />
         <IconButton icon="send" label="Send" className="go" disabled={empty || live.status !== 'online'} onClick={send} />
       </div>
-      {picking && <ClipPicker server={server} name={name} onUpload={can(live.me, 'upload') ? upload : undefined} onRecording={can(live.me, 'upload') ? (r) => { setPicking(false); void addRecording(server, room, r.id, r.title) } : undefined} onClose={() => setPicking(false)} onPick={(m) => { attach(server, room, m); setPicking(false); box.current?.focus() }} />}
+      {picking && <ClipPicker server={server} name={name} onUpload={can(live.me, 'upload') ? upload : undefined} onRecording={can(live.me, 'upload') ? (r) => { setPicking(false); void addRecording(server, room, r.id, r.title, !!captured().settings?.private) } : undefined} onClose={() => setPicking(false)} onPick={(m) => { attach(server, room, m); setPicking(false); box.current?.focus() }} />}
     </div>
     </>
   )

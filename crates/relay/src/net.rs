@@ -42,15 +42,22 @@ impl Socket {
         let listening = socket.clone();
         let reader = tokio::spawn(async move {
             let mut buffer = vec![0; 2048];
+            let mut errors = 0;
             loop {
                 match listening.recv_from(&mut buffer).await {
                     Ok((n, from)) => {
+                        errors = 0;
                         if packets.send(Packet { from, to: at, bytes: buffer[..n].to_vec() }).await.is_err() {
                             return;
                         }
                     }
                     // Windows says here that an earlier packet found nobody. The next may.
-                    Err(_) => tokio::task::yield_now().await,
+                    Err(_) if errors < 100 => {
+                        errors += 1;
+                        tokio::task::yield_now().await;
+                    }
+                    // Nothing but errors: the socket itself may be gone, and that doesn't pass.
+                    Err(_) => tokio::time::sleep(std::time::Duration::from_millis(20)).await,
                 }
             }
         });

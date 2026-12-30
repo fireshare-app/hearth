@@ -42,7 +42,7 @@ export type Live = {
 
 export type Sending = {
   key: number; id: number | null; server: string; file: number; name: string; size: number; kind: 'video' | 'image' | null
-  details: { title?: string; folder?: string; game_id?: number; tag_ids: number[]; chat_only?: boolean }
+  details: { title?: string; folder?: string; game_id?: number; tag_ids: number[]; chat_only?: boolean; private?: boolean }
   postTo: number | null
   /** One of this PC's clips, by its number. */
   recording?: number
@@ -109,13 +109,15 @@ export type State = {
   settings: Settings
   /** What is open over the app, and whether it is to fill the screen. */
   viewing: { server: string; media: Attached; full: boolean } | null
+  /** Whether the library shows a video or image without what is beside it. */
+  theater: boolean
   note: { text: string; bad: boolean; key: number } | null
   /** What went wrong with what is being written in a room, said at its message field. `at` is its `server/room`. */
   fieldNote: { at: string; text: string; key: number } | null
 }
 
 let state: State = {
-  started: false, servers: [], server: null, page: { at: 'home' }, capture: null, prefs: null, inbox: null, from: null, adding: null, live: {}, sending: [], writing: {}, settings: {}, viewing: null, note: null, fieldNote: null,
+  started: false, servers: [], server: null, page: { at: 'home' }, capture: null, prefs: null, inbox: null, from: null, adding: null, live: {}, sending: [], writing: {}, settings: {}, viewing: null, theater: false, note: null, fieldNote: null,
 }
 const watchers = new Set<() => void>()
 
@@ -310,6 +312,9 @@ function heard(id: string, is: string, m?: Incoming) {
   }
   if (is === 'no_rooms') return setLive(id, { status: 'no_rooms' })
   if (is !== 'message' || !m) return
+  if (['message', 'edited', 'deleted', 'reactions', 'pinned'].includes(m.type)) {
+    for (const d of during) if (d.id === id && d.room === (m.room ?? m.message?.room)) d.said.push(m)
+  }
   switch (m.type) {
     case 'hello':
       if (liveOf(state, id).status === 'offline') void refresh(id)
@@ -372,9 +377,17 @@ async function catchUp(id: string) {
 type Pageful = { messages: Message[]; quoted: Message[]; more: boolean }
 const quotes = (p: Pageful) => Object.fromEntries(p.quoted.map((m) => [m.id, m]))
 
+/** What is said of a room while its messages are on their way. The answer may be from before it. */
+const during = new Set<{ id: string; room: number; said: Incoming[] }>()
+
 export async function loadTalk(id: string, room: number) {
-  const p = await ask<Pageful>(id, `/api/rooms/${room}/messages`)
-  setLive(id, (l) => ({ talk: { ...l.talk, [room]: { list: p.messages, quoted: quotes(p), more: p.more, loaded: true } } }))
+  const now = { id, room, said: [] as Incoming[] }
+  during.add(now)
+  try {
+    const p = await ask<Pageful>(id, `/api/rooms/${room}/messages`)
+    setLive(id, (l) => ({ talk: { ...l.talk, [room]: { list: p.messages, quoted: quotes(p), more: p.more, loaded: true } } }))
+  } finally { during.delete(now) }
+  for (const m of now.said) heard(id, 'message', m)
 }
 export async function loadOlder(id: string, room: number) {
   const talk = liveOf(state, id).talk[room]
@@ -497,7 +510,9 @@ let sendKey = 0
 export function addFiles(server: string, files: Picked[], room: number | null = null) {
   if (room !== null && files.length && !mayUpload(server, room)) return
   const good = files.filter((f) => f.kind)
-  const chat_only = room !== null && has(liveOf(state, server).me, 'chat_only')
+  // What is said in a room is for everyone there, and so is what is shown with it. Elsewhere the server's own setting holds.
+  const { me } = liveOf(state, server)
+  const shown = room !== null && has(me, 'private_uploads') && mayPublish(me) ? { private: false } : {}
   if (good.length < files.length) {
     const why = 'Hearth takes MP4, MOV, WebM, JPG, PNG, WebP, GIF and AVIF files. The others were left out.'
     if (room === null) note(why, true)
@@ -506,17 +521,21 @@ export function addFiles(server: string, files: Picked[], room: number | null = 
   if (!good.length) return
   const added: Sending[] = good.map((f) => ({
     key: ++sendKey, id: null, server, file: f.file, name: f.name, size: f.size, kind: f.kind, postTo: room, inRoom: room !== null, sent: 0, began: 0, state: 'draft',
-    details: { title: f.title ?? f.name.replace(/\.[^.]+$/, ''), tag_ids: [], chat_only },
+    details: { title: f.title ?? f.name.replace(/\.[^.]+$/, ''), tag_ids: [], ...shown },
   }))
   set({ sending: [...state.sending, ...added], ...(room === null && { page: { at: 'upload' }, from: null }) })
 }
-/** Puts one of this PC's clips with what is being written in a room, without asking anything more. */
-export async function addRecording(server: string, room: number, id: number, title: string) {
+
+/** Whether one may show what they upload to everyone. It takes the same right as changing it later. */
+export const mayPublish = (me: Me | null) => can(me, 'edit_own') || can(me, 'edit_any')
+
+/** Puts one of this PC's clips with what is being written in a room. Who can see it is on it there, to change. */
+export async function addRecording(server: string, room: number, id: number, title: string, hidden: boolean) {
   if (!mayUpload(server, room)) return
   try {
     const last = sendKey
     addFiles(server, (await call<Picked[]>('upload_recording', { id })).map((f) => ({ ...f, title })), room)
-    for (const s of state.sending.filter((x) => x.key > last && x.server === server)) changeSending(s.key, { recording: id, state: 'added' })
+    for (const s of state.sending.filter((x) => x.key > last && x.server === server)) changeSending(s.key, { recording: id, state: 'added', ...(hidden && s.details.private === false && { details: { ...s.details, private: true } }) })
   } catch (e) { noteAt(server, room, failure(e).text) }
 }
 export const changeSending = (key: number, c: Partial<Sending>) => set({ sending: state.sending.map((s) => (s.key === key ? { ...s, ...c } : s)) })

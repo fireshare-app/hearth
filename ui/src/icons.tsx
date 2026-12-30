@@ -38,6 +38,7 @@ const shapes: Record<string, ReactNode> = {
   back: <path d="m15 6-6 6 6 6" />,
   down: <path d="m6 9 6 6 6-6" />,
   trash: <path d="M4 7h16M9 7V4.500h6V7M6.500 7l1 13h9l1-13" />,
+  theater: <><rect x="2.500" y="5" width="19" height="14" rx="2.500" /><path d="M5.500 15.500h13" /></>,
   full: <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />,
   unfull: <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />,
   popout: <><path d="M20 11V6.500A1.500 1.500 0 0 0 18.500 5h-13A1.500 1.500 0 0 0 4 6.500v10A1.500 1.500 0 0 0 5.500 18H9" /><rect x="12" y="14" width="9" height="6.500" rx="1.500" /></>,

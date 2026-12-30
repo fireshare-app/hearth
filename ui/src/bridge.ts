@@ -18,6 +18,8 @@ const inApp = isTauri()
 const WINDOWS = navigator.userAgent.includes('Windows')
 /** Hearth for Linux, in a browser's window, which has no recording or start with the system. */
 export const LINUX = !inApp && navigator.userAgent.includes('Linux')
+/** Hearth for Mac, which can't share a screen, record games or see keys outside its window yet. */
+export const MAC = inApp && navigator.userAgent.includes('Mac OS')
 const BRIDGE = 'http://127.0.0.1:5175'
 
 export function failure(e: unknown): Failure {

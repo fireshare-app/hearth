@@ -3,7 +3,7 @@ import { failure, host, media, thumb } from './bridge'
 import { copyLink, download, downloadHint, useCardMenu } from './Downloads'
 import { Icon } from './icons'
 import { Picture, picturesOf } from './Picture'
-import { ask, attach, back, can, complain, go, note, useLive, useStore } from './store'
+import { ask, attach, back, can, complain, go, note, set, useLive, useStore } from './store'
 import type { Game, Image, Tag, Uploader, Video } from './types'
 import { Avatar, Button, Confirm, ContextMenu, cx, day, duration, Empty, Field, IconButton, Loading, pathOf, Select, Tabs, TextField, useLoad, useStretch } from './ui'
 import { Words } from './TextRoom'
@@ -231,6 +231,20 @@ function Actions({ server, kind, id, file }: { server: string; kind: 'video' | '
   )
 }
 
+/** More room for what a page shows: without what is beside it, or all of the screen. `area` is what
+ *  holds the video or image, and `ready` whether there is one to show. */
+function Room({ area, ready }: { area: { current: HTMLElement | null }; ready: boolean }) {
+  const theater = useStore((s) => s.theater)
+  // The video itself, so that its own controls are there and its own button leads back.
+  const fill = () => void area.current?.querySelector('video, img')?.requestFullscreen().catch(() => {})
+  return (
+    <>
+      <IconButton icon="theater" label={theater ? 'Leave theater mode' : 'Theater mode'} aria-pressed={theater} className="bordered" onClick={() => set({ theater: !theater })} />
+      {ready && <IconButton icon="full" label="Full screen" className="bordered" onClick={fill} />}
+    </>
+  )
+}
+
 type Remark = { id: number; at: string; deleted?: boolean; text?: string; name?: string; username?: string | null; avatar_url?: string | null; can_delete?: boolean; replies?: Remark[] }
 type Remarks = { state: string; comments: Remark[]; total?: number; more?: boolean }
 /** A server that has none, or is too old to, says so as one where they're turned off. */
@@ -321,11 +335,12 @@ function Comments({ server, id, data, error, reload, older }: { older: () => Pro
 function VideoSide({ server, id, children }: { server: string; id: string; children: ReactNode }) {
   const { data, error, reload, older } = useRemarks(server, id)
   const [tab, setTab] = useState<'comments' | 'details'>('comments')
-  if (data && data.state !== 'on') return <aside className="details"><h2>Details</h2>{children}</aside>
+  const theater = useStore((s) => s.theater)
+  if (data && data.state !== 'on') return <aside className="details" hidden={theater}><h2>Details</h2>{children}</aside>
   const count = data?.total ?? data?.comments.length
   // Both stay, so that nothing typed in one is lost by a look at the other.
   return (
-    <aside className="details">
+    <aside className="details" hidden={theater}>
       <Tabs value={tab} onChange={setTab} options={[{ value: 'comments', name: count ? `Comments (${count})` : 'Comments' }, { value: 'details', name: 'Details' }]} />
       <div className="side-tab" hidden={tab !== 'comments'}><Comments server={server} id={id} data={data} error={error} reload={reload} older={older} /></div>
       <div className="side-tab" hidden={tab !== 'details'}>{children}</div>
@@ -386,13 +401,14 @@ export function VideoDetails({ server, id }: { server: string; id: string }) {
     return { ...video, tags: tags ?? video.tags ?? [], game_id: game?.game?.id ?? game?.game_id ?? game?.id ?? null }
   }, [server, id])
   const [turn, setTurn] = useState(0)
+  const area = useRef<HTMLDivElement>(null)
   if (!v) return <main className="page"><header className="page-head"><IconButton icon="back" label="Back" onClick={back} /></header><Loading error={error} retry={reload} /></main>
   const locked = v.info.has_password && !v.info.session_unlocked
   return (
     <>
       <main className="page">
-        <header className="page-head"><IconButton icon="back" label="Back" onClick={back} /><h1>{v.info.title}</h1><p /><Actions server={server} kind="video" id={id} file={locked ? null : v} /></header>
-        <div className="scroll video-page">
+        <header className="page-head"><IconButton icon="back" label="Back" onClick={back} /><h1>{v.info.title}</h1><p /><Actions server={server} kind="video" id={id} file={locked ? null : v} /><Room area={area} ready={!locked} /></header>
+        <div ref={area} className="scroll video-page">
           {locked ? <Locked server={server} id={id} onOpen={reload} /> : <Player server={server} video={v} />}
           <div className="pad">
             <div className="uploader">
@@ -418,14 +434,16 @@ export function ImageDetails({ server, id }: { server: string; id: string }) {
     return { ...image, tags: image.tags ?? [], gameId: game?.game?.id ?? game?.game_id ?? game?.id ?? null }
   }, [server, id])
   const [turn, setTurn] = useState(0)
+  const area = useRef<HTMLDivElement>(null)
+  const theater = useStore((s) => s.theater)
   if (!i) return <main className="page"><header className="page-head"><IconButton icon="back" label="Back" onClick={back} /></header><Loading error={error} retry={reload} /></main>
   return (
     <>
       <main className="page">
-        <header className="page-head"><IconButton icon="back" label="Back" onClick={back} /><h1>{i.info.title}</h1><p /><Actions server={server} kind="image" id={id} file={i} /></header>
-        <div className={cx('scroll', 'picture-page')}><Picture ways={picturesOf(i).map((w) => media(server, w))} alt={i.info.title} /></div>
+        <header className="page-head"><IconButton icon="back" label="Back" onClick={back} /><h1>{i.info.title}</h1><p /><Actions server={server} kind="image" id={id} file={i} /><Room area={area} ready /></header>
+        <div ref={area} className={cx('scroll', 'picture-page')} onDoubleClick={() => void document.exitFullscreen().catch(() => {})}><Picture ways={picturesOf(i).map((w) => media(server, w))} alt={i.info.title} /></div>
       </main>
-      <aside className="details"><h2>Details</h2><Details key={`${id}/${turn}`} server={server} mayEdit={mineOr(me, i.uploader, 'edit_any', 'edit_own')} mayDelete={mineOr(me, i.uploader, 'delete_any', 'delete_own')} onSaved={() => { reload(); setTimeout(() => setTurn((t) => t + 1), 600) }}
+      <aside className="details" hidden={theater}><h2>Details</h2><Details key={`${id}/${turn}`} server={server} mayEdit={mineOr(me, i.uploader, 'edit_any', 'edit_own')} mayDelete={mineOr(me, i.uploader, 'delete_any', 'delete_own')} onSaved={() => { reload(); setTimeout(() => setTurn((t) => t + 1), 600) }}
         item={{ kind: 'image', id, title: i.info.title ?? '', description: i.info.description ?? '', hidden: i.info.private, tags: i.tags, game: i.gameId, uploader: i.uploader }} /></aside>
     </>
   )

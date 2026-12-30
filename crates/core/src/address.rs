@@ -146,8 +146,33 @@ fn private_v4(ip: Ipv4Addr) -> bool {
     ip.is_loopback() || ip.is_private() || ip.is_link_local() || (ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64)
 }
 
+/// Out on the internet. Not simply what isn't private: some addresses are neither, and some
+/// IPv6 ones are another way to an IPv4 one.
+pub fn is_public_ip(ip: IpAddr) -> bool {
+    let ip = match ip {
+        IpAddr::V4(ip) => return public_v4(ip),
+        IpAddr::V6(ip) => ip,
+    };
+    let s = ip.segments();
+    let four = |high: u16, low: u16| public_v4(Ipv4Addr::from((high as u32) << 16 | low as u32));
+    match s {
+        // Mapped, and by NAT64 or 6to4: wherever that IPv4 address is.
+        [0, 0, 0, 0, 0, 0xffff, high, low] | [0x64, 0xff9b, 0, 0, 0, 0, high, low] | [0x2002, high, low, ..] => four(high, low),
+        // This machine, no address, and a network's own NAT64.
+        [0, 0, 0, 0, 0, 0, ..] | [0x64, 0xff9b, 1, ..] => false,
+        // Addresses of one's own network, old and new, and those for many at once.
+        _ => !is_private_ip(ip.into()) && s[0] & 0xffc0 != 0xfec0 && !ip.is_multicast(),
+    }
+}
+
+fn public_v4(ip: Ipv4Addr) -> bool {
+    // "This network", and from 224 on: for many at once, never given out, and for everyone near.
+    !private_v4(ip) && (1..224).contains(&ip.octets()[0])
+}
+
+/// Random ones have 22 characters. The code of a permanent invite is what its maker chose.
 fn is_code(code: &str) -> bool {
-    code.len() == 22 && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    (3..=32).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// An invite, from its page's address (https://clips.example.com/join#code) or from the link
@@ -219,6 +244,17 @@ mod tests {
     }
 
     #[test]
+    fn what_is_on_the_internet() {
+        for ip in ["8.8.8.8", "2606:4700::1111", "::ffff:8.8.8.8", "64:ff9b::808:808", "2002:808:808::1"] {
+            assert!(is_public_ip(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in ["0.0.0.0", "0.1.2.3", "10.0.0.1", "127.0.0.1", "169.254.169.254", "192.168.1.1", "100.64.0.1", "224.0.0.1", "255.255.255.255",
+                   "::", "::1", "::7f00:1", "::ffff:192.168.1.1", "64:ff9b::7f00:1", "64:ff9b::a00:1", "64:ff9b:1::1", "2002:c0a8:101::1", "fd00::1", "fe80::1", "fec0::1", "ff02::1"] {
+            assert!(!is_public_ip(ip.parse().unwrap()), "{ip}");
+        }
+    }
+
+    #[test]
     fn lookalikes_are_spelled_out() {
         assert_eq!(Address::parse("fireshаre.net").unwrap().shown(), "xn--fireshre-66g.net"); // a Cyrillic а
     }
@@ -242,8 +278,9 @@ mod tests {
         // As a browser or Windows hands it on.
         let i = invite(&format!("fireshare://join/?server=https%3A%2F%2Fclips.example.com#{CODE}")).unwrap();
         assert_eq!((i.server.origin().as_str(), i.code.as_str()), ("https://clips.example.com", CODE));
+        assert_eq!(invite("https://clips.example.com/join#our-crew").unwrap().code, "our-crew");
         for link in [
-            format!("https://clips.example.com/other#{CODE}"), "https://clips.example.com/join".into(), "https://clips.example.com/join#short".into(),
+            format!("https://clips.example.com/other#{CODE}"), "https://clips.example.com/join#our/crew".into(), "https://clips.example.com/join".into(), "https://clips.example.com/join#ab".into(),
             format!("fireshare://settings?server=https://x.com#{CODE}"), format!("fireshare://join#{CODE}"),
             format!("fireshare://join?server=https://a.com&server=https://b.com#{CODE}"),
             format!("fireshare://join?server=http://clips.example.com#{CODE}"), format!("fireshare://join?server=file:///c:/#{CODE}"),
