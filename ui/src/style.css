@@ -480,8 +480,8 @@ kbd { font: 600 11px 'Cascadia Mono', Consolas, monospace; }
 .sending li > button:first-child { flex: 1; display: flex; align-items: center; gap: 14px; } .sending li span { flex: 1; } .sending b, .sending small { display: block; } .sending em { font-style: normal; font-variant-numeric: tabular-nums; } .sending progress { margin-top: 7px; background: var(--deep); }
 .sending li > button:first-child > svg:last-child:not(:first-child) { color: var(--green); }
 .about-upload h2 { overflow-wrap: anywhere; }
-.sending.posting { flex: none; width: auto; margin: 6px 24px 0; } .sending.posting li { gap: 14px; padding: 8px 8px 8px 14px; background: var(--raised); }
-.side-chat .sending.posting { margin: 6px 12px 0; } .sending.posting .text { margin-bottom: 4px; font-size: 14px; }
+.sending.posting { flex: none; width: auto; margin: 6px 24px 14px; } .sending.posting li { gap: 14px; padding: 12px 10px 14px 14px; background: var(--raised); }
+.side-chat .sending.posting { margin: 6px 12px 12px; } .sending.posting .text { margin-bottom: 4px; font-size: 14px; }
 .post-files { display: flex; flex-direction: column; gap: 14px; max-height: calc(100vh - 270px); overflow-y: auto; }
 .post-file { display: flex; align-items: center; gap: 12px; } .post-file span { flex: 1; } .post-file b, .post-file small { display: block; overflow-wrap: anywhere; }
 
@@ -535,7 +535,8 @@ kbd { font: 600 11px 'Cascadia Mono', Consolas, monospace; }
 .share-options { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px 26px; } .share-options h3 { margin-bottom: 9px; font-size: 13px; } .share-options .button { height: 44px; border-width: 1.5px; } .share-options .row { flex-wrap: wrap; } .share-options .row + .row { margin-top: 8px; } .share-options .check { width: 250px; flex-direction: row-reverse; justify-content: flex-end; align-items: flex-start; }
 .hits { display: flex; flex-direction: column; gap: 2px; }
 .viewer { width: 100vw; height: 100vh; max-width: none; max-height: none; padding: 0; border: 0; background: none; color: var(--soft); outline: 0; } .viewer::backdrop { background: rgba(2, 10, 20, .94); }
-.show { position: relative; width: 100%; height: 100%; display: grid; place-items: center; } .show:fullscreen { background: #000; } .show.asleep { cursor: none; }
+/* As high as the window and no higher, so that a tall video is fitted to it and doesn't scroll. */
+.show { position: relative; width: 100%; height: 100%; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; } .show:fullscreen { background: #000; } .show.asleep { cursor: none; }
 .show > .bare { width: 100%; height: 100%; display: grid; place-items: center; padding: 60px 40px 40px; } .show > .bare img { max-width: 100%; max-height: calc(100vh - 100px); object-fit: contain; }
 .show:fullscreen > .bare { padding: 0; } .show:fullscreen > .bare img { max-height: 100vh; }
 .show > .player { width: 100%; height: 100%; max-height: none; aspect-ratio: auto; background: none; }
