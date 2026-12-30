@@ -1,6 +1,7 @@
 // Newer versions of the app: what the core knows of them, and what is done about one.
 import { useEffect, useSyncExternalStore } from 'react'
 import { call, failure, type Failure, listen } from './bridge'
+import { saving } from './Downloads'
 import { complain, get as app, note } from './store'
 import { voice } from './voice'
 
@@ -33,6 +34,7 @@ export const look = () => call('update_look').catch(() => {}) // It says so itse
 export function busyWith(): string | null {
   if (voice().sharing) return 'You\'re sharing your screen.'
   if (voice().state !== 'off') return 'You\'re in a voice room.'
+  if (saving()) return 'Something is still downloading.'
   return app().sending.some((s) => s.state === 'going' || s.state === 'waiting') ? 'Something is still uploading.' : null
 }
 

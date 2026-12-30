@@ -19,7 +19,12 @@ use std::time::{Duration, Instant};
 const LIST: &str = "https://github.com/fireshare-app/fireshare-desktop/releases/latest/download/latest.json";
 /// Empty until the owner has made one: then the app says which version it is, and no more.
 const KEY: &str = include_str!("../update.pub");
-const PLATFORM: &str = "windows-x86_64";
+/// What a release has for a system: its name in the list, and how its file's name ends.
+#[derive(Clone, Copy)]
+struct System { platform: &'static str, ending: &'static str }
+const WINDOWS: System = System { platform: "windows-x86_64", ending: "x64-setup.exe" };
+const LINUX: System = System { platform: "linux-x86_64", ending: "x64-linux.tar.gz" };
+const OURS: System = if cfg!(windows) { WINDOWS } else { LINUX };
 const LARGEST: usize = 300 * 1024 * 1024;
 /// How often an app that is left running looks.
 pub const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
@@ -43,6 +48,7 @@ enum Is { Unknown, Looking, Newest, Found, Fetching, Ready }
 struct Now { is: Is, found: Option<Found>, error: Option<Error>, have: u64, size: u64 }
 
 pub struct Updates {
+    system: System,
     list: String,
     key: Option<PublicKey>,
     version: String,
@@ -72,16 +78,32 @@ fn unsigned() -> Error {
     Error::new("update", "The download isn't a version of Hearth its makers signed, so it wasn't kept.")
 }
 
-fn check(key: &PublicKey, version: &str, signature: &str, installer: &[u8]) -> Result<()> {
+fn check(key: &PublicKey, name: &str, signature: &str, installer: &[u8]) -> Result<()> {
     let signature = Signature::decode(&unwrapped(signature).ok_or_else(unsigned)?).map_err(|_| unsigned())?;
     key.verify(installer, &signature, false).map_err(|_| unsigned())?;
     // Signed along with it: "timestamp:… file:Hearth_1.2.3_x64-setup.exe".
     let file = signature.trusted_comment().split('\t').find_map(|p| p.strip_prefix("file:")).unwrap_or_default().to_string();
-    if file == file_name(version) { Ok(()) } else { Err(unsigned()) }
+    if file == name { Ok(()) } else { Err(unsigned()) }
 }
 
-fn file_name(version: &str) -> String {
-    format!("Hearth_{}_x64-setup.exe", version.trim_start_matches('v'))
+/// Puts what is in a package where the app is. On Linux a program that runs may be replaced.
+/// The one after this one starts from there (linux/hearth).
+fn replace(package: &Path, home: &Path) -> Result<()> {
+    if !home.join("installed").is_file() {
+        return Err(Error::new("update", "This Hearth was unpacked and not installed, so it can't update itself. Download the new version, and run its install.sh."));
+    }
+    let (new, old) = (home.with_extension("new"), home.with_extension("old"));
+    let _ = (std::fs::remove_dir_all(&new), std::fs::remove_dir_all(&old));
+    std::fs::create_dir_all(&new).map_err(disk)?;
+    let unpacked = std::process::Command::new("tar").args(["-xzf", "-", "--strip-components=1"]).current_dir(&new)
+        .stdin(std::fs::File::open(package).map_err(disk)?).status().is_ok_and(|s| s.success());
+    let whole = unpacked && ["hearth", "hearth-core"].iter().all(|f| new.join(f).is_file()) && std::fs::write(new.join("installed"), "").is_ok();
+    let done = whole && std::fs::rename(home, &old).is_ok() && (std::fs::rename(&new, home).is_ok() || {
+        let _ = std::fs::rename(&old, home);
+        false
+    });
+    let _ = (std::fs::remove_dir_all(&new), done && std::fs::remove_dir_all(&old).is_ok());
+    if done { Ok(()) } else { Err(Error::new("update", "The new version couldn't be put in place. Check that there is room on the disk, or download it from the website.")) }
 }
 
 /// Follows redirects itself, each of which has to be to HTTPS.
@@ -105,12 +127,12 @@ impl Updates {
     pub fn new(data: &Path, emit: Emit) -> Updates {
         // To try it out with a list and a key of one's own. Not in a release.
         let own = |name: &str| if cfg!(debug_assertions) { std::env::var(name).ok() } else { None };
-        Updates::from(&own("FIRESHARE_UPDATE_LIST").unwrap_or_else(|| LIST.into()), &own("FIRESHARE_UPDATE_KEY").unwrap_or_else(|| KEY.into()), env!("CARGO_PKG_VERSION"), data, emit)
+        Updates::from(OURS, &own("FIRESHARE_UPDATE_LIST").unwrap_or_else(|| LIST.into()), &own("FIRESHARE_UPDATE_KEY").unwrap_or_else(|| KEY.into()), env!("CARGO_PKG_VERSION"), data, emit)
     }
 
-    fn from(list: &str, public: &str, version: &str, data: &Path, emit: Emit) -> Updates {
+    fn from(system: System, list: &str, public: &str, version: &str, data: &Path, emit: Emit) -> Updates {
         let updates = Updates {
-            list: list.into(), key: key(public), version: version.into(), folder: data.join("update"),
+            system, list: list.into(), key: key(public), version: version.into(), folder: data.join("update"),
             now: Mutex::new(Now { is: Is::Unknown, found: None, error: None, have: 0, size: 0 }), one: Default::default(), emit,
         };
         if updates.waiting().is_some() {
@@ -122,9 +144,14 @@ impl Updates {
         updates
     }
 
+    /// Signed along with a file, so that no version is taken for another, nor for another system's.
+    fn file_name(&self, version: &str) -> String {
+        format!("Hearth_{}_{}", version.trim_start_matches('v'), self.system.ending)
+    }
+
     fn waiting(&self) -> Option<Waiting> {
         let waiting: Waiting = serde_json::from_slice(&std::fs::read(self.folder.join("waiting.json")).ok()?).ok()?;
-        (self.key.is_some() && self.is_newer(&waiting.version) && self.folder.join(file_name(&waiting.version)).is_file()).then_some(waiting)
+        (self.key.is_some() && self.is_newer(&waiting.version) && self.folder.join(self.file_name(&waiting.version)).is_file()).then_some(waiting)
     }
 
     fn is_newer(&self, version: &str) -> bool {
@@ -178,7 +205,7 @@ impl Updates {
         if !self.is_newer(&listed.version) {
             return Ok(None);
         }
-        let place = listed.platforms.get(PLATFORM).cloned().ok_or_else(odd)?;
+        let place = listed.platforms.get(self.system.platform).cloned().ok_or_else(odd)?;
         Ok(Some(Found { version: listed.version.trim_start_matches('v').into(), notes: listed.notes.chars().take(4000).collect(), place }))
     }
 
@@ -221,27 +248,29 @@ impl Updates {
         if size > 0 && (installer.len() as u64) < size {
             return Err(cut());
         }
-        check(key, &found.version, &found.place.signature, &installer)?;
+        check(key, &self.file_name(&found.version), &found.place.signature, &installer)?;
         let _ = std::fs::remove_dir_all(&self.folder);
         std::fs::create_dir_all(&self.folder).map_err(disk)?;
-        std::fs::write(self.folder.join(file_name(&found.version)), installer).map_err(disk)?;
+        std::fs::write(self.folder.join(self.file_name(&found.version)), installer).map_err(disk)?;
         self.keep(&Waiting { version: found.version.clone(), signature: found.place.signature.clone(), notes: found.notes.clone(), tried: false })
     }
 
     /// Starts the installer that is here. It closes the app, or finds it closed, and opens the
     /// new one. `quiet` is for an app that was started with Windows, and stays beside the clock.
+    /// On Linux the new version is in place after this, and the app has to start anew.
     pub fn install(&self, quiet: bool) -> Result<()> {
         let (Some(waiting), Some(key)) = (self.waiting(), &self.key) else { return Err(Error::new("update", "There's no newer version to install.")) };
-        let file = self.folder.join(file_name(&waiting.version));
+        let file = self.folder.join(self.file_name(&waiting.version));
         // It has been on the disk since it was checked.
-        if let Err(e) = std::fs::read(&file).map_err(disk).and_then(|installer| check(key, &waiting.version, &waiting.signature, &installer)) {
+        if let Err(e) = std::fs::read(&file).map_err(disk).and_then(|installer| check(key, &self.file_name(&waiting.version), &waiting.signature, &installer)) {
             let _ = std::fs::remove_dir_all(&self.folder);
             self.tell(|n| (n.is, n.error) = (if n.found.is_some() { Is::Found } else { Is::Unknown }, Some(e.clone())));
             return Err(e);
         }
         self.keep(&Waiting { tried: true, ..waiting })?;
         if !cfg!(windows) {
-            return Err(Error::new("update", "Only Hearth for Windows can do that."));
+            let home = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).unwrap_or_default();
+            return replace(&file, &home);
         }
         // Shows how far it is and asks nothing, opens the app after, and keeps its shortcuts as they are.
         let mut installer = std::process::Command::new(file);
@@ -278,7 +307,7 @@ mod tests {
     async fn release(version: &str, installer: &'static [u8]) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let at = format!("http://{}", listener.local_addr().unwrap());
-        let list = json!({"version": version, "notes": "Better.", "platforms": {PLATFORM: {"url": format!("{at}/there"), "signature": SIGNATURE}}}).to_string();
+        let list = json!({"version": version, "notes": "Better.", "platforms": {"windows-x86_64": {"url": format!("{at}/there"), "signature": SIGNATURE}}}).to_string();
         tokio::spawn(async move {
             while let Ok((mut s, _)) = listener.accept().await {
                 let mut buf = vec![0; 4096];
@@ -296,7 +325,8 @@ mod tests {
     }
 
     fn app(list: &str, version: &str, data: &Path) -> Updates {
-        Updates::from(list, PUBLIC, version, data, Arc::new(|_: &str, _: Value| ()))
+        // What was signed for these tests is one for Windows.
+        Updates::from(WINDOWS, list, PUBLIC, version, data, Arc::new(|_: &str, _: Value| ()))
     }
 
     #[test]
@@ -348,9 +378,39 @@ mod tests {
             assert!(!data.join("update").exists());
         }
         // Without the owner's key.
-        let none = Updates::from(&release("9.9.9", INSTALLER).await, "", "0.1.0", &data, Arc::new(|_: &str, _: Value| ()));
+        let none = Updates::from(OURS, &release("9.9.9", INSTALLER).await, "", "0.1.0", &data, Arc::new(|_: &str, _: Value| ()));
         assert_eq!(none.state()["able"], false);
         assert!(none.look().await.is_err());
+    }
+
+    #[test]
+    fn a_package_takes_the_place_of_the_app() {
+        let all = folder();
+        let (home, from) = (all.join("app"), all.join("from"));
+        let pack = |files: &[(&str, &str)]| {
+            let _ = std::fs::remove_dir_all(&from);
+            std::fs::create_dir_all(from.join("hearth")).unwrap();
+            files.iter().for_each(|(name, text)| std::fs::write(from.join("hearth").join(name), text).unwrap());
+            let out = std::fs::File::create(all.join("package")).unwrap();
+            assert!(std::process::Command::new("tar").args(["-czf", "-", "hearth"]).current_dir(&from).stdout(out).status().unwrap().success());
+            all.join("package")
+        };
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("hearth-core"), "old").unwrap();
+        let read = |name: &str| std::fs::read_to_string(home.join(name)).ok();
+        let good = pack(&[("hearth", "new"), ("hearth-core", "new")]);
+        // Someone's own folder, which may have more in it.
+        assert!(replace(&good, &home).is_err());
+        std::fs::write(home.join("installed"), "").unwrap();
+        // What isn't whole changes nothing.
+        assert!(replace(&pack(&[("hearth", "half")]), &home).is_err());
+        std::fs::write(all.join("broken"), "no package").unwrap();
+        assert!(replace(&all.join("broken"), &home).is_err());
+        assert_eq!(read("hearth-core").as_deref(), Some("old"));
+        replace(&pack(&[("hearth", "new"), ("hearth-core", "new")]), &home).unwrap();
+        assert_eq!((read("hearth-core").as_deref(), read("installed").as_deref()), (Some("new"), Some("")));
+        assert!(!all.join("app.old").exists() && !all.join("app.new").exists());
+        std::fs::remove_dir_all(&all).unwrap();
     }
 
     #[tokio::test]
@@ -359,7 +419,7 @@ mod tests {
         let one = app(&release("9.9.9", INSTALLER).await, "0.1.0", &data);
         one.look().await.unwrap();
         one.fetch().await.unwrap();
-        std::fs::write(data.join("update").join(file_name("9.9.9")), "bad").unwrap();
+        std::fs::write(data.join("update").join(one.file_name("9.9.9")), "bad").unwrap();
         assert!(!one.install_waiting(false));
         assert!(!data.join("update").exists());
         assert_eq!(one.state()["is"], "found");

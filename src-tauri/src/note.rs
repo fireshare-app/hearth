@@ -142,30 +142,64 @@ mod real {
 /// Said by Windows, which keeps it until someone is back at the PC: the recording had to end.
 #[cfg(windows)]
 pub fn toast(app: &AppHandle, title: &str, text: &str) {
-    use ::windows::Data::Xml::Dom::XmlDocument;
-    use ::windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
-    use ::windows::core::HSTRING;
-    let safe = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;");
     let xml = format!(
         "<toast launch=\"fireshare://capture/sessions\" activationType=\"protocol\"><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual>\
          <audio silent=\"true\"/><actions><action content=\"Open sessions\" activationType=\"protocol\" arguments=\"fireshare://capture/sessions\"/>\
          <action content=\"Storage settings\" activationType=\"protocol\" arguments=\"fireshare://capture/storage\"/></actions></toast>", safe(title), safe(text));
+    say(app, &xml, None);
+}
+
+/// A private message, from Windows. `opens` is what the app is opened with, and one from the same
+/// conversation takes the place of the last.
+#[cfg(windows)]
+pub fn message(app: &AppHandle, title: &str, text: &str, opens: &str) {
+    let xml = format!(
+        "<toast launch=\"{0}\" activationType=\"protocol\"><visual><binding template=\"ToastGeneric\"><text>{1}</text><text>{2}</text></binding></visual>\
+         <audio silent=\"true\"/></toast>", safe(opens), safe(title), safe(text));
+    say(app, &xml, Some(opens));
+}
+
+/// Text that someone else wrote, as what it says in Windows' XML and nothing more.
+fn safe(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control() || *c == '\n').take(400).collect::<String>().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+#[cfg(windows)]
+fn say(app: &AppHandle, xml: &str, of: Option<&str>) {
+    use ::windows::Data::Xml::Dom::XmlDocument;
+    use ::windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+    use ::windows::core::HSTRING;
     let show = || -> ::windows::core::Result<()> {
         let page = XmlDocument::new()?;
         page.LoadXml(&HSTRING::from(xml))?;
         // The installer gives the app's shortcut this name, by which Windows knows its picture.
-        ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(app.config().identifier.as_str()))?.Show(&ToastNotification::CreateToastNotification(&page)?)
+        ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(app.config().identifier.as_str()))?.Show(&{
+            let toast = ToastNotification::CreateToastNotification(&page)?;
+            if let Some(of) = of {
+                // Windows takes no more than 64.
+                toast.SetTag(&HSTRING::from(of.chars().rev().take(60).collect::<String>()))?;
+            }
+            toast
+        })
     };
     let _ = show();
 }
 
 #[cfg(not(windows))]
 pub fn toast(_: &AppHandle, _: &str, _: &str) {}
+#[cfg(not(windows))]
+pub fn message(_: &AppHandle, _: &str, _: &str, _: &str) {}
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_message_stays_text() {
+        assert_eq!(safe("<a b=\"c\">&\u{1}\n"), "&lt;a b=&quot;c&quot;&gt;&amp;\n");
+        assert_eq!(safe(&"x".repeat(9000)).len(), 400);
+    }
 
     #[test]
     fn what_a_note_says() {

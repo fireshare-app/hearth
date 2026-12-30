@@ -69,11 +69,12 @@ impl App {
         let lately = self.lately(server);
         let lost = Arc::new(Notify::new());
         let (app, gone, whose) = (Arc::downgrade(self), lost.clone(), server.to_string());
-        let options = Options { stun: stun(&leave["stun"]).await, most: if forced { WITHOUT } else { WITH_A_SERVER }, own: lately.me, kbps };
+        let options = Options { stun: stun(&leave["stun"]).await, most: if forced { WITHOUT } else { WITH_A_SERVER }, own: lately.me, kbps, browser: self.sharer().places().by_page() };
         let relay = Relay::start(options, move |news| {
             let Some(app) = app.upgrade() else { return };
             match news {
                 News::Bitrate(kbps) => {
+                    app.tell("share", json!({"server": whose, "room": room, "event": {"event": "bitrate", "kbps": kbps}}));
                     tokio::spawn(async move { app.sharer().set_bitrate(kbps).await });
                 }
                 News::ServerLost => gone.notify_one(),
@@ -221,7 +222,7 @@ async fn publish(app: &Arc<App>, d: &Direct) -> bool {
 }
 
 /// An offer to the server's WHIP address, as OBS makes one, and its answer.
-async fn send(api: &Api, pass: &str, offer: String) -> Result<String> {
+pub(crate) async fn send(api: &Api, pass: &str, offer: String) -> Result<String> {
     let request = api.request(http::Method::POST, "/_voice/whip/v1", Some(pass))?.header(http::header::CONTENT_TYPE, "application/sdp").body(offer);
     let response = request.send().await.map_err(net::failed)?;
     if response.status() != http::StatusCode::CREATED {

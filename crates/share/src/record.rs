@@ -1,5 +1,5 @@
 //! One recording to a file on this PC, the last moments kept ready, or both from one encoder.
-use crate::engine::{Command, Failure, Listener, P, Scene, Signal, failed, listen, set_up, set_up_video, HDR_PEAK, HDR_WHITE};
+use crate::engine::{Command, Faces, Failure, HDR_WHITE, Listener, P, Scene, Signal, failed, for_games, listen, set_up, set_up_video};
 use crate::obs::{self, Data, Obs, c};
 use crate::picture::{Picture, Pictures};
 use crate::sources::{self, Listen};
@@ -158,38 +158,6 @@ impl View {
             (self.by_screen, self.not_alone) = (true, None);
         }
         (at - since >= Duration::from_secs(10) && !std::mem::replace(&mut self.told, true)).then_some(true)
-    }
-}
-
-/// Something in the scene, once in normal colours and, on a screen in HDR, once more with all
-/// of its own turned into normal ones. The first is exact for a game that isn't HDR, and cuts
-/// off all that is brighter than its white for one that is. Which it is only shows in its picture.
-struct Faces {
-    source: P,
-    item: P,
-    bright: Option<(P, P)>,
-}
-
-impl Faces {
-    fn new(scene: &Scene, source: &Source, cursor: bool, hdr: bool, twice: bool) -> Option<Faces> {
-        let first = sources::recorded(scene.obs, source, cursor, hdr)?;
-        let item = scene.add(first, true);
-        let bright = twice.then(|| sources::recorded(scene.obs, source, cursor, true)).flatten().map(|p| {
-            let item = scene.add(p, true);
-            unsafe { (scene.obs.obs_sceneitem_set_visible)(item, false) };
-            (p, item)
-        });
-        Some(Faces { source: first, item, bright })
-    }
-
-    fn show(&self, obs: &Obs, on: bool, is_hdr: bool) {
-        let bright = self.bright.filter(|_| is_hdr);
-        unsafe {
-            if let Some((_, item)) = self.bright {
-                (obs.obs_sceneitem_set_visible)(item, on && bright.is_some());
-            }
-            (obs.obs_sceneitem_set_visible)(self.item, on && bright.is_none());
-        }
     }
 }
 
@@ -446,15 +414,13 @@ fn record(root: &Path, what: &Record, commands: Receiver<Command>, say: &impl Fn
 
     let twice = on_hdr && !hdr;
     if twice {
-        // How bright a white OBS makes room for when it turns HDR into normal colours. Games draw
-        // paper at about this. More comes out dark, as OBS leaves much of the rest for the sun.
-        unsafe { (obs.obs_set_video_levels)(200.0, HDR_PEAK) };
+        for_games(obs);
     }
 
     let scene = Scene::new(obs, (width, height));
     // The screen lies above the window, and is hidden before anything is recorded.
-    let window = Faces::new(&scene, &what.source, what.cursor, hdr, twice).ok_or_else(|| failed("OBS can't capture that."))?;
-    let screen = screen.and_then(|s| Faces::new(&scene, &s, what.cursor, hdr, twice));
+    let window = Faces::new(&scene, twice, |bright| sources::recorded(obs, &what.source, what.cursor, hdr || bright)).ok_or_else(|| failed("OBS can't capture that."))?;
+    let screen = screen.and_then(|s| Faces::new(&scene, twice, |bright| sources::recorded(obs, &s, what.cursor, hdr || bright)));
     let show = |shown: Shown, is_hdr: bool| {
         window.show(obs, shown == Shown::Window, is_hdr);
         if let Some(screen) = &screen {

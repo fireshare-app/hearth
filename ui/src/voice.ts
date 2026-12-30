@@ -6,6 +6,7 @@ import { call, failure, host, listen, type OutWindow, VOICE } from './bridge'
 import type { InVoice, Message, Route } from './types'
 import { fileOf, isOn, keepFile, loudOf, MOST } from './sounds'
 import { ask, complain, get, liveOf, note, open, saveSettings, tell } from './store'
+import { shareByPage, startPageShare } from './pageShare'
 import { type FromStream, STREAMS, type ToStream } from './streams'
 
 export type Sharing = { state: 'starting' | 'live'; /** How many it goes straight to, and whether it goes over the server too. */ direct?: number; server?: boolean; height?: number; fps?: number; kbps?: number; dropped?: number; encoder?: string }
@@ -327,11 +328,14 @@ async function asked({ ask: key, onTop, signal, direct: comes, server: byServer 
 
 type ShareNews = { server: string; room: number; event: { event: string; direct?: number; server?: boolean; reason?: string; text?: string; width?: number; height?: number; fps?: number; kbps?: number; dropped?: number; encoder?: string } }
 
-export async function share(what: { source: object; sound: string; height: number | null; fps: number; cursor: boolean }) {
-  if (!v.server || !v.room) return
+export async function share(what: { source: object; sound: string; height: number | null; fps: number; cursor: boolean }, byPage = false) {
+  const { server, room } = v
+  if (!server || !room) return
   set({ sharing: { state: 'starting' } })
+  const start = () => call<{ height: number; fps: number; kbps: number }>('share_start', { server, room, ...what })
   try {
-    await call('share_start', { server: v.server, room: v.room, ...what })
+    if (byPage) await shareByPage(server, what.fps, start)
+    else await start()
   } catch (e) {
     set({ sharing: null })
     throw e
@@ -358,7 +362,7 @@ function shareNews({ event: e }: ShareNews) {
 // ---- sounds --------------------------------------------------------------------------------------
 
 export const playSound = (chime: Chime) => say({ do: 'play', chime, volume: loudOf(), speaker: soundOf().speaker })
-const chime = (c: Chime) => { if (isOn(c)) playSound(c) }
+export const chime = (c: Chime) => { if (isOn(c)) playSound(c) }
 const others = (all: Record<number, InVoice[]>) => ((v.room && all[v.room]) || []).filter((p) => !isMe(p.user))
 
 /** Whoever waits to hear if the frame takes a sound. */
@@ -457,7 +461,7 @@ function roomsNews({ server, is, message: m }: News) {
   if (m.type === 'message' && m.message) {
     const { room, user } = m.message
     const s = get()
-    const seen = document.hasFocus() && s.server === server && !s.adding && 'room' in s.page && s.page.room === room
+    const seen = document.hasFocus() && s.server === server && !s.adding && !s.inbox && 'room' in s.page && s.page.room === room
     if (seen || user === liveOf(s, server).me?.id || Date.now() - last < 1000) return
     last = Date.now()
     chime('message')
@@ -480,6 +484,7 @@ export function begin() {
   listen<News>('rooms', roomsNews)
   listen<{ server: string }>('signed_out', ({ server }) => { if (server === v.server && onlyDirect) off() })
   listen<ShareNews>('share', shareNews)
+  startPageShare()
   listen<Sent>('upload', uploadNews)
   listen<boolean>('talk', (down) => {
     if (down !== v.talking && v.state === 'on' && usesKey() && !v.muted && !v.deaf) chime(down ? 'talk_on' : 'talk_off')

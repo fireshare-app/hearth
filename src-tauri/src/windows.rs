@@ -10,7 +10,8 @@ use tauri::{App, AppHandle, DragDropEvent, Emitter, Manager, WebviewUrl, Webview
 
 /// The same for all windows, which share a browser. Tauri's own, and sound without a click:
 /// the voice frame is never clicked. LocalNetworkAccess keeps websites off the machines of a
-/// home network, and would keep voice off a server that is one. No website is ever open here.
+/// home network, and would keep voice off a server that is one. The only websites here are the
+/// players in tauri.conf.json's `frame-src`, once someone plays a video of theirs.
 pub const BROWSER: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,LocalNetworkAccessChecks,\
                        LocalNetworkAccessChecksWebSockets,LocalNetworkAccessChecksWebRTC --autoplay-policy=no-user-gesture-required";
 
@@ -194,25 +195,25 @@ fn icon(red: bool) -> tauri::image::Image<'static> {
     tauri::image::Image::new_owned(rgba, w, h)
 }
 
-/// While something is shared there is always a bar on top that says so and ends it. It is
-/// left out of the share itself.
+/// While something is shared a bar on top says so and ends it, until it's hidden. That lasts for
+/// this share: it's still there, so nothing makes another. It is left out of the share itself.
 pub fn follow_share(app: &AppHandle, event: &Value) {
     match event["event"].as_str() {
         Some("live") if app.get_webview_window("bar").is_none() => {
             let app = app.clone();
             // Windows are made on the main thread; waiting for that here would hold it up.
             std::thread::spawn(move || {
-                let width = 300.0;
+                let (width, height) = (320.0, 48.0);
                 let mut bar = WebviewWindowBuilder::new(&app, "bar", WebviewUrl::App("bar.html".into()))
                     .title("You're sharing your screen")
-                    .inner_size(width, 44.0)
+                    .inner_size(width, height)
                     .resizable(false)
                     .decorations(false)
                     .always_on_top(true)
                     .skip_taskbar(true)
                     .focused(false)
                     .content_protected(true)
-                    .background_color(tauri::window::Color(10, 39, 68, 255))
+                    .background_color(tauri::window::Color(16, 36, 58, 255))
                     .additional_browser_args(BROWSER)
                     .on_navigation(is_ours)
                     .on_new_window(|_, _| NewWindowResponse::Deny)

@@ -84,7 +84,7 @@ fn target(link: &str) -> Option<Target> {
 }
 
 /// `&amp;` and the like, as text.
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
     while let Some(i) = rest.find('&') {
@@ -158,7 +158,7 @@ fn attributes(tag: &str) -> (HashMap<String, String>, usize) {
 }
 
 /// What a page says of itself for previews: the first of each.
-fn said(page: &str) -> HashMap<String, String> {
+pub(crate) fn said(page: &str) -> HashMap<String, String> {
     let lower = page.to_ascii_lowercase();
     let mut found = HashMap::new();
     let mut at = 0;
@@ -174,7 +174,7 @@ fn said(page: &str) -> HashMap<String, String> {
 }
 
 /// On one line, and without what would turn the text around it about.
-fn line(text: &str, most: usize) -> String {
+pub(crate) fn line(text: &str, most: usize) -> String {
     let odd = |c: char| matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
     let clean: String = text.chars().filter(|c| !odd(*c)).map(|c| if c.is_control() { ' ' } else { c }).collect();
     clean.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(most).collect()

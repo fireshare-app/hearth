@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
 use str0m::format::Codec;
-use str0m::media::{Direction, MediaKind, Mid, Pt};
+use str0m::media::{Direction, KeyframeRequestKind, MediaKind, Mid, Pt};
 use str0m::net::{Protocol, Receive};
 use str0m::rtp::{RtpPacket, RtpWrite};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc, RtcConfig};
@@ -37,6 +37,8 @@ const ASK_OUTSIDE: Duration = Duration::from_secs(20);
 const KNOW_OUTSIDE: Duration = Duration::from_millis(1500);
 /// In the app, and in windows of their own.
 const EACH: usize = 3;
+/// How often the source is asked for a whole picture at most: each is many times the size of others.
+const AFRESH: Duration = Duration::from_millis(400);
 const MOST_OFFER: usize = 14 * 1024;
 const MOST_CANDIDATES: usize = 20;
 
@@ -48,6 +50,9 @@ pub struct Options {
     pub own: u64,
     /// What OBS is told to send, and the most it will be.
     pub kbps: u32,
+    /// A browser sends it here, and not OBS. It uses this PC's address in the network, from which
+    /// not every system lets it reach the loopback.
+    pub browser: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -104,18 +109,27 @@ impl Relay {
         let token = format!("{:032x}", rand::random::<u128>());
         let (asks, asked) = mpsc::unbounded_channel();
         let (packets, incoming) = mpsc::channel(4096);
-        let inside = Socket::open(Ipv4Addr::LOCALHOST.into(), packets.clone())?;
-        let sockets: Vec<_> = net::own().into_iter().filter_map(|ip| Socket::open(ip, packets.clone()).ok()).collect();
+        let own = net::own();
+        let here = own.first().copied().filter(|_| options.browser).unwrap_or(Ipv4Addr::LOCALHOST.into());
+        let inside = Socket::open(here, packets.clone())?;
+        let sockets: Vec<_> = own.into_iter().filter_map(|ip| Socket::open(ip, packets.clone()).ok()).collect();
         if sockets.is_empty() {
             return Err(std::io::Error::other("there is no network"));
         }
         let now = Instant::now();
         let engine = Engine {
             inside, sockets, source: None, outs: Vec::new(), pending: None, allowed: HashSet::new(), told: None,
-            rate: Rate::new(options.kbps, now), looked: now, waiting: Vec::new(), begun: now, options, news: Arc::new(news),
+            rate: Rate::new(options.kbps, now), looked: now, asked_afresh: now, waiting: Vec::new(), begun: now, options, news: Arc::new(news),
         };
         let tasks = [tokio::spawn(whip::serve(listener, token.clone(), asks.clone())), tokio::spawn(engine.run(asked, incoming))];
         Ok(Relay { asks, url, token, tasks })
+    }
+
+    /// What the sharing program asks by WHIP, for a share the app sends itself.
+    pub async fn source(&self, offer: &str) -> Option<String> {
+        let (tx, rx) = oneshot::channel();
+        let _ = self.asks.send(Ask::Source { offer: offer.into(), answer: tx });
+        rx.await.ok().flatten()
     }
 
     /// Someone's app wants to watch: its offer, and the answer for it. `sid` tells what the same
@@ -179,10 +193,14 @@ struct Out {
     loss: Option<f32>,
     due: Instant,
     over: bool,
+    /// Its picture is broken, or never began.
+    needs: bool,
 }
 
 struct Source {
     rtc: Rtc,
+    /// Once something of it came.
+    video: Option<Mid>,
     due: Instant,
 }
 
@@ -202,6 +220,8 @@ struct Engine {
     told: Option<(usize, bool)>,
     rate: Rate,
     looked: Instant,
+    /// When the source was last asked for a picture that needs none before it.
+    asked_afresh: Instant,
     waiting: Vec<Waiting>,
     begun: Instant,
     options: Options,
@@ -244,7 +264,17 @@ fn starts_afresh(payload: &[u8]) -> bool {
     let kind = |b: Option<&u8>| b.map_or(0, |b| b & 0x1f);
     match kind(payload.first()) {
         7 => true,
-        24 => kind(payload.get(3)) == 7,
+        // Several in one, each after its length in two bytes. Some encoders put a mark first.
+        24 => {
+            let mut rest = &payload[1..];
+            while let [a, b, inside @ ..] = rest {
+                if kind(inside.first()) == 7 {
+                    return true;
+                }
+                rest = inside.get(u16::from_be_bytes([*a, *b]) as usize..).unwrap_or_default();
+            }
+            false
+        }
         _ => false,
     }
 }
@@ -336,7 +366,7 @@ impl Engine {
         let mut rtc = config().build(Instant::now());
         rtc.add_local_candidate(Candidate::host(self.inside.at, "udp").ok()?);
         let answer = rtc.sdp_api().accept_offer(offer).ok()?.to_sdp_string();
-        let mut source = Source { rtc, due: Instant::now() };
+        let mut source = Source { rtc, video: None, due: Instant::now() };
         Self::drain_source(&mut source, &self.inside).await;
         self.source = Some(source);
         // A new one numbers its packets anew.
@@ -438,8 +468,25 @@ impl Engine {
         }
     }
 
+    /// A browser sends a whole picture only when asked. OBS does so every second, and doesn't listen.
+    fn afresh(&mut self, now: Instant) {
+        let waits = |o: &Out| o.connected && (o.needs || o.tracks.iter().any(|t| t.kind == MediaKind::Video && t.pt.is_some() && t.began.is_none()));
+        if now - self.asked_afresh < AFRESH || !self.outs.iter().any(waits) {
+            return;
+        }
+        let Some(source) = self.source.as_mut() else { return };
+        let mut api = source.rtc.direct_api();
+        let Some(stream) = source.video.and_then(|mid| api.stream_rx_by_mid(mid, None)) else { return };
+        stream.request_keyframe(KeyframeRequestKind::Pli);
+        self.asked_afresh = now;
+        self.outs.iter_mut().for_each(|o| o.needs = false);
+        // It goes out when its time is next looked at, which is now.
+        source.due = now;
+    }
+
     async fn time(&mut self) {
         let now = Instant::now();
+        self.afresh(now);
         if let Some(source) = self.source.as_mut().filter(|s| s.due <= now) {
             let _ = source.rtc.handle_input(Input::Timeout(now));
             Self::drain_source(source, &self.inside).await;
@@ -486,6 +533,9 @@ impl Engine {
                 Ok(Output::Event(Event::RtpPacket(packet))) => {
                     let mid = source.rtc.direct_api().stream_rx(&packet.header.ssrc).map(|s| s.mid());
                     if let Some(kind) = mid.and_then(|m| source.rtc.media(m)).map(|m| m.kind()) {
+                        if kind == MediaKind::Video {
+                            source.video = mid;
+                        }
                         came.push((kind, packet));
                     }
                 }
@@ -525,7 +575,7 @@ impl Engine {
 impl Out {
     fn new(to: To, rtc: Rtc) -> Out {
         let now = Instant::now();
-        Out { to, rtc, tracks: Vec::new(), connected: false, without: Some(now), loss: None, due: now, over: false }
+        Out { to, rtc, tracks: Vec::new(), connected: false, without: Some(now), loss: None, due: now, over: false, needs: false }
     }
 
     fn heard(&mut self, event: Event) {
@@ -536,6 +586,7 @@ impl Out {
             }
             Event::IceConnectionStateChange(IceConnectionState::Disconnected) => self.without = Some(Instant::now()),
             Event::IceConnectionStateChange(IceConnectionState::Connected | IceConnectionState::Completed) if self.connected => self.without = None,
+            Event::KeyframeRequest(_) => self.needs = true,
             Event::MediaEgressStats(s) if self.tracks.iter().any(|t| t.mid == s.mid && t.kind == MediaKind::Video) => self.loss = s.loss.or(self.loss),
             _ => {}
         }
@@ -594,7 +645,7 @@ mod tests {
 
     #[test]
     fn where_a_picture_starts() {
-        for (payload, starts) in [(&[0x67, 1][..], true), (&[0x78, 0, 9, 0x67], true), (&[0x78, 0, 9, 0x41], false), (&[0x7c, 0x85], false), (&[0x41], false), (&[], false)] {
+        for (payload, starts) in [(&[0x67, 1][..], true), (&[0x78, 0, 9, 0x67], true), (&[0x78, 0, 9, 0x41], false), (&[0x78, 0, 2, 9, 0x10, 0, 3, 0x67], true), (&[0x78, 0, 2, 9], false), (&[0x7c, 0x85], false), (&[0x41], false), (&[], false)] {
             assert_eq!(starts_afresh(payload), starts, "{payload:?}");
         }
     }

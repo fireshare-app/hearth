@@ -45,7 +45,7 @@ fn colour(obs: &Obs, n: u32) -> Data<'_> {
     Data::new(obs).int("color", (0xFF00_0000 | v) as i64).int("width", 1280).int("height", 720)
 }
 
-pub fn picture(obs: &Obs, _start: &Start) -> Option<*mut c_void> {
+pub fn picture(obs: &Obs, _start: &Start, _force_sdr: bool) -> Option<*mut c_void> {
     let p = unsafe { (obs.obs_source_create)(c("color_source_v3").as_ptr(), c("picture").as_ptr(), colour(obs, 1).ptr(), null_mut()) };
     SOURCE.store(p, Ordering::Relaxed);
     (!p.is_null()).then_some(p)
@@ -94,6 +94,10 @@ pub fn runs(_pid: u32) -> bool {
 
 pub fn in_front(_pid: u32) -> bool {
     true
+}
+
+pub fn front_on(_source: &Source) -> Option<u32> {
+    None
 }
 
 pub fn has_the_screen() -> bool {

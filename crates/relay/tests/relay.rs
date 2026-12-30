@@ -112,7 +112,7 @@ type Heard = Arc<Mutex<Vec<News>>>;
 async fn relay(most: usize) -> (Relay, Heard) {
     let heard = Heard::default();
     let to = heard.clone();
-    let relay = Relay::start(Options { stun: Vec::new(), most, own: 9, kbps: 6000 }, move |n| to.lock().unwrap().push(n)).await.unwrap();
+    let relay = Relay::start(Options { stun: Vec::new(), most, own: 9, kbps: 6000, browser: false }, move |n| to.lock().unwrap().push(n)).await.unwrap();
     (relay, heard)
 }
 

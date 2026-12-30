@@ -23,6 +23,11 @@ pub struct Places {
 }
 
 impl Places {
+    /// There is no sharing program, so the interface does it.
+    pub fn by_page(&self) -> bool {
+        self.helper.as_os_str().is_empty()
+    }
+
     pub fn ready(&self) -> bool {
         self.obs.is_some() || runtime::ready(&self.data)
     }
@@ -65,11 +70,20 @@ struct Running {
 
 pub type Tell = Arc<dyn Fn(Event) + Send + Sync>;
 
+/// A share that the interface sends, in place of the sharing program: a browser can, and on
+/// Linux it is what asks the desktop for a screen.
+struct ByPage {
+    tell: Tell,
+    /// The leave to start it on the server, when it goes there.
+    pass: String,
+}
+
 pub struct Share {
     places: Places,
     /// For looking at what there is: open while the picker is.
     picker: AsyncMutex<Option<Running>>,
     live: AsyncMutex<Option<Running>>,
+    page: Mutex<Option<ByPage>>,
     waiting: Arc<Mutex<Option<oneshot::Sender<Event>>>>,
     count: std::sync::atomic::AtomicU64,
 }
@@ -92,7 +106,7 @@ pub(crate) async fn write(input: &mut ChildStdin, request: &Request) -> bool {
 
 impl Share {
     pub fn new(places: Places) -> Share {
-        Share { places, picker: AsyncMutex::new(None), live: AsyncMutex::new(None), waiting: Default::default(), count: Default::default() }
+        Share { places, picker: AsyncMutex::new(None), live: AsyncMutex::new(None), page: Mutex::new(None), waiting: Default::default(), count: Default::default() }
     }
 
     pub fn places(&self) -> &Places {
@@ -158,7 +172,30 @@ impl Share {
     }
 
     pub async fn is_live(&self) -> bool {
-        self.live.lock().await.as_mut().is_some_and(|r| matches!(r.child.try_wait(), Ok(None)))
+        self.page.lock().unwrap().is_some() || self.live.lock().await.as_mut().is_some_and(|r| matches!(r.child.try_wait(), Ok(None)))
+    }
+
+    /// As `start`, for one the interface sends.
+    pub fn start_by_page(&self, pass: String, tell: Tell) {
+        *self.page.lock().unwrap() = Some(ByPage { tell, pass });
+    }
+
+    pub fn page_pass(&self) -> Result<String> {
+        self.page.lock().unwrap().as_ref().map(|p| p.pass.clone()).ok_or_else(|| Error::new("share", "Sharing is over."))
+    }
+
+    /// What the interface says became of the share it sends.
+    pub fn page_said(&self, event: Event) {
+        let mut page = self.page.lock().unwrap();
+        let tell = match &event {
+            Event::Stopped { .. } => page.take().map(|p| p.tell),
+            Event::Live { .. } | Event::Stats { .. } => page.as_ref().map(|p| p.tell.clone()),
+            _ => None,
+        };
+        drop(page);
+        if let Some(tell) = tell {
+            tell(event);
+        }
     }
 
     /// Everything that happens to the share goes to `tell`, the last of it a `Stopped`, also
@@ -194,6 +231,7 @@ impl Share {
     }
 
     pub async fn stop(self: &Arc<Self>) {
+        self.page_said(Event::Stopped { reason: fireshare_share::protocol::Stopped::Asked, text: String::new() });
         let mut live = self.live.lock().await;
         let Some(running) = live.as_mut() else { return };
         if let Some(mut input) = running.input.take() {

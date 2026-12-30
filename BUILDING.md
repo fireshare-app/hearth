@@ -1,6 +1,6 @@
 # Building Hearth
 
-## The installer
+## The installer for Windows
 
 On Windows, install:
 
@@ -15,8 +15,8 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 
 It prints where the installer is, and its SHA-256. The first build takes a while.
 
-Once this repository is on GitHub, the **Windows** workflow does the same on every push, and keeps the installer as
-a download on the run's page. Then nothing has to be installed.
+The **Build** workflow does the same for Windows and Linux on every push to `main` and for every pull request, and
+keeps both as downloads on the run's page. Then nothing has to be installed.
 
 ## What to test first
 
@@ -48,18 +48,22 @@ npm --prefix ui run dev:voice
 
 Open <http://127.0.0.1:5173>. The bridge answers only that page, on this computer, and forgets its sign-ins when it stops.
 
-## A test build for Linux
+## Hearth for Linux
 
-For trying connections between a Linux PC and a Windows one. WebKitGTK, which Tauri uses on Linux, comes without WebRTC,
-so there is no Linux app yet: this is the bridge above and the built interface, in a window of a Chrome-like browser.
-On Linux, with Rust and a C compiler:
+WebKitGTK, which Tauri uses on Linux, comes without WebRTC, so the interface opens in a window of a Chrome-like browser
+instead, with the app's core behind it: `crates/core/examples/bridge.rs`, started by `linux/hearth`. Screens are shared
+by the browser (`ui/src/pageShare.ts`) and not by OBS. The Tauri app doesn't have to compile on Linux.
+
+It takes [Rust](https://rustup.rs), [Node.js](https://nodejs.org) 24 and [Zig](https://ziglang.org) 0.17, which compiles
+the C in it. On Linux, or in Git Bash on Windows:
 
 ```sh
-cargo build --release -p fireshare-core --example bridge
-cd ui && npx vite build --mode bridge --outDir ../target/linux/ui/app && npx vite build --config vite.voice.ts --mode bridge --outDir ../../target/linux/ui/voice && cd ..
-cp target/release/examples/bridge target/linux/hearth-core && cp tools/linux-test/hearth.sh target/linux/
-./target/linux/hearth.sh
+bash build-linux.sh
+sh tools/try-linux.sh target/linux/Hearth_*_x64-linux.tar.gz
 ```
+
+The first makes one package for all distributions, on x86-64. The second installs it in an empty home, tries it
+with a stand-in for the browser, and removes it.
 
 ## Tests
 
@@ -80,8 +84,9 @@ uses OBS's functions directly. The same goes for recording. `ffmpeg-9.1.json` is
 ## Releases
 
 The app looks for a newer version when it opens, and every six hours after. It reads `latest.json` from this
-repository's newest release (`crates/core/src/update.rs`), so **the releases have to be public**. It only runs an installer
-that was signed with the owner's key.
+repository's newest release (`crates/core/src/update.rs`), and only installs what was signed with the owner's key.
+Fireshare's website links to `releases/latest/download/Hearth-Windows-x64.exe` and `Hearth-Linux-x64.tar.gz`, which GitHub
+sends on to the newest release: those names have to stay as they are. All of it needs **this repository to be public**.
 
 Once, by the owner:
 
@@ -89,12 +94,14 @@ Once, by the owner:
    backed up. Without them, installed apps can never update again. Neither belongs in this repository.
 2. Put what is in `fireshare.key.pub` in `crates/core/update.pub`. While that is empty, the app can't look for updates.
 3. Add the key and its password to the repository's secrets, as `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+4. Make the repository public.
 
 For each release:
 
-1. Raise `version` in `Cargo.toml`, and commit that.
-2. Tag it with what is new: `git tag -a v0.2.0 -m "What is new"`, and push the tag.
-3. The **Windows** workflow builds, signs and drafts a release. Apps are told of it when you publish the draft.
+1. Raise `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock` has it too, and get both on `main`.
+2. Tag that with what is new, which the app and the release show: `git tag -a v0.2.0 -m "What is new"`, and push the tag.
+3. The **Build** workflow checks the tag, builds and tries both versions, signs them and drafts a release.
+4. Try the draft's files, and publish it as the latest release. From then on apps and the website offer it.
 
 An app from before the key was added has to be updated by hand, once.
 

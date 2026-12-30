@@ -2,6 +2,7 @@
 use fireshare_core::address::Address;
 use fireshare_core::api::Api;
 use fireshare_core::cards::Cards;
+use fireshare_core::pages::Pages;
 use fireshare_core::rooms::{Event, Rooms};
 use fireshare_core::{media, net};
 use std::sync::{Arc, Mutex};
@@ -149,6 +150,22 @@ async fn a_link_in_a_room_cannot_send_the_app_home() {
     // Nor where a stranger's page would have it go on to, though its own name leads home as well.
     let to = "https://192.168.1.1/".parse().unwrap();
     assert!(net::elsewhere(&a, &to, false).await.is_ok() && net::elsewhere(&a, &to, true).await.is_err());
+}
+
+#[tokio::test]
+async fn a_preview_is_never_of_something_at_home() {
+    let (a, seen) = server(|_| answer("200 OK", "content-type: text/html\r\n", r#"<meta property="og:title" content="Router"><meta name="description" content="At home">"#)).await;
+    let pages = Pages::new();
+    let port = a.origin().rsplit(':').next().unwrap().to_string();
+    for link in [a.origin(), format!("https://localhost:{port}/"), format!("http://localtest.me:{port}/")] {
+        assert_eq!(pages.get(&link).await.unwrap_err().code, "no_card", "{link}");
+    }
+    for link in ["https://127.0.0.1/", "https://[::1]/", "https://192.168.1.1/", "https://169.254.169.254/latest/meta-data/", "https://nas.local/", "https://user:pass@example.com/", "file:///etc/passwd", "x"] {
+        assert_eq!(pages.get(link).await.unwrap_err().code, "no_card", "{link}");
+    }
+    assert!(seen.lock().unwrap().is_empty());
+    // Only what a preview gave out can be asked for.
+    assert_eq!(pages.media("https://example.com/", None).await.err().unwrap().code, "gone");
 }
 
 #[tokio::test]
