@@ -6,7 +6,7 @@
 </h1>
 
 <p align="center">
-  <strong>Voice, chat, screen sharing and game clips for your group, on a server you own.</strong><br />
+  <strong>Voice, chat, screen sharing and game clips for your group, on a server of your own.</strong><br />
   Hearth is the desktop app for <a href="https://github.com/fireshare-app/fireshare">Fireshare</a>. Hang out with your friends,
   record your games, and keep every clip in a library that belongs to you.
 </p>
@@ -40,15 +40,15 @@
 </p>
 
 > [!NOTE]
-> Hearth is in beta. Expect rough edges, and [tell us](https://github.com/fireshare-app/hearth/issues) what goes wrong. The first beta isn't out yet, and neither is the version of Fireshare that supports it. Until then, you can [build the app from source](BUILDING.md).
+> Hearth is in beta. Expect rough edges, and [tell us](https://github.com/fireshare-app/hearth/issues) what goes wrong.
 
 ## About
 
 Most gaming groups use one app to talk, another to record, and a third to host the clips. Hearth does all three, and connects to a server of your own.
 
-That server is [Fireshare](https://github.com/fireshare-app/fireshare), a self-hosted library for game clips, videos and photos. Hearth opens the library in an app of its own and adds text rooms, voice rooms and screen sharing around it. Everyone gets a profile there, with the clips and images they add to the library, sorted by game. Record a game, cut the best thirty seconds, and post them in the chat without leaving the app.
+That server is [Fireshare](https://github.com/fireshare-app/fireshare), a library for game clips, videos and photos. You can host it yourself, or have it hosted for you on [Fireshare Cloud](https://fireshare.net/cloud). Hearth opens the library in an app of its own and adds text rooms, voice rooms and screen sharing around it. Everyone gets a profile there, with the clips and images they add to the library, sorted by game. Record a game, cut the best thirty seconds, and post them in the chat without leaving the app.
 
-There is no central Hearth account and no subscription. Your friends join with an invite link, and one app can connect to several servers.
+There is no central Hearth account, and the app is free. Your friends join with an invite link, and one app can connect to several servers.
 
 ## Features
 
@@ -128,7 +128,7 @@ There is no central Hearth account and no subscription. Your friends join with a
 
 ## Why Hearth
 
-**It's yours.** Messages, clips and accounts live on your own server. No company sets the rules, shows you ads or can close your community.
+**It's yours.** Messages, clips and accounts live on your own server. There are no ads, and when you host it yourself, no company sets the rules or can close your community.
 
 **Everything you share has a home.** In most chat apps a clip scrolls away and is hard to find again. Hearth is backed by [Fireshare](https://github.com/fireshare-app/fireshare), a full media library, so your clips are stored, sorted and easy to share again:
 
@@ -141,9 +141,9 @@ There is no central Hearth account and no subscription. Your friends join with a
 
 **Private means private.** *In development.* Private messages are end-to-end encrypted, so even the person who runs the server can't read them. The server only passes them on, and keeps no copy once they've arrived. Discord [encrypts its calls this way](https://discord.com/blog/every-voice-and-video-call-on-discord-is-now-end-to-end-encrypted), but not its text messages.
 
-**Quality isn't something you pay extra for.** The server's owner decides how sharp shared screens may be, up to 4K at 60 fps. The limits are your hardware and your connection.
+**Sharp screen sharing, without a subscription for everyone.** On a server you host, you decide how sharp shared screens may be, up to 4K at 60 fps. The limits are your hardware and your connection. On Fireshare Cloud, the plan sets the limit.
 
-**Hosting it is simple.** Voice is part of Fireshare's Docker container. Turning it on takes one setting and two open ports, with no other services to set up.
+**Hosting it is simple.** On Fireshare Cloud, Hearth is already on. On your own machine, voice is part of Fireshare's Docker container. Turning it on takes one setting and two open ports, with no other services to set up.
 
 ### How it compares
 
@@ -151,8 +151,8 @@ There is no central Hearth account and no subscription. Your friends join with a
 | --- | --- | --- | --- | --- |
 | **Runs on your own server** | Yes | No | Yes | Yes |
 | **Open source** | App and server | No | No | App and server |
-| **Price** | Free | Free, with paid upgrades | Free for up to 32 people while its server is in beta | Free to self-host |
-| **Screen sharing** | Up to 4K at 60 fps, set by the owner | 720p at 30 fps, more with Nitro | Yes | Yes |
+| **Price** | Free to self-host, or hosted on Fireshare Cloud with a free plan and paid ones | Free, with paid upgrades | Free for up to 32 people while its server is in beta | Free to self-host |
+| **Screen sharing** | Up to 4K at 60 fps, set by the owner or the Cloud plan | 720p at 30 fps, more with Nitro | Yes | Yes |
 | **Records your games** | Yes, with instant replay and an editor | Clips, with Nitro | No | No |
 | **Media library for your clips** | Yes | No | No | No |
 | **Chat in a browser or on a phone** | Not yet | Yes | Phone | Yes |
@@ -166,7 +166,6 @@ Hearth is made for groups of friends. Pick another app if you need:
 - **Large or public communities.** A voice room holds up to 25 people, and there is no server directory.
 - **Voice and chat on a phone or in a browser.** The library works in any browser, but rooms need the app.
 - **End-to-end encryption for everything.** In Hearth it's in development for private messages only. Whoever runs the server can read what's written in rooms, and voice that goes through the server isn't end-to-end encrypted either. Discord has it for calls, and Element for both messages and calls.
-- **Chat and voice without hosting anything.** Someone in your group has to run the server for now. Hearth on [Fireshare Cloud](https://fireshare.net/cloud) is planned.
 
 ## Installation
 
@@ -182,12 +181,20 @@ Getting started takes three steps: get a Fireshare server, install the app, and 
   </a>
 </p>
 
-[Fireshare Cloud](https://fireshare.net/cloud) is Fireshare, hosted for you. Sign up, pick a name, and your library is live at an address of its own. There is no Docker to install, no router to set up and no updates to run, and HTTPS is taken care of. Subscriptions also pay for the development of Fireshare and Hearth.
+[Fireshare Cloud](https://fireshare.net/cloud) is Fireshare, hosted for you. Sign up, pick a name, and your library is live at an address of its own, with Hearth already on. There is no Docker to install, no router to set up and no updates to run, and HTTPS is taken care of. Subscriptions also pay for the development of Fireshare and Hearth.
 
 **[See the plans](https://fireshare.net/cloud#plans)** or **[create your server](https://manage.fireshare.net/sign-up)**.
 
-> [!IMPORTANT]
-> Hearth isn't available on Fireshare Cloud yet. It's planned. If you want chat, voice and screen sharing today, host the server yourself.
+Every plan has Hearth. The plan sets the limits:
+
+| Plan | People in a voice room | Screens shared at once | Sharpest shared screen |
+| --- | --- | --- | --- |
+| Free | 5 | 1 | 720p at 30 fps |
+| Spark | 10 | 2 | 1080p at 30 fps |
+| Blaze | 15 | 4 | 1440p at 60 fps |
+| Inferno | 20 | 8 | 4K at 60 fps |
+
+The free plan is for trying Hearth out. A free server can go to sleep, even during a call, until someone opens its address in a browser, and messages in rooms are deleted after 90 days.
 
 #### Host it yourself
 
@@ -282,7 +289,7 @@ Library, accounts and messages always go through your server. Its owner chooses 
 | `prefer-direct` | Straight from PC to PC where that works, and through the server where it doesn't | Visible to the people you connect to | Shared screens |
 | `direct` | Only from PC to PC, so no voice ports are needed | Visible to the people you connect to | |
 
-**The `server` route protects everyone's IP address.** People only ever connect to the server, so members never see each other's address. Voice works this way by default. To protect shared screens too, set this on your server:
+**The `server` route protects everyone's IP address.** People only ever connect to the server, so members never see each other's address. Voice works this way by default. To protect shared screens too, set this on a server you host:
 
 ```yaml
 environment:
@@ -291,6 +298,8 @@ environment:
 
 A direct connection spares the server's upload and uses the sharer's instead, but the people it connects can see each other's IP address. The app tells them so in the room and before they share.
 
+**On Fireshare Cloud the routes are set for you.** Shared screens are always `direct`. Voice is `server` on paid plans and `direct` on the free one.
+
 ## Privacy and security
 
 - **Nothing phones home.** There is no telemetry, no analytics and no central Hearth service that could collect your data. Your messages, clips and account are only on the servers you join and your own PC.
@@ -298,7 +307,7 @@ A direct connection spares the server's upload and uses the sharer's instead, bu
 - **Encrypted connections.** The app requires HTTPS for every server outside your own network. Voice and shared screens are always encrypted on the way.
 - **IP addresses stay private through the server.** With voice and shared screens on the [`server` route](#how-it-works), other members can't see your IP address through them. Only the server's owner can. Link previews are the exception: someone who runs a website and posts a link to it can see which addresses asked for its preview.
 - **Private messages are for two people.** *In development.* They are encrypted on your PC and decrypted on the other person's, and the server never has the key. Its owner can still see who writes to whom and when, but not what. The history stays on your PC, so it can't be recovered if you lose it.
-- **The owner can read room messages.** They are stored on the server without end-to-end encryption, so join servers run by people you trust.
+- **The owner can read room messages.** They are stored on the server without end-to-end encryption, so join servers run by people you trust. On Fireshare Cloud, our staff could read them too, but only in the cases in the [Privacy Policy](https://fireshare.net/privacy#staff-access).
 - **Servers are treated as untrusted.** A server can't start a share, open your microphone or see your sign-in for another server.
 - **Checked downloads.** Every OBS and FFmpeg file is checked against a hash built into the app, and updates must be signed with the project's key.
 
