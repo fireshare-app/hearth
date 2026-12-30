@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 base64 = "0.22"
+encoding_rs = "0.8"
 fireshare-relay = { path = "../relay" }
 fireshare-share = { path = "../share" }
 flate2 = "1"

@@ -1,5 +1,6 @@
 // A clip, a picture or someone's shared screen in a window of its own. What it shows is in its
 // address, and it can call none of the app's commands.
+import '../voice/freeze'
 import type { FromVoice, ToVoice } from '../voice/messages'
 import { VOICE } from './bridge'
 import { type FromStream, type Stream, STREAMS, type ToStream } from './streams'

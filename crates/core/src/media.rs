@@ -22,7 +22,7 @@ pub(crate) fn allowed(kind: &str) -> Option<&'static str> {
 }
 
 /// The type of a file in a bucket, which may say no more than that it is one, by its name.
-fn named(path: &str) -> Option<&'static str> {
+pub(crate) fn named(path: &str) -> Option<&'static str> {
     Some(match path.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
         "mp4" => "video/mp4",
         "m4v" => "video/x-m4v",
@@ -91,7 +91,7 @@ fn may_keep(headers: &HeaderMap) -> Option<Duration> {
 }
 
 /// The range a player asked for, cut to one part. None: this isn't one we pass on.
-fn part_of(range: &str) -> Option<(u64, u64)> {
+pub(crate) fn part_of(range: &str) -> Option<(u64, u64)> {
     let (from, to) = range.trim().strip_prefix("bytes=")?.split_once('-')?;
     let from: u64 = from.parse().ok()?;
     let to: u64 = if to.is_empty() { u64::MAX } else { to.parse().ok()? };
@@ -155,6 +155,14 @@ async fn fetch(api: &Api, token: Option<&str>, path_and_query: &str, range: Opti
             Ok(_) => Error::new("server", "The server had a problem."),
         });
     }
+    let mut got = take(response, range, moved, MOST_PICTURE).await?;
+    got.keep = keep;
+    Ok(Again::New(got))
+}
+
+/// A good answer as the page gets it, if it is a picture or a video. `moved`: from a place that
+/// may not say which, and then its name does.
+pub(crate) async fn take(response: Response, range: Option<(u64, u64)>, moved: bool, most_whole: usize) -> Result<Media> {
     let said = response.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
     let vague = moved && ["", "application/octet-stream", "binary/octet-stream"].contains(&said);
     let kind = if vague { named(response.url().path()) } else { allowed(said) }
@@ -170,10 +178,10 @@ async fn fetch(api: &Api, token: Option<&str>, path_and_query: &str, range: Opti
         (Some(_), 206) => PART as usize,
         // The server doesn't do ranges, and a whole video doesn't fit in one answer.
         (Some(_), _) if !kind.starts_with("image/") => return Err(Error::new("range", "This server can't play that in the app.")),
-        _ => MOST_PICTURE,
+        _ => most_whole,
     };
     let body = api::read(response, most).await?;
-    Ok(Again::New(Media { status, headers, body, keep }))
+    Ok(Media { status, headers, body, keep: None })
 }
 
 /// The file itself, to be saved: from `from` on, unless it isn't the one with this mark any more.

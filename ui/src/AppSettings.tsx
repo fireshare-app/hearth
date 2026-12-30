@@ -61,6 +61,7 @@ function GeneralTab() {
       <h3>Chat</h3>
       <div className="card list">
         <Check title="Compact clips" hint="Show clips in chats as a small row, not a large picture" on={!!settings.compact_clips} onChange={(on) => void saveSettings({ compact_clips: on })} />
+        <Check title="Link previews" hint="Show the title, picture and video of links in chats. Hearth gets these from each site, which can see your IP address." on={settings.link_previews ?? true} onChange={(on) => void saveSettings({ link_previews: on })} />
       </div>
       <h3>Screen sharing</h3>
       <ObsCard />

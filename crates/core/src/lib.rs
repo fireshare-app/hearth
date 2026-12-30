@@ -12,6 +12,7 @@ mod direct;
 pub mod download;
 pub mod media;
 pub mod net;
+pub mod pages;
 pub mod pictures;
 pub mod rooms;
 pub mod runtime;

@@ -163,7 +163,7 @@ export function MessageList({ server, room, onReply, small, shown }: { server: s
                     e.preventDefault()
                     const on = e.target as Element
                     setMenu({ id: m.id, x: e.clientX, y: e.clientY, key: Date.now(), media: mediaOf(on.closest('.media') ?? e.currentTarget.querySelector('.media')),
-                      link: on.closest('.as-link')?.textContent ?? on.closest<HTMLElement>('.far-card')?.dataset.link ?? null, picked: e.currentTarget.contains(getSelection()?.anchorNode ?? null) ? getSelection()!.toString().trim() : '' })
+                      link: on.closest('.as-link')?.textContent ?? on.closest<HTMLElement>('[data-link]')?.dataset.link ?? null, picked: e.currentTarget.contains(getSelection()?.anchorNode ?? null) ? getSelection()!.toString().trim() : '' })
                   }}>
                   {!follows && <button type="button" className="face" aria-label={`${m.name}'s profile`} disabled={!m.username} onClick={() => m.username && go({ at: 'profile', username: m.username })}><Avatar server={server} who={m} size={small ? 26 : 40} /></button>}
                   <div className="said">
@@ -188,7 +188,7 @@ export function MessageList({ server, room, onReply, small, shown }: { server: s
                     <IconButton icon="more" label="More" size={16} aria-haspopup="menu" onClick={(e) => {
                       const { left, bottom } = e.currentTarget.getBoundingClientRect()
                       const all = e.currentTarget.closest('article')!
-                      setMenu({ id: m.id, x: left, y: bottom + 4, key: Date.now(), media: mediaOf(all.querySelector('.media')), link: all.querySelector<HTMLElement>('.far-card')?.dataset.link ?? null, picked: '' })
+                      setMenu({ id: m.id, x: left, y: bottom + 4, key: Date.now(), media: mediaOf(all.querySelector('.media')), link: all.querySelector<HTMLElement>('[data-link]')?.dataset.link ?? null, picked: '' })
                     }} />
                   </div>
                 </article>

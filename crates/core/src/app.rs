@@ -6,6 +6,7 @@ use crate::capture::Capture;
 use crate::cards::Cards;
 use crate::direct::{Direct, Lately};
 use crate::download::{self, Wanted};
+use crate::pages::Pages;
 use crate::pictures::Pictures;
 use crate::rooms::{self, Rooms};
 use crate::share::{Places, Share};
@@ -53,6 +54,7 @@ pub struct App {
     pub capture: Arc<Capture>,
     pub updates: Updates,
     cards: Cards,
+    pages: Pages,
     fetching: tokio::sync::Mutex<()>,
     settings: Mutex<Value>,
     count: AtomicU64,
@@ -100,7 +102,7 @@ impl App {
         let capture = Capture::new(data, places.clone(), emit.clone());
         let updates = Updates::new(&places.data, emit.clone());
         let app = Arc::new(App {
-            capture, updates, cards: Cards::new(), data: data.into(), device: device.into(), servers, pictures: Pictures::open(pictures),
+            capture, updates, cards: Cards::new(), pages: Pages::new(), data: data.into(), device: device.into(), servers, pictures: Pictures::open(pictures),
             apis: Default::default(), rooms: Default::default(), files: Default::default(), uploads: Default::default(),
             downloads: Mutex::new(crate::capture::windows::downloads()), saving: Default::default(), saved: Default::default(), savers: Arc::new(tokio::sync::Semaphore::new(3)),
             turn: Arc::new(tokio::sync::Semaphore::new(1)), share: Arc::new(Share::new(places)), direct: Default::default(), lately: Default::default(), fetching: Default::default(),
@@ -280,7 +282,11 @@ impl App {
             }
             "link_card" => {
                 let known: Vec<_> = self.servers.list().into_iter().map(|s| s.address).collect();
-                Ok(json!(self.cards.get(a["link"].as_str().unwrap_or_default(), &known).await?))
+                let link = a["link"].as_str().unwrap_or_default();
+                match self.cards.get(link, &known).await {
+                    Ok(card) => Ok(json!(card)),
+                    Err(_) => Ok(json!(self.pages.get(link).await?)),
+                }
             }
             "update_state" => Ok(self.updates.state()),
             "update_look" => self.updates.look().await.map(|()| Value::Null),
@@ -685,6 +691,9 @@ impl App {
         }
         if id == "link" {
             return self.cards.picture(path).await;
+        }
+        if id == "page" {
+            return self.pages.media(path, range).await;
         }
         let (api, token) = self.known(id)?;
         let path = format!("/{path}");

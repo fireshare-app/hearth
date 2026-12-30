@@ -9,7 +9,6 @@
     "withGlobalTauri": false,
     "windows": [],
     "security": {
-      "freezePrototype": true,
       "csp": {
         "default-src": "'none'",
         "script-src": "'self'",
@@ -18,7 +17,7 @@
         "img-src": "'self' data: fsmedia: http://fsmedia.localhost",
         "media-src": "fsmedia: http://fsmedia.localhost",
         "connect-src": "ipc: http://ipc.localhost",
-        "frame-src": "fsvoice: http://fsvoice.frame.localhost",
+        "frame-src": "fsvoice: http://fsvoice.frame.localhost https://www.youtube-nocookie.com https://player.vimeo.com",
         "base-uri": "'none'",
         "form-action": "'none'",
         "object-src": "'none'"
