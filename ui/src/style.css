@@ -185,6 +185,7 @@ kbd { font: 600 11px 'Cascadia Mono', Consolas, monospace; }
 .rail .server-icon.server-icon.picture, .server-icon.picture { background: #10243a; }
 .rail .out { opacity: .5; }
 .rail i { position: absolute; right: -3px; bottom: -2px; width: 14px; height: 14px; border-radius: 50%; background: var(--red); border: 3px solid var(--deep); }
+.rail em { position: absolute; right: -5px; bottom: -5px; min-width: 20px; padding: 0 5px; border: 2px solid var(--deep); border-radius: 11px; background: var(--red); color: #fff; font: 700 11px/16px 'Inter Variable'; text-align: center; font-variant-numeric: tabular-nums; }
 .rail .add { display: grid; place-items: center; width: 46px; height: 46px; border: 1px dashed #2d4a6a; border-radius: 12px; color: var(--link); }
 .rail .add:hover { background: var(--panel); }
 /* Stays at the bottom, also over a list of servers that is too long for the window. */
@@ -218,6 +219,7 @@ kbd { font: 600 11px 'Cascadia Mono', Consolas, monospace; }
 .item.strong { color: var(--text); font-weight: 650; }
 .item.here { background: var(--flame); color: #fff; font-weight: 600; }
 .item.here small { color: #fff; }
+.named { flex: none; min-width: 19px; padding: 0 5px; border-radius: 10px; background: var(--red); color: #fff; font: 700 11px/19px 'Inter Variable'; text-align: center; font-variant-numeric: tabular-nums; }
 .dot { width: 9px; height: 9px; margin-right: 4px; border-radius: 50%; background: #2f8bf0; }
 /* The chat button is over the room's own, which makes way for it: one button can't be in another. */
 .voice-room { position: relative; }
@@ -273,8 +275,19 @@ kbd { font: 600 11px 'Cascadia Mono', Consolas, monospace; }
 .face { align-self: flex-start; }
 .by time, .comment time { font-size: 12px; color: var(--dim); margin-left: 5px; }
 .text { font-size: 15px; color: #e7ebf0; } .by b { font-size: 15px; font-weight: 600; }
-.answers, .replying { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.answers b { color: var(--soft); }
+.replying { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* What a message answers. The line goes from the middle of the picture below to the small one here:
+   `--to` is how far left of the words that middle is. */
+.message { --to: 34px; } .messages.small .message { --to: 23px; }
+.answers { position: relative; display: flex; align-items: center; gap: 6px; width: fit-content; max-width: 100%; height: 20px; margin-bottom: 4px; font-size: 13px; line-height: 20px; color: var(--dim); white-space: nowrap; } .answers:disabled { opacity: 1; }
+.answers::before { content: ''; position: absolute; left: calc(var(--to) * -1 - 1px); top: 9px; width: calc(var(--to) - 4px); height: 13px; border: 2px solid #3d566f; border-width: 2px 0 0 2px; border-top-left-radius: 8px; }
+.message.answering > .face { margin-top: 24px; } .messages.small .message.answering > .face { margin-top: 26px; }
+.answers b { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; font-weight: 600; } .answers > span:last-of-type:not(.avatar), .answers em { overflow: hidden; text-overflow: ellipsis; } .answers.none, .answers em { font-style: italic; }
+.answers > i { display: grid; place-items: center; flex: none; width: 18px; height: 18px; border-radius: 50%; background: var(--over); color: var(--soft); }
+.answers:hover:enabled { color: var(--text); } .answers:hover:enabled::before { border-color: #6b8baa; }
+.mention { display: inline; padding: 1px 4px; border-radius: 5px; background: rgba(102, 178, 255, .16); color: #9fceff; font-weight: 550; user-select: text; } .mention:hover { background: var(--blue); color: #fff; }
+.mention.of-me { background: rgba(255, 181, 69, .2); color: #ffd08a; } .mention.of-me:hover { background: rgba(255, 181, 69, .34); color: #fff; }
+.message.names-me { background: rgba(255, 181, 69, .075); box-shadow: inset 3px 0 var(--warn); } .message.names-me:hover, .message.names-me.open { background: rgba(255, 181, 69, .12); }
 .gone { padding: 4px 0 4px 54px; font-size: 13px; font-style: italic; color: #7a8794; }
 .tools { position: absolute; z-index: 1; right: 16px; top: -14px; display: none; padding: 2px; border: 1px solid var(--edge); border-radius: 8px; background: var(--side); }
 .message:hover .tools, .message:focus-within .tools, .message.open .tools { display: flex; } .message.open { background: rgba(194, 224, 255, .045); }
@@ -363,7 +376,11 @@ kbd { font: 600 11px 'Cascadia Mono', Consolas, monospace; }
 .media-image { display: block; max-width: 100%; border-radius: 12px; overflow: hidden; background: var(--deep); }
 .media-image img { max-width: 100%; max-height: 300px; min-height: 60px; }
 /* Snug against the bottom and what is beside it. */
-.composer { flex: none; min-height: var(--foot); border-top: 1px solid var(--line); background: var(--raised); }
+.composer { position: relative; flex: none; min-height: var(--foot); border-top: 1px solid var(--line); background: var(--raised); }
+/* Whom the "@" being written could be. */
+.mentioning { position: absolute; z-index: 3; left: 12px; right: 12px; bottom: calc(100% + 6px); max-width: 420px; max-height: 300px; overflow-y: auto; padding: 5px; border: 1px solid #2d5b8c; border-radius: 11px; background: var(--over); box-shadow: 0 8px 30px rgba(0, 0, 0, .5); }
+.mentioning li { display: flex; align-items: center; gap: 10px; padding: 6px 9px; border-radius: 7px; cursor: pointer; } .mentioning li[aria-selected=true] { background: rgba(194, 224, 255, .13); }
+.mentioning b { flex: 0 1 auto; font-weight: 600; } .mentioning small { flex: 0 1 auto; } .mentioning b, .mentioning small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .mentioning .avatar > i { border-color: var(--over); }
 /* What went wrong, on top of the field. It grows from there, so it seems to slide out from behind it. */
 .field-note { flex: none; display: grid; grid-template-rows: 1fr; background: #4a1220; color: var(--text); animation: field-note .22s ease-out; } .field-note.leaving { animation: field-note-out .18s ease-in forwards; }
 .field-note > div { min-height: 0; overflow: hidden; } .field-note p { display: flex; align-items: center; gap: 10px; padding: 8px 11px 8px 21px; border-top: 1px solid #93293c; } .field-note span { flex: 1; overflow-wrap: anywhere; }

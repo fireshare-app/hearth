@@ -4,6 +4,7 @@ import { useSyncExternalStore } from 'react'
 import { type Chime, type Device, type Ended, type FromVoice, type Hold, QUIETEST, type Signal, type Sound, type ToVoice } from '../voice/messages'
 import { call, failure, host, listen, MAC, type OutWindow, VOICE } from './bridge'
 import type { InVoice, Message, Route } from './types'
+import { mentions, spoken } from './mentions'
 import { fileOf, isOn, keepFile, loudOf, MOST } from './sounds'
 import { ask, complain, get, liveOf, note, open, saveSettings, tell } from './store'
 import { shareByPage, startPageShare } from './pageShare'
@@ -447,6 +448,19 @@ function directNews(server: string, m: NonNullable<News['message']>) {
   for (const [key, it] of out) if (it.server === server && !outDirect.has(key) && over(it.user)) tellOut({ key, say: [{ do: 'watch_over', user: it.user }] })
 }
 
+/** Someone wrote one's name in a room that isn't being looked at. */
+function sayMention(server: string, m: Message) {
+  chime('message')
+  if (document.hasFocus()) return
+  const s = get()
+  const at = { server, room: m.room, message: m.id }
+  // Others can see it on the screen that is shared.
+  if (v.sharing && s.settings.private_hide !== false) return host.notifyRoom('You were mentioned', 'Hidden, because others can see your screen', at)
+  const { rooms, people } = liveOf(s, server)
+  const room = rooms.find((r) => r.id === m.room)
+  host.notifyRoom(`${m.name ?? 'Someone'} mentioned you${room ? ` in ${room.kind === 'text' ? '#' : ''}${room.name}` : ''}`, spoken(m.text ?? '', people), at)
+}
+
 let last = 0
 type News = { server: string; is: string; message?: { type: string; message?: Message; voice?: Record<number, InVoice[]>; from?: number; data?: Signal; why?: string; text?: string } }
 function roomsNews({ server, is, message: m }: News) {
@@ -461,9 +475,13 @@ function roomsNews({ server, is, message: m }: News) {
   if (m.type === 'message' && m.message) {
     const { room, user } = m.message
     const s = get()
-    const seen = document.hasFocus() && s.server === server && !s.adding && !s.inbox && 'room' in s.page && s.page.room === room
-    if (seen || user === liveOf(s, server).me?.id || Date.now() - last < 1000) return
+    const { me } = liveOf(s, server)
+    const seen = document.hasFocus() && s.server === server && !s.adding && !s.inbox && !s.prefs && !s.capture && 'room' in s.page && s.page.room === room
+    if (seen || user === me?.id) return
+    const named = mentions(m.message.text, me?.username) && s.settings.mention_notes !== false
+    if (!named && Date.now() - last < 1000) return
     last = Date.now()
+    if (named) return sayMention(server, m.message)
     chime('message')
   }
   if ((m.type === 'hello' || m.type === 'voice') && server === v.server && was) {

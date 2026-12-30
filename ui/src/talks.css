@@ -1,5 +1,5 @@
 /* Private messages. */
-.rail .capture em { position: absolute; right: -5px; bottom: -5px; min-width: 20px; padding: 0 5px; border: 2px solid var(--deep); border-radius: 11px; background: var(--blue); color: #fff; font: 700 11px/16px 'Inter Variable'; text-align: center; font-variant-numeric: tabular-nums; }
+.rail .capture em { background: var(--blue); }
 .rail .capture em.asks { background: var(--warn); color: #1a1000; }
 .sidebar.inbox > header h2 { flex: 1; font-size: 16px; }
 .inbox-find { flex: none; position: relative; margin: 12px 10px 4px; } .inbox-find svg { position: absolute; left: 11px; top: 10px; color: var(--dim); pointer-events: none; }

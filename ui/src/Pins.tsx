@@ -1,17 +1,28 @@
 // What is pinned in a room, and finding it back in the chat.
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Said } from './LinkCards'
-import { ask, can, complain, has, note, reach, tellOr, useLive } from './store'
+import { ask, can, complain, has, note, reach, tellOr, useLive, useStore } from './store'
 import type { Message } from './types'
 import { Avatar, Button, clock, day, Empty, IconButton, Loading, Modal, useLoad } from './ui'
 
 /** A message to bring into view. A new one each time, so the same can be asked for twice. */
 export type Shown = { id: number }
 
+/** Pages that brought a message along which was looked for already. */
+const looked = new WeakSet<object>()
+
 export function useShown(server: string, room: number) {
   const [shown, setShown] = useState<(Shown & { of: string }) | null>(null)
   const of = `${server}/${room}`
   const show = (id: number) => reach(server, room, id).then((there) => (there ? setShown({ id, of }) : note('That message isn\'t there any more.', true)), complain)
+  // A notification opens the room at the message it's about.
+  const page = useStore((s) => s.page)
+  const loaded = !!useLive(server).talk[room]?.loaded
+  useEffect(() => {
+    if (!loaded || looked.has(page) || !('message' in page) || !page.message || page.room !== room) return
+    looked.add(page)
+    void show(page.message)
+  }, [page, loaded, room])
   return [shown?.of === of ? shown : null, show] as const
 }
 

@@ -60,6 +60,7 @@ function GeneralTab() {
       </div>
       <h3>Chat</h3>
       <div className="card list">
+        <Check title="Tell me when I'm mentioned" hint={`${LINUX || MAC ? 'Plays a sound' : 'Shows a notification'} when someone writes @ and your username in a room you're not looking at`} on={settings.mention_notes !== false} onChange={(on) => void saveSettings({ mention_notes: on })} />
         <Check title="Compact clips" hint="Show clips in chats as a small row, not a large picture" on={!!settings.compact_clips} onChange={(on) => void saveSettings({ compact_clips: on })} />
         <Check title="Link previews" hint="Show the title, picture and video of links in chats. Hearth gets these from each site, which can see your IP address." on={settings.link_previews ?? true} onChange={(on) => void saveSettings({ link_previews: on })} />
       </div>

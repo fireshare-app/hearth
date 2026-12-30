@@ -1,31 +1,39 @@
-import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { failure, host } from './bridge'
 import { captured } from './capture'
 import { Icon } from './icons'
 import { Said } from './LinkCards'
 import { ClipPicker, MediaCard } from './MediaCard'
+import { asked, fitting, mentions, split, spoken } from './mentions'
 import { MessageMenu, type MenuAt } from './MessageMenu'
 import { PinsButton, useShown, type Shown } from './Pins'
 import { PostFiles, Waiting } from './PostFiles'
 import { usePeopleMenu } from './Talks'
 import { EmojiPicker, Reactions, react } from './Reactions'
 import { RoomDialog } from './Sidebar'
-import { addFiles, addRecording, attach, can, closeFieldNote, complain, dropUpload, go, has, isUnread, loadOlder, loadTalk, markRead, noteAt, pasted, sendWritten, showField, tell, useLive, useStore, write, writingIn } from './store'
+import { addFiles, addRecording, attach, can, closeFieldNote, complain, dropUpload, go, has, isUnread, liveOf, loadOlder, loadTalk, markRead, noteAt, pasted, sendWritten, showField, tell, useLive, useStore, write, writingIn } from './store'
 import type { Attached, Message, Person } from './types'
 import { Avatar, Button, clock, Confirm, cx, Empty, IconButton, Loading, Modal, nameColorOf, Select } from './ui'
 import { goWatch } from './voice'
 
 export const LINK = /https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]'}]/g
 
-/** Text with its links made so. What a link shows is where it goes, always. */
-export function Words({ text }: { text: string }) {
+const NOBODY: Person[] = []
+
+/** Text with its links made so. What a link shows is where it goes, always. With a server, also
+ *  who of its people is mentioned. */
+export function Words({ text, server }: { text: string; server?: string }) {
+  const people = useStore((s) => (server ? liveOf(s, server).people : NOBODY))
+  const me = useStore((s) => (server ? liveOf(s, server).me?.id : undefined))
+  const plain = (words: string, at: number) => split(words, people).map((x, i) => (typeof x === 'string' ? x
+    : <button key={`${at}/${i}`} type="button" className={cx('mention', x.id === me && 'of-me')} title={`@${x.username}`} onClick={() => go({ at: 'profile', username: x.username })}>@{x.name}</button>))
   const out: ReactNode[] = []
   let from = 0
   for (const m of text.matchAll(LINK)) {
-    out.push(text.slice(from, m.index), <button key={m.index} type="button" className="as-link" onClick={() => host.openLink(m[0])}>{m[0]}</button>)
+    out.push(...plain(text.slice(from, m.index), from), <button key={m.index} type="button" className="as-link" onClick={() => host.openLink(m[0])}>{m[0]}</button>)
     from = m.index + m[0].length
   }
-  return <>{out}{text.slice(from)}</>
+  return <>{out}{plain(text.slice(from), from)}</>
 }
 
 function People({ server }: { server: string }) {
@@ -75,7 +83,21 @@ function mediaOf(card: Element | null): Attached | null {
   return id ? { type: type as Attached['type'], id } : null
 }
 
-export function MessageList({ server, room, onReply, small, shown }: { server: string; room: number; onReply?: (m: Message) => void; small?: boolean; shown?: Shown | null }) {
+/** What a message answers, above it: who wrote that, on the line from their picture to the one
+ *  below. A click shows it in the chat. */
+function Answers({ server, to, people, onShow }: { server: string; to: Message | null; people: Person[]; onShow?: () => void }) {
+  if (!to || to.deleted) return <p className="answers none"><i><Icon name="reply" size={11} /></i><span>The message was deleted</span></p>
+  return (
+    <button type="button" className="answers" title="Show the message" disabled={!onShow} onClick={onShow}>
+      <Avatar server={server} who={to} size={18} />
+      <b style={{ color: nameColorOf(to.username ?? to.name) }}>{to.name}</b>
+      {to.text ? <span>{spoken(to.text.slice(0, 200), people)}</span> : <em>{to.media?.type === 'image' ? 'An image' : 'A clip'}</em>}
+      {to.text && to.media && <Icon name={to.media.type} size={14} />}
+    </button>
+  )
+}
+
+export function MessageList({ server, room, onReply, onShow, small, shown }: { server: string; room: number; onReply?: (m: Message) => void; onShow?: (id: number) => void; small?: boolean; shown?: Shown | null }) {
   const live = useLive(server)
   const talk = live.talk[room]
   const box = useRef<HTMLDivElement>(null)
@@ -118,8 +140,9 @@ export function MessageList({ server, room, onReply, small, shown }: { server: s
   useEffect(() => {
     const found = shown && box.current?.querySelector(`[data-id="${shown.id}"]`)
     if (!found) return
-    atEnd.current = false
     found.scrollIntoView({ block: 'center' })
+    const b = box.current!
+    atEnd.current = b.scrollHeight - b.scrollTop - b.clientHeight < 60
     found.classList.add('found')
     const t = setTimeout(() => found.classList.remove('found'), 2200)
     return () => { clearTimeout(t); found.classList.remove('found') }
@@ -138,7 +161,7 @@ export function MessageList({ server, room, onReply, small, shown }: { server: s
       loadOlder(server, room).catch((e) => { older.current = null; complain(e) })
     }
   }
-  const find = (id: number) => talk.list.find((m) => m.id === id) ?? talk.quoted[id]
+  const find = (id: number) => talk.list.find((m) => m.id === id) ?? talk.quoted[id] ?? null
   const mod = !!live.me?.moderator
   const reacts = has(live.me, 'reactions') && !live.me?.restriction
   const mayPin = has(live.me, 'pins') && !live.me?.restriction && (mod || can(live.me, 'manage_rooms'))
@@ -154,13 +177,12 @@ export function MessageList({ server, room, onReply, small, shown }: { server: s
           before = m
           const newDay = !small && (!last || new Date(last.at).toDateString() !== new Date(m.at).toDateString())
           const follows = !newDay && last && !last.deleted && !m.deleted && last.user === m.user && !m.reply_to && +new Date(m.at) - +new Date(last.at) < 5 * 60e3
-          const answer = m.reply_to ? find(m.reply_to) : null
           const mine = m.user === live.me?.id
           return (
             <Fragment key={m.id}>
               {newDay && <div className="day"><span>{new Date(m.at).toDateString() === new Date().toDateString() ? 'Today' : new Date(m.at).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</span></div>}
               {m.deleted ? <p className="gone">A message was deleted</p> : (
-                <article data-id={m.id} className={cx('message', follows && 'follows', (menu?.id === m.id || picking?.id === m.id) && 'open')}
+                <article data-id={m.id} className={cx('message', follows && 'follows', !!m.reply_to && 'answering', !mine && mentions(m.text, live.me?.username) && 'names-me', (menu?.id === m.id || picking?.id === m.id) && 'open')}
                   onContextMenu={(e) => {
                     if ((e.target as Element).closest('input, .context-menu, dialog')) return
                     e.preventDefault()
@@ -170,7 +192,7 @@ export function MessageList({ server, room, onReply, small, shown }: { server: s
                   }}>
                   {!follows && <button type="button" className="face" aria-label={`${m.name}'s profile`} disabled={!m.username} onClick={() => m.username && go({ at: 'profile', username: m.username })}><Avatar server={server} who={m} size={small ? 26 : 40} /></button>}
                   <div className="said">
-                    {m.reply_to && <p className="answers"><Icon name="reply" size={13} />{answer && !answer.deleted ? <><b>{answer.name}</b> {answer.text?.slice(0, 120) || 'a clip'}</> : 'a message that is gone'}</p>}
+                    {m.reply_to && <Answers server={server} to={find(m.reply_to)} people={live.people} onShow={onShow && (() => onShow(m.reply_to!))} />}
                     {!follows && !small && <p className="by"><b style={{ color: nameColorOf(m.username ?? m.name) }}>{m.name}</b> <time>{clock(m.at)}</time></p>}
                     {editing?.id === m.id ? (
                       <form onSubmit={(e) => { e.preventDefault(); void tell(server, { type: 'edit', id: m.id, text: editing.text }); setEditing(null) }}>
@@ -237,6 +259,32 @@ export function Composer({ server, room, name, reply, onReplied }: { server: str
   const typed = useRef(0)
   const box = useRef<HTMLTextAreaElement>(null)
   useEffect(() => { if (reply) box.current?.focus() }, [reply])
+  const [caret, setCaret] = useState<number | null>(null)
+  const [pick, setPick] = useState(0)
+  /** Where an "@" is that nobody is wanted for. */
+  const [not, setNot] = useState<number | null>(null)
+  const listId = useId()
+  const at = caret === null ? null : asked(text, caret)
+  const who = at && at.from !== not ? fitting(live.people, at.name, live.me?.id) : NOBODY
+  const picked = Math.min(pick, who.length - 1)
+  useEffect(() => setPick(0), [at?.from, at?.name])
+  useEffect(() => { if (!at) setNot(null) }, [!at])
+  // After the name that was put in, which is only there once it shows.
+  const goTo = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    if (goTo.current === null) return
+    box.current?.setSelectionRange(goTo.current, goTo.current)
+    goTo.current = null
+  }, [text])
+  const mention = (p: Person) => {
+    if (!at) return
+    const rest = text.slice(at.from + 1 + at.name.length)
+    const put = `@${p.username}${rest.startsWith(' ') ? '' : ' '}`
+    goTo.current = at.from + put.length + (rest.startsWith(' ') ? 1 : 0)
+    setCaret(goTo.current)
+    write(server, room, () => ({ text: text.slice(0, at.from) + put + rest }))
+    box.current?.focus()
+  }
   // Something was put with it: what there is to say about that comes next.
   const count = media.length + files.length
   useEffect(() => { if (count) box.current?.focus() }, [count])
@@ -270,6 +318,15 @@ export function Composer({ server, room, name, reply, onReplied }: { server: str
     <PostFiles server={server} room={room} name={name} />
     {wrong && <FieldNote key={wrong.key} text={wrong.text} onGone={() => closeFieldNote(wrong.key)} onClose={() => box.current?.focus()} />}
     <div className="composer">
+      {who.length > 0 && (
+        <ul id={listId} className="mentioning" role="listbox" aria-label="People to mention" onMouseDown={(e) => e.preventDefault()}>
+          {who.map((p, i) => (
+            <li key={p.id} id={`${listId}-${i}`} role="option" aria-selected={i === picked} onMouseMove={() => setPick(i)} onClick={() => mention(p)}>
+              <Avatar server={server} who={p} size={26} dot={p.online && (p.away ? 'away' : 'online')} /><b>{p.name}</b><small>@{p.username}</small>
+            </li>
+          ))}
+        </ul>
+      )}
       {reply && <p className="replying"><Icon name="reply" size={14} />Replying to <b>{reply.name}</b><IconButton icon="close" size={14} label="Don't reply" onClick={onReplied} /></p>}
       {count > 0 && (
         <ul className="with">
@@ -280,12 +337,24 @@ export function Composer({ server, room, name, reply, onReplied }: { server: str
       <div className="write">
         <IconButton icon="plus" label="Add a clip or image" onClick={() => setPicking(true)} />
         <textarea ref={box} rows={1} aria-label={`Message ${name}`} placeholder={`Message ${name}`} maxLength={2000} value={text}
+          role="combobox" aria-autocomplete="list" aria-expanded={who.length > 0} aria-controls={who.length ? listId : undefined} aria-activedescendant={who.length ? `${listId}-${picked}` : undefined}
+          onSelect={(e) => setCaret(e.currentTarget.selectionStart === e.currentTarget.selectionEnd ? e.currentTarget.selectionStart : null)}
+          onBlur={() => setCaret(null)}
           onChange={(e) => {
             const text = e.target.value
+            setCaret(e.target.selectionStart)
             write(server, room, () => ({ text }))
             if (Date.now() - typed.current > 3000) { typed.current = Date.now(); void tell(server, { type: 'typing', room }) }
           }}
           onKeyDown={(e) => {
+            if (who.length && !e.nativeEvent.isComposing) {
+              const step = { ArrowDown: 1, ArrowUp: -1 }[e.key]
+              if (step) { e.preventDefault(); return setPick((picked + step + who.length) % who.length) }
+              if (e.key === 'Escape') { e.preventDefault(); return setNot(at!.from) }
+              // A name that is written out already needs no picking.
+              const whole = picked === 0 && who[0].username.toLowerCase() === at!.name.toLowerCase()
+              if ((e.key === 'Tab' && !e.shiftKey) || (e.key === 'Enter' && !e.shiftKey && !whole)) { e.preventDefault(); return mention(who[picked]) }
+            }
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() }
             if (e.key === 'Escape') onReplied?.()
           }} />
@@ -322,7 +391,7 @@ export function TextRoom({ server, room: id }: { server: string; room: number })
           <PinsButton server={server} room={id} name={`#${room.name}`} onShow={show} />
           <IconButton icon="people" label={people ? 'Hide people' : 'Show people'} className={cx(people && 'blue')} onClick={() => setPeople(!people)} />
         </header>
-        <MessageList server={server} room={id} onReply={setReply} shown={shown} />
+        <MessageList server={server} room={id} onReply={setReply} shown={shown} onShow={show} />
         <Typing server={server} room={id} />
         <Composer server={server} room={id} name={`#${room.name}`} reply={reply} onReplied={() => setReply(null)} />
       </main>

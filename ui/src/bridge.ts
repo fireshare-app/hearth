@@ -94,6 +94,8 @@ export const host = {
   showDownload: (id: number) => (inApp ? invoke<null>('download_show', { id }) : overHttp<unknown>('dev_show_download', { id })),
   /** A notification of the system's own, which opens the conversation. */
   notify: (title: string, text: string, server: string, user: number) => { if (inApp) void invoke('notify', { title, text, server, user }) },
+  /** The same for a room, opened at one of its messages. */
+  notifyRoom: (title: string, text: string, at: { server: string; room: number; message: number }) => { if (inApp) void invoke('notify_room', { title, text, ...at }) },
   inVoice: (on: boolean) => { if (inApp) void invoke('in_voice', { on }) },
   minimize: () => { if (inApp) void getCurrentWindow().minimize() },
   maximize: () => { if (inApp) void getCurrentWindow().toggleMaximize() },
