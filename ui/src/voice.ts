@@ -362,7 +362,7 @@ function shareNews({ event: e }: ShareNews) {
 // ---- sounds --------------------------------------------------------------------------------------
 
 export const playSound = (chime: Chime) => say({ do: 'play', chime, volume: loudOf(), speaker: soundOf().speaker })
-const chime = (c: Chime) => { if (isOn(c)) playSound(c) }
+export const chime = (c: Chime) => { if (isOn(c)) playSound(c) }
 const others = (all: Record<number, InVoice[]>) => ((v.room && all[v.room]) || []).filter((p) => !isMe(p.user))
 
 /** Whoever waits to hear if the frame takes a sound. */
@@ -461,7 +461,7 @@ function roomsNews({ server, is, message: m }: News) {
   if (m.type === 'message' && m.message) {
     const { room, user } = m.message
     const s = get()
-    const seen = document.hasFocus() && s.server === server && !s.adding && 'room' in s.page && s.page.room === room
+    const seen = document.hasFocus() && s.server === server && !s.adding && !s.inbox && 'room' in s.page && s.page.room === room
     if (seen || user === liveOf(s, server).me?.id || Date.now() - last < 1000) return
     last = Date.now()
     chime('message')

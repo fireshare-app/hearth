@@ -6,6 +6,7 @@ import { ClipPicker, MediaCard } from './MediaCard'
 import { MessageMenu, type MenuAt } from './MessageMenu'
 import { PinsButton, useShown, type Shown } from './Pins'
 import { PostFiles, Waiting } from './PostFiles'
+import { usePeopleMenu } from './Talks'
 import { EmojiPicker, Reactions, react } from './Reactions'
 import { RoomDialog } from './Sidebar'
 import { addFiles, addRecording, attach, can, complain, dropUpload, go, has, isUnread, loadOlder, loadTalk, markRead, pasted, sendWritten, tell, useLive, useStore, write, writingIn } from './store'
@@ -27,6 +28,7 @@ export function Words({ text }: { text: string }) {
 }
 
 function People({ server }: { server: string }) {
+  const { on, menu } = usePeopleMenu(server)
   const live = useLive(server)
   const roomOf = (p: Person) => live.rooms.find((r) => live.voice[r.id]?.some((x) => x.user === p.id))
   const sharesIn = (p: Person) => live.rooms.find((r) => live.voice[r.id]?.some((x) => x.user === p.id && x.sharing))
@@ -41,14 +43,14 @@ function People({ server }: { server: string }) {
       {list.map((p) => {
         const sharing = sharesIn(p)
         return (
-          <button key={p.id} type="button" className={cx('person', !p.online && 'off')} title={sharing && `Watch ${p.name}'s stream`} onClick={() => (sharing ? goWatch(server, sharing.id, p.id) : go({ at: 'profile', username: p.username }))}>
+          <button key={p.id} type="button" {...on(p)} className={cx('person', !p.online && 'off')} title={sharing && `Watch ${p.name}'s stream`} onClick={() => (sharing ? goWatch(server, sharing.id, p.id) : go({ at: 'profile', username: p.username }))}>
             <Avatar server={server} who={p} size={34} dot={p.online && (p.away ? 'away' : 'online')} /><span><b>{p.name}</b>{where(p) && <small>{where(p)}</small>}</span>{sharing && <b className="live">LIVE</b>}
           </button>
         )
       })}
     </>
   )
-  return <aside className="people">{group('Online', live.people.filter((p) => p.online))}{group('Offline', live.people.filter((p) => !p.online))}</aside>
+  return <aside className="people">{menu}{group('Online', live.people.filter((p) => p.online))}{group('Offline', live.people.filter((p) => !p.online))}</aside>
 }
 
 const TIMES = [{ value: 60, name: '1 minute' }, { value: 300, name: '5 minutes' }, { value: 600, name: '10 minutes' }, { value: 3600, name: '1 hour' }, { value: 86400, name: '1 day' }]

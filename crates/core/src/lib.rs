@@ -13,6 +13,7 @@ pub mod download;
 pub mod media;
 pub mod net;
 pub mod pictures;
+pub mod private;
 pub mod rooms;
 pub mod runtime;
 pub mod share;

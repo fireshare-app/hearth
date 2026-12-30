@@ -1,8 +1,9 @@
 import { type FormEvent, type ReactNode, useRef, useState } from 'react'
 import { failure } from './bridge'
 import { Icon } from './icons'
+import { PrivateTab } from './PrivateSettings'
 import { dataOf, fitted, PICTURES } from './pictures'
-import { ask, can, complain, go, leaveServer, note, refresh, type SettingsTab, useLive, useStore } from './store'
+import { ask, can, complain, go, has, leaveServer, note, refresh, type SettingsTab, useLive, useStore } from './store'
 import type { Route } from './types'
 import { Button, Confirm, cx, day, Loading, Select, ServerIcon, TextField, useLoad } from './ui'
 import { useVoice } from './voice'
@@ -12,6 +13,7 @@ export function SettingsPage({ server, tab }: { server: string; tab: SettingsTab
   const { me, status } = useLive(server)
   const tabs: { value: SettingsTab; name: string }[] = [
     { value: 'devices', name: 'Your sign-in' },
+    ...(has(me, 'private') ? [{ value: 'private' as const, name: 'Private messages' }] : []),
     ...(me?.admin ? [{ value: 'server' as const, name: 'This server' }] : []),
     ...(can(me, 'manage_rooms') && status !== 'no_rooms' ? [{ value: 'rooms' as const, name: 'Rooms on this server' }] : []),
   ]
@@ -19,7 +21,7 @@ export function SettingsPage({ server, tab }: { server: string; tab: SettingsTab
     <>
       <nav className="settings-nav" aria-label="Server settings"><h2>Server settings</h2>{tabs.map((t) => <button key={t.value} type="button" aria-current={t.value === tab || undefined} onClick={() => go({ at: 'settings', tab: t.value })}>{t.name}</button>)}</nav>
       <main className="page"><div className="scroll pad settings">
-        {tab === 'devices' ? <Devices key={server} server={server} /> : tab === 'server' ? <ServerTab key={server} server={server} /> : <RoomsTab server={server} />}
+        {tab === 'devices' ? <Devices key={server} server={server} /> : tab === 'private' ? <PrivateTab key={server} server={server} /> : tab === 'server' ? <ServerTab key={server} server={server} /> : <RoomsTab server={server} />}
       </div></main>
     </>
   )
@@ -30,11 +32,12 @@ function Devices({ server }: { server: string }) {
   const { data, error, reload } = useLoad(() => ask<{ devices: Device[] }>(server, '/api/app/sessions').then((r) => r.devices), [server])
   const here = useStore((s) => s.servers.find((x) => x.id === server))
   const [leaving, setLeaving] = useState(false)
+  const { me } = useLive(server)
   return (
     <>
       <h1>Your sign-in</h1>
       <div className="card list"><div className="row line-item"><span><b>Signed in as {here?.username}</b><small>{here?.shown}</small></span><Button look="danger" onClick={() => setLeaving(true)}>Sign out</Button></div></div>
-      {leaving && <Confirm title={`Sign out of ${here?.name}?`} text="It's taken off this PC. Your account and everything in it stay on the server." yes="Sign out" onClose={() => setLeaving(false)} onYes={() => leaveServer(server).catch(complain)} />}
+      {leaving && <Confirm title={`Sign out of ${here?.name}?`} text={`It's taken off this PC. Your account and everything in it stay on the server.${has(me, 'private') ? ' Your private messages are only on your PCs, so this deletes them from this one.' : ''}`} yes="Sign out" onClose={() => setLeaving(false)} onYes={() => leaveServer(server).catch(complain)} />}
       <h3>Signed-in devices</h3>
       <p className="lead">Where your account on this server is signed in with the app. Sign out one you don't know, then change your password on the website.</p>
       {!data ? <Loading error={error} retry={reload} /> : <div className="card list">

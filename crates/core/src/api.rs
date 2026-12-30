@@ -151,6 +151,11 @@ impl Api {
         self.call(method, path, Some(token), query, body).await
     }
 
+    /// About private messages, which the interface doesn't ask itself.
+    pub async fn private(&self, token: &str, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
+        self.call(Method::from_bytes(method.as_bytes()).unwrap_or_default(), path, Some(token), &[], body).await
+    }
+
     /// Leave to send a screen into a room: which way it goes, and the token for sending it over
     /// the server, which stays here.
     pub async fn share(&self, token: &str, room: u64) -> Result<Value> {
@@ -160,7 +165,8 @@ impl Api {
 
 /// The interface gets no answer that has a device's token or a share's in it.
 fn may_ask(method: &Method, path: &str) -> bool {
-    let kept = ["/api/app/login", "/api/app/logout", "/api/app/invite/"];
+    // What is about private messages the core does itself (private).
+    let kept = ["/api/app/login", "/api/app/logout", "/api/app/invite/", "/api/private"];
     // The same path in other clothes (a doubled slash, an escape) is not a path the app uses.
     path.starts_with("/api/") && !path.contains("//") && !path.contains('%')
         && !kept.iter().any(|k| path.starts_with(k))
@@ -252,7 +258,7 @@ mod tests {
         for path in ["/api/videos", "/api/app/me", "/api/app/invites", "/api/app/sessions/3", "/api/rooms/2/voice", "/api/rooms/2/watch"] {
             assert!(may_ask(&Method::POST, path), "{path}");
         }
-        for path in ["/api/app/login", "/api/app/login/mfa", "/api/app/logout", "/api/app/invite/accept", "/api/rooms/2/share", "/api/rooms/2/share/",
+        for path in ["/api/app/login", "/api/app/login/mfa", "/api/app/logout", "/api/app/invite/accept", "/api/rooms/2/share", "/api/rooms/2/share/", "/api/private", "/api/private/device",
                      "/api//app/login", "/api/app/log%69n", "/login", "/_hearth/", "/_voice/rtc"] {
             assert!(!may_ask(&Method::POST, path), "{path}");
         }

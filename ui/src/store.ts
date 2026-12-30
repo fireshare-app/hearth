@@ -13,7 +13,7 @@ export type Page =
   | { at: 'games' } | { at: 'game'; id: number; by?: string }
   | { at: 'settings'; tab: SettingsTab } | { at: 'home' }
 export type ProfileTab = 'videos' | 'images' | 'games'
-export type SettingsTab = 'devices' | 'server' | 'rooms'
+export type SettingsTab = 'devices' | 'private' | 'server' | 'rooms'
 /** The app's own settings. */
 export type PrefsTab = 'general' | 'voice' | 'sounds' | 'updates'
 
@@ -77,6 +77,8 @@ export type Settings = {
   share?: { height: number | null; fps: number }
   /** After how many minutes without a touch someone is shown as away. 0: never. */
   away_after?: number
+  /** What notifications of private messages say. Both are on until turned off. */
+  private_text?: boolean; private_hide?: boolean
 }
 
 export type State = {
@@ -88,6 +90,8 @@ export type State = {
   capture: CapPage | null
   /** The app's settings, while those are open and not a server. */
   prefs: PrefsTab | null
+  /** Private messages, while those are open and not a server: with whom, if with anyone. */
+  inbox: { server?: string; user?: number } | null
   /** Where the clip or picture on screen was opened from. */
   from: Page | null
   /** Adding a server, and the invite or address that was opened with. */
@@ -103,7 +107,7 @@ export type State = {
 }
 
 let state: State = {
-  started: false, servers: [], server: null, page: { at: 'home' }, capture: null, prefs: null, from: null, adding: null, live: {}, sending: [], writing: {}, settings: {}, viewing: null, note: null,
+  started: false, servers: [], server: null, page: { at: 'home' }, capture: null, prefs: null, inbox: null, from: null, adding: null, live: {}, sending: [], writing: {}, settings: {}, viewing: null, note: null,
 }
 const watchers = new Set<() => void>()
 
@@ -194,11 +198,12 @@ export async function connect(id: string) {
 }
 
 export function open(server: string, page: Page = { at: 'home' }) {
-  set({ server, page, capture: null, prefs: null, from: null, adding: null })
+  set({ server, page, capture: null, prefs: null, inbox: null, from: null, adding: null })
 }
 const isMedia = (p: Page) => p.at === 'video' || p.at === 'image'
-export const go = (page: Page) => set((s) => ({ page, capture: null, prefs: null, from: !isMedia(page) ? null : isMedia(s.page) ? s.from : s.page }))
-export const openPrefs = (prefs: PrefsTab = 'general') => set({ prefs, capture: null, adding: null })
+export const go = (page: Page) => set((s) => ({ page, capture: null, prefs: null, inbox: null, from: !isMedia(page) ? null : isMedia(s.page) ? s.from : s.page }))
+export const openPrefs = (prefs: PrefsTab = 'general') => set({ prefs, capture: null, inbox: null, adding: null })
+export const openInbox = (server?: string, user?: number) => set({ inbox: { server, user }, capture: null, prefs: null, adding: null })
 const above = (p: Page): Page => (p.at !== 'game' ? { at: p.at === 'image' ? 'images' : 'videos' } : p.by ? { at: 'profile', username: p.by, tab: 'games' } : { at: 'games' })
 /** From a clip, picture or game to where it was opened. */
 export const back = () => set((s) => ({ page: s.from ?? above(s.page), from: null }))
@@ -216,7 +221,7 @@ export async function leaveServer(id: string) {
   const servers = state.servers.filter((s) => s.id !== id)
   const { [id]: _, ...live } = state.live
   set({
-    servers, live, server: firstOf(servers, state.settings), page: { at: 'home' }, from: null,
+    servers, live, server: firstOf(servers, state.settings), page: { at: 'home' }, from: null, inbox: state.inbox?.server === id ? null : state.inbox,
     sending: state.sending.filter((s) => s.server !== id || s.state !== 'added'),
     writing: Object.fromEntries(Object.entries(state.writing).filter(([at]) => !at.startsWith(`${id}/`))),
   })
