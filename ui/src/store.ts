@@ -4,10 +4,12 @@ import { call, failure, type Failure, host, listen, type Picked, thumb } from '.
 import type { Chime } from '../voice/messages'
 import type { CapPage } from './capture'
 import { forgetKept } from './kept'
+import { mentions } from './mentions'
 import type { Attached, InVoice, Me, Message, Person, Room, Route, Server } from './types'
 
+/** `message`: one to bring into view there. */
 export type Page =
-  | { at: 'text'; room: number } | { at: 'voice'; room: number; chat?: true } | { at: 'videos' } | { at: 'video'; id: string }
+  | { at: 'text'; room: number; message?: number } | { at: 'voice'; room: number; chat?: true; message?: number } | { at: 'videos' } | { at: 'video'; id: string }
   | { at: 'images' } | { at: 'image'; id: string } | { at: 'profile'; username: string; tab?: ProfileTab } | { at: 'upload' }
   /** `by`: whose profile it was opened from. */
   | { at: 'games' } | { at: 'game'; id: number; by?: string }
@@ -29,6 +31,8 @@ export type Live = {
   /** The newest message in each room, and the newest this account has read. */
   newest: Record<number, number>
   read: Record<number, number>
+  /** The unread messages in each room that mention this account. */
+  mentions: Record<number, number[]>
   talk: Record<number, Talk>
   typing: Record<number, Record<number, number>>
   /** Goes up each time something is pinned or unpinned in a room. */
@@ -85,6 +89,8 @@ export type Settings = {
   away_after?: number
   /** What notifications of private messages say. Both are on until turned off. */
   private_text?: boolean; private_hide?: boolean
+  /** Whether being mentioned in a room is said. On until turned off. */
+  mention_notes?: boolean
 }
 
 export type State = {
@@ -131,7 +137,7 @@ export function useStore<T>(pick: (s: State) => T): T {
 }
 
 const NOTHING: Live = {
-  status: 'connecting', me: null, unfit: null, rooms: [], people: [], voice: {}, newest: {}, read: {}, talk: {}, typing: {}, pins: {},
+  status: 'connecting', me: null, unfit: null, rooms: [], people: [], voice: {}, newest: {}, read: {}, mentions: {}, talk: {}, typing: {}, pins: {},
   share: { height: 1080, fps: 60, mbps: 8 },
   // A server from before there was a choice says nothing of it.
   routes: { share: 'server', voice: 'server' }, stun: [],
@@ -296,7 +302,7 @@ export function hidePreview(which: string, hide: boolean) {
 // ---- rooms --------------------------------------------------------------------------------------
 
 type Incoming = {
-  type: string; nonce?: string; message?: Message; id?: number; room?: number; user?: number; code?: string; text?: string
+  type: string; nonce?: string; message?: Message; quoted?: Message; id?: number; room?: number; user?: number; code?: string; text?: string
   rooms?: Room[]; people?: Person[]; voice?: Record<number, InVoice[]>; me?: Me
   routes?: Live['routes']; stun?: string[]
   reactions?: Message['reactions']; pinned?: boolean
@@ -333,20 +339,24 @@ function heard(id: string, is: string, m?: Incoming) {
         const { [msg.user ?? 0]: _, ...typing } = l.typing[msg.room] ?? {}
         return {
           newest: { ...l.newest, [msg.room]: Math.max(l.newest[msg.room] ?? 0, msg.id) },
-          read: msg.user === l.me?.id ? { ...l.read, [msg.room]: msg.id } : l.read,
-          talk: talk?.loaded ? { ...l.talk, [msg.room]: { ...talk, list: put(talk.list, msg) } } : l.talk,
+          ...(msg.user === l.me?.id ? readTo(l, msg.room, msg.id) : named(l, msg)),
+          talk: talk?.loaded ? { ...l.talk, [msg.room]: { ...talk, list: put(talk.list, msg), quoted: m.quoted ? { ...talk.quoted, [m.quoted.id]: m.quoted } : talk.quoted } } : l.talk,
           typing: { ...l.typing, [msg.room]: typing },
         }
       })
       return
     }
-    case 'edited': return change(id, m.message!.room, (list) => list.map((x) => (x.id === m.message!.id ? m.message! : x)))
-    case 'deleted': return change(id, m.room!, (list) => list.map((x) => (x.id === m.id ? { id: x.id, room: x.room, at: x.at, deleted: true } : x)))
+    case 'edited':
+      setLive(id, (l) => named(l, m.message!))
+      return change(id, m.message!.room, (list) => list.map((x) => (x.id === m.message!.id ? m.message! : x)))
+    case 'deleted':
+      setLive(id, (l) => unnamed(l, m.room!, (x) => x !== m.id))
+      return change(id, m.room!, (list) => list.map((x) => (x.id === m.id ? { id: x.id, room: x.room, at: x.at, deleted: true } : x)))
     case 'reactions': return change(id, m.room!, (list) => list.map((x) => (x.id === m.id ? { ...x, reactions: m.reactions } : x)))
     case 'pinned':
       setLive(id, (l) => ({ pins: { ...l.pins, [m.room!]: (l.pins[m.room!] ?? 0) + 1 } }))
       return change(id, m.room!, (list) => list.map((x) => (x.id === m.id ? { ...x, pinned: m.pinned } : x)))
-    case 'read': return setLive(id, (l) => ({ read: { ...l.read, [m.room!]: Math.max(l.read[m.room!] ?? 0, m.id!) } }))
+    case 'read': return setLive(id, (l) => readTo(l, m.room!, m.id!))
     case 'typing': return setLive(id, (l) => ({ typing: { ...l.typing, [m.room!]: { ...l.typing[m.room!], [m.user!]: Date.now() } } }))
     case 'error':
       if (!settle(m.nonce, m.text ?? 'Not sent.')) note(m.text ?? 'That didn\'t work.', true)
@@ -355,7 +365,20 @@ function heard(id: string, is: string, m?: Incoming) {
 
 const put = (list: Message[], m: Message) => (list.some((x) => x.id === m.id) ? list : [...list, m].sort((a, b) => a.id - b.id))
 function change(id: string, room: number, how: (l: Message[]) => Message[]) {
-  setLive(id, (l) => (l.talk[room] ? { talk: { ...l.talk, [room]: { ...l.talk[room], list: how(l.talk[room].list) } } } : {}))
+  // What a reply shows of an older message changes with it.
+  setLive(id, (l) => (l.talk[room] ? { talk: { ...l.talk, [room]: { ...l.talk[room], list: how(l.talk[room].list), quoted: Object.fromEntries(how(Object.values(l.talk[room].quoted)).map((x) => [x.id, x])) } } } : {}))
+}
+const unnamed = (l: Live, room: number, stays: (id: number) => boolean) => (l.mentions[room]?.length ? { mentions: { ...l.mentions, [room]: l.mentions[room].filter(stays) } } : {})
+/** Keeps count of the unread messages that mention this account: an edit can add one, or take one away. */
+function named(l: Live, m: Message): Partial<Live> {
+  const now = l.mentions[m.room] ?? []
+  const is = m.user !== l.me?.id && m.id > (l.read[m.room] ?? 0) && mentions(m.text, l.me?.username)
+  if (is === now.includes(m.id)) return {}
+  return { mentions: { ...l.mentions, [m.room]: is ? [...now, m.id] : now.filter((x) => x !== m.id) } }
+}
+function readTo(l: Live, room: number, id: number): Partial<Live> {
+  const read = Math.max(l.read[room] ?? 0, id)
+  return { read: { ...l.read, [room]: read }, ...unnamed(l, room, (x) => x > read) }
 }
 function settle(nonce: string | undefined, error: string | null) {
   const done = nonce && pending.get(nonce)
@@ -369,7 +392,10 @@ function settle(nonce: string | undefined, error: string | null) {
 async function catchUp(id: string) {
   try {
     const all = await ask<{ rooms: Room[]; share: Live['share'] }>(id, '/api/rooms')
-    setLive(id, { newest: Object.fromEntries(all.rooms.map((r) => [r.id, r.newest ?? 0])), read: Object.fromEntries(all.rooms.map((r) => [r.id, r.read ?? 0])), share: all.share })
+    setLive(id, (l) => ({
+      newest: Object.fromEntries(all.rooms.map((r) => [r.id, r.newest ?? 0])), read: Object.fromEntries(all.rooms.map((r) => [r.id, r.read ?? 0])), share: all.share,
+      mentions: Object.fromEntries(all.rooms.map((r) => [r.id, r.mentions ?? (l.mentions[r.id] ?? []).filter((x) => x > (r.read ?? 0))])),
+    }))
     for (const room of Object.keys(liveOf(state, id).talk)) void loadTalk(id, Number(room))
   } catch { /* the next connection asks again */ }
 }
@@ -483,10 +509,17 @@ export function markRead(server: string, room: number) {
   const l = liveOf(state, server)
   const newest = l.newest[room] ?? 0
   if (newest <= (l.read[room] ?? 0)) return
-  setLive(server, { read: { ...l.read, [room]: newest } })
+  setLive(server, readTo(l, room, newest))
   void tell(server, { type: 'read', room, id: newest })
 }
 export const isUnread = (l: Live, room: number) => (l.newest[room] ?? 0) > (l.read[room] ?? 0)
+/** How many unread messages mention this account, in one room or in all there are. */
+export const mentionsIn = (l: Live, room?: number) => l.rooms.filter((r) => room === undefined || r.id === room).reduce((n, r) => n + (l.mentions[r.id]?.length ?? 0), 0)
+/** Opens a room, at one of its messages. */
+export function openRoom(server: string, room: number, message?: number) {
+  const kind = liveOf(state, server).rooms.find((r) => r.id === room)?.kind
+  if (kind) open(server, kind === 'text' ? { at: 'text', room, message } : { at: 'voice', room, chat: true, message })
+}
 
 // ---- uploads -------------------------------------------------------------------------------------
 

@@ -97,6 +97,14 @@ fn notify(app: AppHandle, core: State<'_, Core>, title: String, text: String, se
     }
 }
 
+/// Someone was mentioned in a room while the window isn't in front.
+#[tauri::command]
+fn notify_room(app: AppHandle, core: State<'_, Core>, title: String, text: String, server: String, room: u64, message: u64) {
+    if core.has_server(&server) {
+        note::message(&app, &title, &text, &format!("fireshare://room/{server}/{room}/{message}"));
+    }
+}
+
 /// The push-to-talk key is only ever looked at during a call.
 #[tauri::command]
 fn in_voice(app: AppHandle, on: bool) {
@@ -171,6 +179,13 @@ fn download_show(app: AppHandle, core: State<'_, Core>, id: u64) -> Result<(), E
     app.opener().reveal_item_in_dir(core.saved(id)?).map_err(|_| Error::new("file", "That file isn't there any more."))
 }
 
+/// The server, room and message that a notification of the app's own opens.
+fn room_link(url: &str) -> Option<(&str, u64, u64)> {
+    let mut parts = url.strip_prefix("fireshare://room/")?.trim_end_matches('/').split('/');
+    let found = (parts.next()?, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+    parts.next().is_none().then_some(found)
+}
+
 /// An invite only fills in the screen that asks. Anything else that opens the app just opens
 /// it: a web page can send any link here.
 fn opened_with(app: &AppHandle, urls: impl IntoIterator<Item = String>) {
@@ -182,6 +197,9 @@ fn opened_with(app: &AppHandle, urls: impl IntoIterator<Item = String>) {
     }
     if let Some((server, user)) = urls.iter().find_map(|u| u.strip_prefix("fireshare://private/")?.trim_end_matches('/').split_once('/')) && let Ok(user) = user.parse::<u64>() {
         let _ = app.emit_to("main", "open_private", serde_json::json!({"server": server, "user": user}));
+    }
+    if let Some((server, room, message)) = urls.iter().find_map(|u| room_link(u)) {
+        let _ = app.emit_to("main", "open_room", serde_json::json!({"server": server, "room": room, "message": message}));
     }
     if let Some(url) = urls.into_iter().find(|u| address::invite(u).is_ok()) {
         *app.state::<Link>().0.lock().unwrap() = Some(url);
@@ -211,7 +229,7 @@ fn main() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--quiet"])))
         .register_asynchronous_uri_scheme_protocol("fsmedia", protocols::media)
         .register_uri_scheme_protocol("fsvoice", |_, request| protocols::voice(&request))
-        .invoke_handler(tauri::generate_handler![call, pick_files, paste_files, paste_picture, open_link, take_link, notify, in_voice, pop_out, stop_sharing, hide_bar, capture_pick, capture_open, capture_show, download_show])
+        .invoke_handler(tauri::generate_handler![call, pick_files, paste_files, paste_picture, open_link, take_link, notify, notify_room, in_voice, pop_out, stop_sharing, hide_bar, capture_pick, capture_open, capture_show, download_show])
         .setup(|app| {
             let handle = app.handle().clone();
             let emit = {
@@ -277,4 +295,18 @@ fn main() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::room_link;
+
+    #[test]
+    fn what_a_notification_of_a_room_opens() {
+        assert_eq!(room_link("fireshare://room/s1/4/120"), Some(("s1", 4, 120)));
+        assert_eq!(room_link("fireshare://room/s1/4/120/"), Some(("s1", 4, 120)));
+        for bad in ["fireshare://room/s1/4", "fireshare://room/s1/4/x", "fireshare://room/s1/4/1/2", "fireshare://private/s1/4"] {
+            assert_eq!(room_link(bad), None);
+        }
+    }
 }

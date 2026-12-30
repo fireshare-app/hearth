@@ -149,7 +149,7 @@ pub fn toast(app: &AppHandle, title: &str, text: &str) {
     say(app, &xml, None);
 }
 
-/// A private message, from Windows. `opens` is what the app is opened with, and one from the same
+/// A private message or a mention in a room, from Windows. `opens` is what the app is opened with, and one from the same
 /// conversation takes the place of the last.
 #[cfg(windows)]
 pub fn message(app: &AppHandle, title: &str, text: &str, opens: &str) {

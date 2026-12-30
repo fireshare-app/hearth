@@ -6,14 +6,14 @@ export type Me = {
   /** How they chose to be shown. An older server doesn't say. */
   status?: Status
   /** What the server can do that older ones can't. */
-  features?: ('chat_only' | 'known_files' | 'reactions' | 'pins' | 'private_uploads' | 'animated_pictures' | 'capture' | 'rooms' | 'voice' | 'private')[]
+  features?: ('chat_only' | 'known_files' | 'reactions' | 'pins' | 'mentions' | 'private_uploads' | 'animated_pictures' | 'capture' | 'rooms' | 'voice' | 'private')[]
   /** Whether it has a key for SteamGridDB. An older server doesn't say. */
   steamgriddb?: boolean
   permissions: string[]; may_invite_with: string[]; must_change_password: boolean
   restriction: { kind: string; expires_at?: string | null } | null
 }
 
-export type Room = { id: number; kind: 'text' | 'voice'; name: string; topic: string | null; position: number; people_limit: number | null; newest?: number; read?: number }
+export type Room = { id: number; kind: 'text' | 'voice'; name: string; topic: string | null; position: number; people_limit: number | null; newest?: number; read?: number; /** Unread messages that mention this account. An older server doesn't say. */ mentions?: number[] }
 export type Person = { id: number; username: string; name: string; avatar_url: string | null; role: string | null; online: boolean; away?: boolean }
 export type InVoice = { user: number; muted: boolean; sharing: boolean; watching: boolean; since: number }
 /** Whether something goes through the server or straight from app to app: only one of them, or

@@ -1,4 +1,4 @@
-import { type ButtonHTMLAttributes, type KeyboardEvent, useRef, useState } from 'react'
+import { type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode, useRef, useState } from 'react'
 import { RecordingDock } from './CapturePages'
 import { LINUX, MAC } from './bridge'
 import { openCapture, useCapture } from './capture'
@@ -6,7 +6,7 @@ import { EditProfile } from './EditProfile'
 import { useHasGames } from './Games'
 import { Icon } from './icons'
 import { InviteDialog } from './Invite'
-import { ask, can, go, has, isUnread, liveOf, open, openInbox, openPrefs, type Page, set, setLive, tell, useLive, useStore } from './store'
+import { ask, can, go, has, isUnread, liveOf, mentionsIn, open, openInbox, openPrefs, type Page, set, setLive, tell, useLive, useStore } from './store'
 import { usePersonMenu } from './PersonMenu'
 import { lastTalk, unreadOf, usePrivate, waitingPCs } from './private'
 import { DeleteRoom, useRoomTools } from './RoomTools'
@@ -38,9 +38,10 @@ export function Rail() {
       {servers.map((s) => {
         const l = live[s.id]
         const unread = !!l && l.rooms.some((r) => isUnread(l, r.id))
+        const named = l ? mentionsIn(l) : 0
         return (
-          <button key={s.id} type="button" title={s.name + (s.id === home ? ', your home server' : '') + (l?.unfit ? ', needs an update' : '')} aria-label={s.name + (s.id === home ? ', your home server' : '') + (unread ? ', unread messages' : '') + (l?.unfit ? ', needs an update' : '')} aria-current={s.id === now} onClick={() => open(s.id)} className={cx((!s.signed_in || l?.unfit) && 'out')}>
-            <ServerIcon name={s.name} picture={s.picture} />{s.id === home && <span className="home"><Icon name="home" size={14} /></span>}{unread && s.id !== now && <i />}
+          <button key={s.id} type="button" title={s.name + (s.id === home ? ', your home server' : '') + (l?.unfit ? ', needs an update' : '')} aria-label={s.name + (s.id === home ? ', your home server' : '') + (named ? `, mentions you ${named === 1 ? 'once' : `${named} times`}` : unread ? ', unread messages' : '') + (l?.unfit ? ', needs an update' : '')} aria-current={s.id === now} onClick={() => open(s.id)} className={cx((!s.signed_in || l?.unfit) && 'out')}>
+            <ServerIcon name={s.name} picture={s.picture} />{s.id === home && <span className="home"><Icon name="home" size={14} /></span>}{s.id !== now && (named ? <em>{named > 99 ? '99+' : named}</em> : unread && <i />)}
           </button>
         )
       })}
@@ -50,12 +51,20 @@ export function Rail() {
   )
 }
 
-function Item({ page, icon, name, badge, strong, count, ...rest }: { page: Page; icon: string; name: string; badge?: boolean; strong?: boolean; count?: string } & ButtonHTMLAttributes<HTMLButtonElement>) {
+/** What is unread in a room: how often it mentions one, or only that there is something. */
+function Unread({ server, room }: { server: string; room: number }) {
+  const live = useLive(server)
+  const named = mentionsIn(live, room)
+  if (named) return <em className="named" aria-label={`Mentions you ${named === 1 ? 'once' : `${named} times`}`}>{named > 99 ? '99+' : named}</em>
+  return isUnread(live, room) && <i className="dot" aria-label="Unread" />
+}
+
+function Item({ page, icon, name, badge, strong, count, ...rest }: { page: Page; icon: string; name: string; badge?: ReactNode; strong?: boolean; count?: string } & ButtonHTMLAttributes<HTMLButtonElement>) {
   const at = useStore((s) => s.page)
   const here = at.at === page.at && ('room' in page ? 'room' in at && at.room === page.room : true)
   return (
     <button type="button" className={cx('item', here && 'here', strong && 'strong')} aria-current={here || undefined} onClick={() => go(page)} {...rest}>
-      <Icon name={icon} size={18} /><span>{name}</span>{badge && <i className="dot" aria-label="Unread" />}{count && <small>{count}</small>}
+      <Icon name={icon} size={18} /><span>{name}</span>{badge}{count && <small>{count}</small>}
     </button>
   )
 }
@@ -94,7 +103,7 @@ function VoiceItem({ server, room, look, on }: { server: string; room: Room; loo
     <div data-room={room.id} className={look}>
       <div className="voice-room">
         <button type="button" {...on} className={cx('item', here && 'here')} aria-current={here || undefined} onClick={() => { go({ at: 'voice', room: room.id }); void join(server, room.id) }}>
-          <Icon name="speaker" size={18} /><span>{room.name}</span>{isUnread(live, room.id) && <i className="dot" aria-label="Unread" />}{people.length > 0 && <small>{people.length}/{room.people_limit}</small>}
+          <Icon name="speaker" size={18} /><span>{room.name}</span><Unread server={server} room={room.id} />{people.length > 0 && <small>{people.length}/{room.people_limit}</small>}
         </button>
         <IconButton icon="chat" size={17} label={`Open the chat of ${room.name}`} title="Open chat" onContextMenu={on.onContextMenu} onClick={() => go({ at: 'voice', room: room.id, chat: true })} />
       </div>
@@ -246,7 +255,7 @@ export function Sidebar({ server }: { server: Server }) {
         {live.status !== 'no_rooms' && (
           <>
             {(text.length > 0 || manages) && section('Rooms', 'text')}
-            <div className="rooms">{text.map((r, i) => <div key={r.id} data-room={r.id} className={look(r, i === text.length - 1)}><Item {...on(r)} page={{ at: 'text', room: r.id }} icon="hash" name={r.name} strong={isUnread(live, r.id)} badge={isUnread(live, r.id)} /></div>)}</div>
+            <div className="rooms">{text.map((r, i) => <div key={r.id} data-room={r.id} className={look(r, i === text.length - 1)}><Item {...on(r)} page={{ at: 'text', room: r.id }} icon="hash" name={r.name} strong={isUnread(live, r.id)} badge={<Unread server={server.id} room={r.id} />} /></div>)}</div>
             {(voice.length > 0 || (manages && has(me, 'voice'))) && section('Voice', 'voice')}
             <div className="rooms">{voice.map((r, i) => <VoiceItem key={r.id} server={server.id} room={r} look={look(r, i === voice.length - 1)} on={on(r)} />)}</div>
           </>

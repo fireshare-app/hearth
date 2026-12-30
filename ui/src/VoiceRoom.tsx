@@ -58,7 +58,7 @@ function SideChat({ server, room, name }: { server: string; room: number; name: 
     <aside className="side-chat" style={{ width }}>
       <Edge width={width} onWidth={setWidth} onDone={(chat_width) => void saveSettings({ chat_width })} />
       <header><h2>Room chat</h2><PinsButton server={server} room={room} name={name} onShow={show} /></header>
-      <MessageList server={server} room={room} small shown={shown} />
+      <MessageList server={server} room={room} small shown={shown} onShow={show} />
       <Composer server={server} room={room} name={name} />
     </aside>
   )

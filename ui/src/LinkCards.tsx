@@ -93,7 +93,7 @@ export function Said({ server, m, before }: { server: string; m: Message; before
   const own = here.map((p): Attached => ({ type: p.kind as Attached['type'], id: p.id })).filter((a, i, list) => a.id !== m.media?.id && list.findIndex((b) => b.id === a.id) === i)
   return (
     <>
-      {(words || before || (text && m.edited_at)) && <p className="text selectable">{before}<Words text={words} />{m.edited_at && <small> (edited)</small>}</p>}
+      {(words || before || (text && m.edited_at)) && <p className="text selectable">{before}<Words text={words} server={server} />{m.edited_at && <small> (edited)</small>}</p>}
       {m.media && <MediaCard server={server} media={m.media} by={m.username} />}
       {own.map((a) => <MediaCard key={a.id} server={server} media={a} by={m.username} />)}
       {found.map((f) => <Preview key={f.link} {...f} />)}

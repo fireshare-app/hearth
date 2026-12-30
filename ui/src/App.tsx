@@ -17,7 +17,7 @@ import { ProfilePage } from './Profile'
 import { SettingsPage } from './Settings'
 import { Rail, Sidebar } from './Sidebar'
 import { Stage } from './Stage'
-import { get, liveOf, openInbox, type Page, set, useLive, useStore } from './store'
+import { get, liveOf, openInbox, openRoom, type Page, set, useLive, useStore } from './store'
 import { TextRoom } from './TextRoom'
 import { cx, IconButton, Loading } from './ui'
 import { Unfit } from './Unfit'
@@ -86,11 +86,12 @@ export function App() {
     const off = listen('link', invited)
     const offPage = listen<CapPage>('capture_page', openCapture)
     const offInbox = listen<{ server: string; user: number }>('open_private', ({ server, user }) => { if (ready(server)) openInbox(server, user) })
+    const offRoom = listen<{ server: string; room: number; message: number }>('open_room', ({ server, room, message }) => openRoom(server, room, message))
     const key = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (get().server && !liveOf(get(), get().server).unfit) setFinding(true) }
     }
     window.addEventListener('keydown', key)
-    return () => { off(); offPage(); offInbox(); window.removeEventListener('keydown', key) }
+    return () => { off(); offPage(); offInbox(); offRoom(); window.removeEventListener('keydown', key) }
   }, [])
 
   const welcome = started && (adding || (!prefs && !inbox && (!server || (!server.signed_in && !capture))))

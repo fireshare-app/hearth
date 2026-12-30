@@ -69,6 +69,7 @@ There is no central Hearth account, and the app is free. Your friends join with 
 ### Text rooms
 
 - Replies, reactions, pinned messages and editing
+- @ mentions, with a notification when someone mentions you
 - Link previews, with videos from YouTube, Vimeo and others playing right in the chat
 - Drop in a clip or image from your PC, or pick one from the library, and it plays right in the chat
 - Files sent to a room can stay out of the website's library

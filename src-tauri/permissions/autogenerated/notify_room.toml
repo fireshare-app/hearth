@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-notify-room"
+description = "Enables the notify_room command without any pre-configured scope."
+commands.allow = ["notify_room"]
+
+[[permission]]
+identifier = "deny-notify-room"
+description = "Denies the notify_room command without any pre-configured scope."
+commands.deny = ["notify_room"]

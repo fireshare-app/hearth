@@ -12,6 +12,7 @@
     "allow-open-link",
     "allow-take-link",
     "allow-notify",
+    "allow-notify-room",
     "allow-in-voice",
     "allow-pop-out",
     "allow-capture-pick",
