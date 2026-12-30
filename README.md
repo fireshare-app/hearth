@@ -299,7 +299,7 @@ A direct connection spares the server's upload and uses the sharer's instead, bu
 - **Servers are treated as untrusted.** A server can't start a share, open your microphone or see your sign-in for another server.
 - **Checked downloads.** Every OBS and FFmpeg file is checked against a hash built into the app, and updates must be signed with the project's key.
 
-[BUILD-PLAN.md](BUILD-PLAN.md#security) describes the full security design. Please report vulnerabilities privately through [GitHub's vulnerability reporting](https://github.com/fireshare-app/fireshare/security/advisories/new), not in public issues.
+Please report vulnerabilities privately through [GitHub's vulnerability reporting](https://github.com/fireshare-app/fireshare/security/advisories/new), not in public issues.
 
 ## Development
 
@@ -309,7 +309,7 @@ Hearth has a Rust core and a React interface, in a [Tauri](https://tauri.app) wi
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
-[BUILDING.md](BUILDING.md#hearth-for-linux) has the steps for the Linux package.
+[BUILDING.md](BUILDING.md) covers the rest: the Linux package, running, testing and releasing it, and [what to test first](BUILDING.md#what-to-test-first).
 
 | Folder | What it is |
 | --- | --- |
@@ -321,12 +321,6 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 | `ui/voice` | The voice frame: LiveKit's client and the direct connections, kept apart from the interface |
 | `linux` | What goes into the Linux package |
 | `tools` | Scripts for releases, and for the list of OBS files the app downloads |
-
-| Document | Covers |
-| --- | --- |
-| [BUILDING.md](BUILDING.md) | Building, running, testing and releasing, and [what to test first](BUILDING.md#what-to-test-first) |
-| [BUILD-PLAN.md](BUILD-PLAN.md) | The app's design, and the reasons for it |
-| [CAPTURE-PLAN.md](CAPTURE-PLAN.md) | The same for game capture |
 
 Contributions are welcome. Please open an [issue](https://github.com/fireshare-app/fireshare-desktop/issues) and agree on the scope before you start on a feature.
 
