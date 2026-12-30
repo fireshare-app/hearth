@@ -1,5 +1,6 @@
 //! Setting OBS up, and one share, from OBS starting to it stopping. `record` is a recording.
 use crate::obs::{self, Data, Layout, Obs, c};
+use crate::picture::{HDR_LEAST, Pictures};
 use crate::sources;
 use fireshare_share::protocol::{Event, Request, Source, Start, Stopped, Stream, fit_shared, shared_bitrate, ANY_HEIGHT};
 use std::collections::HashMap;
@@ -179,8 +180,7 @@ fn share(root: &Path, start: &Start, commands: Receiver<Command>, say: &impl Fn(
     let obs = set_up(root, (width, height), fps, Some(&start.source), false, MODULES, say)?;
 
     let scene = Scene::new(obs, (width, height));
-    let picture = sources::picture(obs, start).ok_or_else(|| failed("OBS can't capture that."))?;
-    scene.add(picture, true);
+    let mut colours = Colours::new(&scene, start).ok_or_else(|| failed("OBS can't capture that."))?;
     let mut sounds = Sounds::new(&scene, start);
     sounds.look();
 
@@ -191,7 +191,7 @@ fn share(root: &Path, start: &Start, commands: Receiver<Command>, say: &impl Fn(
         match Sending::new(obs, start, id, kbps, fps) {
             Ok(sending) => {
                 let live = Event::Live { width, height, fps, encoder: (*name).into() };
-                match sending.run(start, &commands, &mut sounds, say, live) {
+                match sending.run(start, &commands, &mut sounds, &mut colours, say, live) {
                     // The encoder didn't work: a card can list one it can't run now.
                     Err(Failure(Stopped::Failed, text)) => {
                         say(&Event::Log { text: format!("{name}: {text}") });
@@ -232,6 +232,147 @@ impl Scene {
             }
             (self.obs.obs_source_release)(source);
             item
+        }
+    }
+}
+
+/// Something in the scene, once in normal colours and, on a screen in HDR, once more with all
+/// of its own turned into normal ones. The first is exact for a game that isn't HDR, and cuts
+/// off all that is brighter than its white for one that is. Which it is only shows in its picture.
+pub struct Faces {
+    pub source: P,
+    item: P,
+    pub bright: Option<(P, P)>,
+}
+
+impl Faces {
+    /// `make` makes one, with all of its brightness when asked to.
+    pub fn new(scene: &Scene, twice: bool, make: impl Fn(bool) -> Option<P>) -> Option<Faces> {
+        let first = make(false)?;
+        let item = scene.add(first, true);
+        let bright = twice.then(|| make(true)).flatten().map(|p| {
+            let item = scene.add(p, true);
+            unsafe { (scene.obs.obs_sceneitem_set_visible)(item, false) };
+            (p, item)
+        });
+        Some(Faces { source: first, item, bright })
+    }
+
+    pub fn show(&self, obs: &Obs, on: bool, is_hdr: bool) {
+        let bright = self.bright.filter(|_| is_hdr);
+        unsafe {
+            if let Some((_, item)) = self.bright {
+                (obs.obs_sceneitem_set_visible)(item, on && bright.is_some());
+            }
+            (obs.obs_sceneitem_set_visible)(self.item, on && bright.is_none());
+        }
+    }
+}
+
+/// How bright a white OBS makes room for when it turns HDR into normal colours. Games draw paper
+/// at about this. More comes out dark, as OBS leaves much of the rest for the sun.
+pub fn for_games(obs: &Obs) {
+    unsafe { (obs.obs_set_video_levels)(200.0, HDR_PEAK) };
+}
+
+/// A shared picture in the colours it has here. On a screen in HDR most of what is shown isn't,
+/// and turning it into normal colours all the same would make its white grey. So that is only
+/// done while there is something in it that needs it: a game in HDR, say.
+struct Colours {
+    obs: &'static Obs,
+    size: (u32, u32),
+    faces: Faces,
+    white: f32,
+    is_hdr: bool,
+    /// The program that filled a shared screen when there last was any: a game.
+    by: Option<u32>,
+    looked: Instant,
+    glance: Option<Pictures>,
+    begun: Instant,
+    /// When there was last any, or when it was last looked for.
+    seen: Instant,
+    /// Since when the normal one is being captured again, to be there when it is shown.
+    ready: Option<Instant>,
+}
+
+/// What draws in HDR comes out far too bright in normal colours, also where it's dark. So a
+/// game's darker moments don't end it, but another program in front of it on that screen does.
+fn may_end(game: Option<u32>, front: Option<u32>, runs: impl Fn(u32) -> bool) -> bool {
+    game.is_none_or(|game| !runs(game) || front.is_some_and(|pid| pid != game))
+}
+
+/// So long without any while it may end, and it's over.
+const HDR_OVER: Duration = Duration::from_secs(20);
+
+impl Colours {
+    fn new(scene: &Scene, start: &Start) -> Option<Colours> {
+        let obs = scene.obs;
+        let on_hdr = sources::is_hdr(&start.source);
+        let white = sources::white(&start.source).unwrap_or(HDR_WHITE);
+        if on_hdr {
+            for_games(obs);
+        }
+        let faces = Faces::new(scene, on_hdr, |bright| sources::picture(obs, start, !bright))?;
+        let mut it = Colours { obs, size: scene.size, faces, white, is_hdr: false, by: None, looked: Instant::now(), glance: None, begun: Instant::now(), seen: Instant::now(), ready: None };
+        it.glance = it.look_closer();
+        Some(it)
+    }
+
+    fn look_closer(&self) -> Option<Pictures> {
+        self.faces.bright.map(|(source, _)| Pictures::glance(self.obs, self.size, source))
+    }
+
+    fn look(&mut self, start: &Start) {
+        if self.faces.bright.is_none() || self.looked.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        self.looked = Instant::now();
+        let screen = matches!(start.source, Source::Screen { .. });
+        let front = if screen { sources::front_on(&start.source) } else { None };
+        // A film in a corner of a screen is no reason to make everything around it darker.
+        let game = front.filter(|pid| sources::fills_screen(*pid));
+        let least = if screen && game.is_none() { 0.02 } else { HDR_LEAST };
+        let looked: Vec<bool> = self.glance.iter().flat_map(|g| g.taken.try_iter()).map(|p| p.beyond(self.white) > least).collect();
+        if looked.contains(&true) {
+            self.seen = Instant::now();
+            self.by = game.or(self.by);
+            self.unready();
+            if !std::mem::replace(&mut self.is_hdr, true) {
+                self.faces.show(self.obs, true, true);
+            }
+            // A window that has shown some draws in HDR, and stays that way.
+            if !screen {
+                self.glance = None;
+            }
+        } else if self.is_hdr {
+            if !(screen && may_end(self.by, front, sources::runs)) {
+                self.seen = Instant::now();
+                self.unready();
+            } else if self.seen.elapsed() >= HDR_OVER {
+                let since = *self.ready.get_or_insert_with(|| {
+                    unsafe { (self.obs.obs_source_inc_showing)(self.faces.source) };
+                    Instant::now()
+                });
+                if since.elapsed() >= Duration::from_secs(1) {
+                    self.is_hdr = false;
+                    self.faces.show(self.obs, true, false);
+                    self.unready();
+                    self.seen = Instant::now();
+                }
+            }
+        } else if self.glance.is_none() {
+            // Being captured twice costs a game some speed, so it's only a moment now and then.
+            if self.seen.elapsed() >= Duration::from_secs(5) {
+                self.glance = self.look_closer();
+            }
+        } else if !looked.is_empty() && self.begun.elapsed() >= Duration::from_secs(20) {
+            (self.glance, self.seen) = (None, Instant::now());
+        }
+    }
+
+    fn unready(&mut self) {
+        if self.ready.take().is_some() {
+            unsafe { (self.obs.obs_source_dec_showing)(self.faces.source) };
         }
     }
 }
@@ -308,7 +449,7 @@ impl Sending {
         }
     }
 
-    fn run(&self, start: &Start, commands: &Receiver<Command>, sounds: &mut Sounds, say: &impl Fn(&Event), live: Event) -> Result<Stopped, Failure> {
+    fn run(&self, start: &Start, commands: &Receiver<Command>, sounds: &mut Sounds, colours: &mut Colours, say: &impl Fn(&Event), live: Event) -> Result<Stopped, Failure> {
         let obs = self.obs;
         if !unsafe { (obs.obs_output_start)(self.output) } {
             let why = obs::text(unsafe { (obs.obs_output_get_last_error)(self.output) });
@@ -324,6 +465,7 @@ impl Sending {
                 self.stop();
                 return Ok(Stopped::SourceClosed);
             }
+            colours.look(start);
             match commands.recv_timeout(Duration::from_millis(50)) {
                 Ok(Command::Stop) | Err(RecvTimeoutError::Disconnected) => {
                     self.stop();
@@ -398,5 +540,23 @@ impl Drop for Sending {
             (self.obs.obs_encoder_release)(self.video);
             (self.obs.obs_encoder_release)(self.audio);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn when_hdr_may_end() {
+        let runs = |pid| pid != 9;
+        // A game has a dark scene, also while someone types on another screen.
+        assert!(!may_end(Some(5), Some(5), runs));
+        assert!(!may_end(Some(5), None, runs));
+        // Something else came in front of it, or it was closed.
+        assert!(may_end(Some(5), Some(6), runs));
+        assert!(may_end(Some(9), None, runs));
+        // It was a film in a window.
+        assert!(may_end(None, Some(5), runs));
     }
 }

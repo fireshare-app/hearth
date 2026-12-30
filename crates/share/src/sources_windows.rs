@@ -225,10 +225,7 @@ pub fn adapter(_source: &Source) -> u32 {
 /// brightness" of its HDR settings. With it, what isn't HDR looks to others as it does here.
 pub fn white(source: &Source) -> Option<f32> {
     unsafe {
-        let monitor = match source {
-            Source::Window { handle } => MonitorFromWindow(hwnd(*handle), MONITOR_DEFAULTTONEAREST),
-            Source::Screen { id } => MonitorFromRect(&screens().into_iter().find(|(s, _)| s.id == *id)?.1, MONITOR_DEFAULTTONEAREST),
-        };
+        let monitor = monitor(source)?;
         let mut info = MONITORINFOEXW::default();
         info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
         if !GetMonitorInfoW(monitor, (&raw mut info).cast()).as_bool() {
@@ -267,17 +264,20 @@ pub fn white(source: &Source) -> Option<f32> {
     }
 }
 
+fn monitor(source: &Source) -> Option<HMONITOR> {
+    unsafe {
+        Some(match source {
+            Source::Window { handle } => MonitorFromWindow(hwnd(*handle), MONITOR_DEFAULTTONEAREST),
+            Source::Screen { id } => MonitorFromRect(&screens().into_iter().find(|(s, _)| s.id == *id)?.1, MONITOR_DEFAULTTONEAREST),
+        })
+    }
+}
+
 /// Whether the screen this is on is in HDR now. Asked of the graphics driver, as OBS does:
 /// Windows also calls a screen with many colours an advanced one.
 pub fn is_hdr(source: &Source) -> bool {
+    let Some(monitor) = monitor(source) else { return false };
     unsafe {
-        let monitor = match source {
-            Source::Window { handle } => MonitorFromWindow(hwnd(*handle), MONITOR_DEFAULTTONEAREST),
-            Source::Screen { id } => match screens().into_iter().find(|(s, _)| s.id == *id) {
-                Some((_, rect)) => MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST),
-                None => return false,
-            },
-        };
         let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else { return false };
         (0..).map_while(|i| factory.EnumAdapters1(i).ok()).flat_map(|card| (0..).map_while(move |i| card.EnumOutputs(i).ok()))
             .filter_map(|o| o.cast::<IDXGIOutput6>().ok()?.GetDesc1().ok())
@@ -293,8 +293,8 @@ pub fn still_there(source: &Source) -> bool {
     }
 }
 
-pub fn picture(obs: &Obs, start: &Start) -> Option<*mut c_void> {
-    show(obs, &start.source, start.cursor, PRIORITY_TITLE, WGC, false)
+pub fn picture(obs: &Obs, start: &Start, force_sdr: bool) -> Option<*mut c_void> {
+    show(obs, &start.source, start.cursor, PRIORITY_TITLE, WGC, force_sdr)
 }
 
 /// What a recording sees. A game's window is found again by its program: many make a new one
@@ -446,6 +446,12 @@ pub fn hurry() {
 /// Whether what someone types now goes to this program.
 pub fn in_front(pid: u32) -> bool {
     pid_of(unsafe { GetForegroundWindow() }) == pid
+}
+
+/// The program someone uses now, if that is on the same screen as this.
+pub fn front_on(source: &Source) -> Option<u32> {
+    let front = unsafe { GetForegroundWindow() };
+    (!front.is_invalid() && monitor(source) == Some(unsafe { MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST) })).then(|| pid_of(front))
 }
 
 /// Whether Windows says a game has a screen to itself.
