@@ -3,7 +3,7 @@ import { type FormEvent, useState } from 'react'
 import { call, failure, host } from './bridge'
 import { Icon } from './icons'
 import logo from './logo.png'
-import { joined, open, set, useStore } from './store'
+import { joined, open, openPrefs, set, useStore } from './store'
 import type { Server } from './types'
 import { Button, Check, ServerIcon, Tabs, TextField } from './ui'
 
@@ -29,6 +29,7 @@ export function Welcome({ text: first, again }: { text: string; again?: Server }
   const [found, setFound] = useState<Found | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [old, setOld] = useState(false)
   const any = useStore((s) => s.servers.some((x) => x.signed_in))
 
   if (again) {
@@ -40,16 +41,19 @@ export function Welcome({ text: first, again }: { text: string; again?: Server }
     e?.preventDefault()
     setBusy(true)
     setError(null)
+    setOld(false)
     try {
       const f = await call<Found>('look', { text: text.trim() })
       if (f.known && f.kind === 'server') return open(f.known)
       setFound(f)
     } catch (e) {
       setError(failure(e).text)
+      setOld(failure(e).code === 'old_app')
     } finally {
       setBusy(false)
     }
   }
+  const newer = old && <Button onClick={() => openPrefs('updates')}>Go to updates</Button>
   if (opened) {
     return (
       <main className="page middle">
@@ -60,8 +64,9 @@ export function Welcome({ text: first, again }: { text: string; again?: Server }
             : 'Continue only if you know who sent you this invite.'}</p>
           {error && <p className="error" role="alert">{error}</p>}
           {mine ? <Button look="main" onClick={() => open(mine.id)}>Open {mine.name}</Button> : <Button look="main" busy={busy} onClick={() => void look()}>{error ? 'Try again' : 'Continue'}</Button>}
+          {newer}
           {mine && <Button busy={busy} onClick={() => void look()}>Make a new account</Button>}
-          <Button look="quiet" onClick={() => { setOpened(null); setText(''); setError(null) }}>Use another invite or address</Button>
+          <Button look="quiet" onClick={() => { setOpened(null); setText(''); setError(null); setOld(false) }}>Use another invite or address</Button>
           {any && !mine && <Button look="quiet" onClick={() => set({ adding: null })}>Back</Button>}
         </div>
       </main>
@@ -74,8 +79,9 @@ export function Welcome({ text: first, again }: { text: string; again?: Server }
         <h1>Connect to a server</h1>
         <p className="lead">Paste the invite a friend sent you, or type your own server's address.</p>
         <TextField label="Invite link or server address" autoFocus value={text} error={error} spellCheck={false} autoComplete="off" placeholder="clips.example.com"
-          onChange={(e) => { setText(e.target.value); setError(null) }} />
+          onChange={(e) => { setText(e.target.value); setError(null); setOld(false) }} />
         <Button look="main" type="submit" busy={busy} disabled={!text.trim()}>Continue</Button>
+        {newer}
         <p className="hint">No server yet? <button type="button" className="as-link" onClick={() => host.openLink('https://github.com/fireshare-app/fireshare')}>See how to set one up</button></p>
         {any && <Button look="quiet" onClick={() => set({ adding: null })}>Back</Button>}
       </form>

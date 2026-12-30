@@ -17,9 +17,10 @@ import { ProfilePage } from './Profile'
 import { SettingsPage } from './Settings'
 import { Rail, Sidebar } from './Sidebar'
 import { Stage } from './Stage'
-import { get, openInbox, type Page, set, useLive, useStore } from './store'
+import { get, liveOf, openInbox, type Page, set, useLive, useStore } from './store'
 import { TextRoom } from './TextRoom'
 import { cx, IconButton, Loading } from './ui'
+import { Unfit } from './Unfit'
 import { UploadPage } from './Upload'
 import { VoiceRoom } from './VoiceRoom'
 import { Viewer } from './Viewer'
@@ -68,6 +69,7 @@ function Home({ server }: { server: string }) {
 export function App() {
   const started = useStore((s) => s.started)
   const server = useStore((s) => s.servers.find((x) => x.id === s.server))
+  const unfit = !!useLive(server?.id ?? null).unfit
   const page = useStore((s) => s.page)
   const adding = useStore((s) => s.adding)
   const capture = useStore((s) => s.capture)
@@ -85,7 +87,7 @@ export function App() {
     const offPage = listen<CapPage>('capture_page', openCapture)
     const offInbox = listen<{ server: string; user: number }>('open_private', ({ server, user }) => { if (ready(server)) openInbox(server, user) })
     const key = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (get().server) setFinding(true) }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (get().server && !liveOf(get(), get().server).unfit) setFinding(true) }
     }
     window.addEventListener('keydown', key)
     return () => { off(); offPage(); offInbox(); window.removeEventListener('keydown', key) }
@@ -94,7 +96,7 @@ export function App() {
   const welcome = started && (adding || (!prefs && !inbox && (!server || (!server.signed_in && !capture))))
   return (
     <>
-      <TitleBar find={server?.signed_in && !welcome ? () => setFinding(true) : undefined} opening={opening} />
+      <TitleBar find={server?.signed_in && !welcome && !unfit ? () => setFinding(true) : undefined} opening={opening} />
       <div className="body">
         {started && <Rail />}
         {!started ? <main className="page">{!opening && <Loading />}</main>
@@ -102,6 +104,7 @@ export function App() {
             : prefs ? <><PrefsSidebar tab={prefs} /><PrefsScreen key={prefs} tab={prefs} /></>
               : inbox ? <Inbox server={inbox.server} user={inbox.user} />
               : capture ? <>{capture !== 'edit' && <CaptureSidebar page={capture} />}<CaptureScreen page={capture} /></>
+                : unfit ? <Unfit key={server!.id} server={server!} />
                 : <><Sidebar server={server!} /><Screen server={server!.id} page={page} /></>}
       </div>
       {opening && <Opening ready={started} onDone={() => setOpening(false)} />}
@@ -109,7 +112,7 @@ export function App() {
       <Viewer />
       <DropHint />
       <div className="corner"><Downloads /><UpdateNote /></div>
-      {finding && server && <QuickFind server={server.id} onClose={() => setFinding(false)} />}
+      {finding && server && !unfit && <QuickFind server={server.id} onClose={() => setFinding(false)} />}
       <div className="notes" role="status" aria-live="polite">{said && <div key={said.key} className={cx('note', said.bad && 'bad')}><Icon name={said.bad ? 'warn' : 'check'} size={17} />{said.text}</div>}</div>
     </>
   )

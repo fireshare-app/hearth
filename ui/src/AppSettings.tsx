@@ -34,7 +34,7 @@ export function PrefsSidebar({ tab }: { tab: PrefsTab }) {
   )
 }
 
-function Docks({ live }: { live: boolean }) {
+export function Docks({ live }: { live: boolean }) {
   const recording = useCapture((c) => !!c.now?.live)
   return live || recording ? <footer><RecordingDock /><VoiceDock /></footer> : null
 }

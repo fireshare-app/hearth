@@ -364,7 +364,7 @@ impl Capture {
 
     fn unsent(&self, id: u64, why: &Error) {
         // Nothing helps these but someone changing something.
-        let refused = !matches!(why.code, "offline" | "wait" | "signed_out" | "server" | "game" | "private" | "file" | "changed" | "gone");
+        let refused = !matches!(why.code, "offline" | "wait" | "signed_out" | "old_app" | "old_server" | "server" | "game" | "private" | "file" | "changed" | "gone");
         let _ = self.library.lock().unwrap().change(id, |i| if let Some(s) = &mut i.send {
             (s.why, s.code, s.refused) = (Some(why.text.clone()), Some(why.code.to_string()), refused);
         });

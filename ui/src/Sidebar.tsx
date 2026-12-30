@@ -39,7 +39,7 @@ export function Rail() {
         const l = live[s.id]
         const unread = !!l && l.rooms.some((r) => isUnread(l, r.id))
         return (
-          <button key={s.id} type="button" title={s.name + (s.id === home ? ', your home server' : '')} aria-label={s.name + (s.id === home ? ', your home server' : '') + (unread ? ', unread messages' : '')} aria-current={s.id === now} onClick={() => open(s.id)} className={cx(!s.signed_in && 'out')}>
+          <button key={s.id} type="button" title={s.name + (s.id === home ? ', your home server' : '') + (l?.unfit ? ', needs an update' : '')} aria-label={s.name + (s.id === home ? ', your home server' : '') + (unread ? ', unread messages' : '') + (l?.unfit ? ', needs an update' : '')} aria-current={s.id === now} onClick={() => open(s.id)} className={cx((!s.signed_in || l?.unfit) && 'out')}>
             <ServerIcon name={s.name} picture={s.picture} />{s.id === home && <span className="home"><Icon name="home" size={14} /></span>}{unread && s.id !== now && <i />}
           </button>
         )

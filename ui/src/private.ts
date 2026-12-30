@@ -148,7 +148,7 @@ export function startPrivate() {
     if (is === 'pcs') { if (!users?.includes(get().inbox?.user ?? -1) && !users?.includes(state.posts[server]?.me ?? -1)) return void look(server); return changed(server) }
     changed(server, user)
   })
-  listen<{ server: string }>('signed_out', ({ server }) => {
+  for (const over of ['signed_out', 'unfit']) listen<{ server: string }>(over, ({ server }) => {
     const { [server]: _, ...posts } = state.posts
     set({ posts })
   })

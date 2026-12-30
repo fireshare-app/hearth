@@ -483,6 +483,7 @@ const ENDED: Record<Ended, string> = {
 export function begin() {
   listen<News>('rooms', roomsNews)
   listen<{ server: string }>('signed_out', ({ server }) => { if (server === v.server && onlyDirect) off() })
+  listen<{ server: string }>('unfit', ({ server }) => { if (server === v.server) off() })
   listen<ShareNews>('share', shareNews)
   startPageShare()
   listen<Sent>('upload', uploadNews)

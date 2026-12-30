@@ -96,6 +96,18 @@ Once, by the owner:
 3. Add the key and its password to the repository's secrets, as `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
 4. Make the repository public.
 
+### Working with other versions of Fireshare
+
+People update Hearth and their servers at different times, so the two say what they're good for (`agree` in
+`crates/core/src/api.rs`, `API_VERSION` and `API_OLDEST` in Fireshare's `api/desktop.py`):
+
+- **Something new on the server** gets a name in its `features`, and the app leaves out what isn't there. No number changes.
+  Add it to `NEWER` in `ui/src/Settings.tsx` too, so administrators hear that updating Fireshare would bring it.
+- **Something the app relies on that changes or goes** raises `API_VERSION`, and `API` here. Raise `API_OLDEST`, or `OLDEST`
+  here, only once older ones can't be made to work: from then on people are told to update, and can't use that server until they do.
+
+Release the server first, and give people time to update before raising either of the oldest.
+
 For each release:
 
 1. Raise `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock` has it too, and get both on `main`.

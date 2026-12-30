@@ -21,6 +21,8 @@ export type Talk = { list: Message[]; quoted: Record<number, Message>; more: boo
 export type Live = {
   status: 'connecting' | 'online' | 'offline' | 'no_rooms'
   me: Me | null
+  /** Why this version of the app and the server's can't work together. */
+  unfit: Failure | null
   rooms: Room[]
   people: Person[]
   voice: Record<number, InVoice[]>
@@ -127,7 +129,7 @@ export function useStore<T>(pick: (s: State) => T): T {
 }
 
 const NOTHING: Live = {
-  status: 'connecting', me: null, rooms: [], people: [], voice: {}, newest: {}, read: {}, talk: {}, typing: {}, pins: {},
+  status: 'connecting', me: null, unfit: null, rooms: [], people: [], voice: {}, newest: {}, read: {}, talk: {}, typing: {}, pins: {},
   share: { height: 1080, fps: 60, mbps: 8 },
   // A server from before there was a choice says nothing of it.
   routes: { share: 'server', voice: 'server' }, stun: [],
@@ -187,6 +189,10 @@ export async function start() {
     set({ servers: state.servers.map((x) => (x.id === server ? { ...x, signed_in: false } : x)) })
     if (s) note(`You were signed out of ${s.name}.`, true)
   })
+  listen<{ server: string; error: Failure }>('unfit', ({ server, error }) => {
+    setLive(server, { ...NOTHING, unfit: error })
+    lookAgain(server)
+  })
   listen<{ id: number; is: string; sent?: number; error?: Failure }>('upload', uploadNews)
   const [servers, settings] = await Promise.all([call<Server[]>('servers'), call<Settings>('settings')])
   set({ started: true, servers, settings, server: firstOf(servers, settings) })
@@ -196,24 +202,45 @@ export async function start() {
 /** What the app opens with: the home server, or the first on the list. Never game capture. */
 export const firstOf = (servers: Server[], settings: Settings) => (servers.find((s) => s.id === settings.home_server) ?? servers[0])?.id ?? null
 
-/** Takes up the name and picture the server goes by now, which its administrator can change. */
-export async function refresh(id: string) {
-  const now = await call<Server>('server_refresh', { server: id }).catch(() => null)
-  if (now) set({ servers: state.servers.map((s) => (s.id === id ? { ...s, name: now.name, picture: now.picture } : s)) })
+/** Takes up the name and picture the server goes by now, which its administrator can change.
+ *  Also whether its version still works with this app: when it doesn't, 'unfit' says so. */
+export async function refresh(id: string): Promise<'fits' | 'unfit' | 'unknown'> {
+  try {
+    const now = await call<Server>('server_refresh', { server: id })
+    set({ servers: state.servers.map((s) => (s.id === id ? { ...s, name: now.name, picture: now.picture } : s)) })
+    return 'fits'
+  } catch (e) { return isUnfit(failure(e)) ? 'unfit' : 'unknown' }
+}
+const isUnfit = (f: Failure) => f.code === 'old_app' || f.code === 'old_server'
+
+const looks = new Map<string, ReturnType<typeof setTimeout>>()
+/** Goes on asking a server that didn't fit, until it was updated. */
+function lookAgain(id: string) {
+  clearTimeout(looks.get(id))
+  looks.set(id, setTimeout(() => void retry(id), 60000))
+}
+export async function retry(id: string) {
+  if (!state.servers.some((s) => s.id === id && s.signed_in) || !liveOf(state, id).unfit) return
+  const now = await refresh(id)
+  if (now === 'unknown') return lookAgain(id)
+  if (now === 'unfit') return // It was said again, and is looked at again.
+  clearTimeout(looks.get(id))
+  await connect(id)
 }
 
 export async function connect(id: string) {
   setLive(id, { ...NOTHING })
+  const fits = refresh(id)
   try {
     const me = await ask<Me>(id, '/api/app/me')
+    if (await fits === 'unfit') return
     // A server whose owner hasn't turned rooms on. The connection goes on trying, and gets
     // through once they are.
     setLive(id, has(me, 'rooms') ? { me } : { me, status: 'no_rooms' })
-    void refresh(id)
     await call('rooms_open', { server: id })
   } catch (e) {
     const f = failure(e)
-    if (f.code === 'signed_out') return
+    if (f.code === 'signed_out' || isUnfit(f) || await fits === 'unfit') return
     setLive(id, { status: 'offline' })
     // The rooms connection tries again by itself, once there has been one.
     setTimeout(() => { if (state.servers.some((s) => s.id === id && s.signed_in) && !liveOf(state, id).me) void connect(id) }, 15000)
