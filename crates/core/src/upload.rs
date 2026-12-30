@@ -25,7 +25,7 @@ const TRIES: u32 = 6;
 pub const VIDEOS: [&str; 4] = ["mp4", "m4v", "mov", "webm"];
 pub const IMAGES: [&str; 6] = ["jpg", "jpeg", "png", "webp", "gif", "avif"];
 
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Video,

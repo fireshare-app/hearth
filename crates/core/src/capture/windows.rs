@@ -11,10 +11,10 @@ mod real {
     use ::windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyW, RegGetValueW, RegOpenKeyW};
     use ::windows::Win32::System::SystemInformation::GetLocalTime;
     use ::windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
-    use ::windows::Win32::UI::Shell::{FILEOPERATION_FLAGS, FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOLDERID_Videos, KF_FLAG_DEFAULT, SHFILEOPSTRUCTW, SHFileOperationW, SHGetKnownFolderPath};
+    use ::windows::Win32::UI::Shell::{FILEOPERATION_FLAGS, FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOLDERID_Downloads, FOLDERID_Videos, KF_FLAG_DEFAULT, SHFILEOPSTRUCTW, SHFileOperationW, SHGetKnownFolderPath};
     use ::windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetClientRect, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindowVisible};
     use std::os::windows::ffi::OsStrExt;
-    use ::windows::core::{BOOL, HSTRING, PCWSTR, PWSTR};
+    use ::windows::core::{BOOL, GUID, HSTRING, PCWSTR, PWSTR};
 
     /// How much is free for this account, and how large the drive is. The folder may not be there yet.
     pub fn drive(folder: &Path) -> Option<(u64, u64)> {
@@ -24,13 +24,21 @@ mod real {
         Some((free, total))
     }
 
-    pub fn videos() -> PathBuf {
-        let known = unsafe { SHGetKnownFolderPath(&FOLDERID_Videos, KF_FLAG_DEFAULT, None) }.ok().and_then(|p| unsafe {
+    fn folder_of(folder: &GUID, name: &str) -> PathBuf {
+        let known = unsafe { SHGetKnownFolderPath(folder, KF_FLAG_DEFAULT, None) }.ok().and_then(|p| unsafe {
             let text = p.to_string().ok();
             ::windows::Win32::System::Com::CoTaskMemFree(Some(p.0.cast()));
             text
         });
-        known.map(PathBuf::from).or_else(|| std::env::var_os("USERPROFILE").map(|h| Path::new(&h).join("Videos"))).unwrap_or_else(|| "C:\\Videos".into())
+        known.map(PathBuf::from).or_else(|| std::env::var_os("USERPROFILE").map(|h| Path::new(&h).join(name))).unwrap_or_else(|| Path::new("C:\\").join(name))
+    }
+
+    pub fn videos() -> PathBuf {
+        folder_of(&FOLDERID_Videos, "Videos")
+    }
+
+    pub fn downloads() -> PathBuf {
+        folder_of(&FOLDERID_Downloads, "Downloads")
     }
 
     /// "2026-12-28 20-02-14"
@@ -190,6 +198,9 @@ mod real {
     }
     pub fn videos() -> PathBuf {
         std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join("Movies")
+    }
+    pub fn downloads() -> PathBuf {
+        std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join("Downloads")
     }
     pub fn time() -> String {
         super::super::library::now().to_string()

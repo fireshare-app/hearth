@@ -153,6 +153,12 @@ fn capture_show(app: AppHandle, core: State<'_, Core>, id: u64) -> Result<(), Er
     app.opener().reveal_item_in_dir(core.capture.path(id)?).map_err(|_| Error::new("file", "That file isn't there any more."))
 }
 
+/// Something that was downloaded, in its folder.
+#[tauri::command]
+fn download_show(app: AppHandle, core: State<'_, Core>, id: u64) -> Result<(), Error> {
+    app.opener().reveal_item_in_dir(core.saved(id)?).map_err(|_| Error::new("file", "That file isn't there any more."))
+}
+
 /// An invite only fills in the screen that asks. Anything else that opens the app just opens
 /// it: a web page can send any link here.
 fn opened_with(app: &AppHandle, urls: impl IntoIterator<Item = String>) {
@@ -190,7 +196,7 @@ fn main() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--quiet"])))
         .register_asynchronous_uri_scheme_protocol("fsmedia", protocols::media)
         .register_uri_scheme_protocol("fsvoice", |_, request| protocols::voice(&request))
-        .invoke_handler(tauri::generate_handler![call, pick_files, paste_files, paste_picture, open_link, take_link, in_voice, pop_out, stop_sharing, hide_bar, capture_pick, capture_open, capture_show])
+        .invoke_handler(tauri::generate_handler![call, pick_files, paste_files, paste_picture, open_link, take_link, in_voice, pop_out, stop_sharing, hide_bar, capture_pick, capture_open, capture_show, download_show])
         .setup(|app| {
             let handle = app.handle().clone();
             let emit = {

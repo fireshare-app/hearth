@@ -16,6 +16,7 @@
     "allow-capture-pick",
     "allow-capture-open",
     "allow-capture-show",
+    "allow-download-show",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "core:window:allow-minimize",

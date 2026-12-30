@@ -3,6 +3,7 @@ import { PrefsScreen, PrefsSidebar, UpdateNote } from './AppSettings'
 import { host, listen } from './bridge'
 import { CaptureScreen, CaptureSidebar } from './CapturePages'
 import { type CapPage, openCapture } from './capture'
+import { Downloads } from './Downloads'
 import { DropHint } from './Drop'
 import { QuickFind } from './Find'
 import { GamePage, Games } from './Games'
@@ -102,7 +103,7 @@ export function App() {
       <Stage />
       <Viewer />
       <DropHint />
-      <UpdateNote />
+      <div className="corner"><Downloads /><UpdateNote /></div>
       {finding && server && <QuickFind server={server.id} onClose={() => setFinding(false)} />}
       <div className="notes" role="status" aria-live="polite">{said && <div key={said.key} className={cx('note', said.bad && 'bad')}><Icon name={said.bad ? 'warn' : 'check'} size={17} />{said.text}</div>}</div>
     </>

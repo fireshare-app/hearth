@@ -192,7 +192,12 @@ kbd { font: 600 11px 'Cascadia Mono', Consolas, monospace; }
 .rail .cog button { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 12px; color: var(--dim); }
 .rail .cog i { right: 5px; top: 5px; bottom: auto; }
 .rail .cog button:hover, .rail .cog [aria-current=true] { background: var(--panel); color: #fff; }
-.update-note { position: fixed; z-index: 4; right: 18px; bottom: 72px; display: flex; gap: 13px; width: 330px; padding: 15px 16px 13px; border: 1px solid #2d5b8c; border-radius: 13px; background: var(--over); box-shadow: 0 10px 36px rgba(0, 0, 0, .5); }
+.corner { position: fixed; z-index: 4; right: 18px; bottom: 72px; display: flex; flex-direction: column; gap: 10px; width: 350px; } .corner:empty { display: none; }
+.downloads { display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow-y: auto; }
+.download { display: flex; flex: none; align-items: center; gap: 12px; padding: 11px 9px 11px 14px; border: 1px solid #2d5b8c; border-radius: 13px; background: var(--over); color: var(--soft); }
+.download > svg { color: var(--link); } .download.done > svg { color: var(--green); } .download.failed > svg { color: var(--pink); }
+.download > div { flex: 1; } .download b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .download small { display: block; margin-top: 1px; } .download progress { margin-top: 7px; background: var(--raised); } .download > .button { flex: none; }
+.update-note { display: flex; gap: 13px; padding: 15px 16px 13px; border: 1px solid #2d5b8c; border-radius: 13px; background: var(--over); box-shadow: 0 10px 36px rgba(0, 0, 0, .5); }
 .update-note > svg { flex: none; margin-top: 1px; color: var(--link); } .update-note > div { flex: 1; } .update-note b, .update-note small { display: block; } .update-note small { margin-top: 2px; color: var(--dim); }
 .update-note footer { display: flex; gap: 6px; margin-top: 11px; } .update-note progress { width: 100%; margin-top: 11px; }
 
