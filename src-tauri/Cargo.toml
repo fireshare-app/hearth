@@ -1,6 +1,6 @@
 [package]
 name = "hearth"
-description = "Hearth, the Windows app for Fireshare servers"
+description = "Hearth, the app for Fireshare servers, for Windows"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

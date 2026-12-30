@@ -42,7 +42,7 @@ enum Ended {
 
 /// Only what the interface has a use for sending goes to the server.
 fn may_send(v: &Value) -> bool {
-    matches!(v["type"].as_str(), Some("send" | "edit" | "delete" | "react" | "pin" | "read" | "typing" | "status" | "idle" | "mod"))
+    matches!(v["type"].as_str(), Some("send" | "edit" | "delete" | "react" | "pin" | "read" | "typing" | "status" | "idle" | "mod" | "voice" | "watch" | "signal"))
 }
 
 pub struct Rooms {
@@ -77,7 +77,12 @@ impl Rooms {
 
     /// False when it can't be sent now.
     pub fn send(&self, message: Value) -> bool {
-        may_send(&message) && self.out.try_send(message).is_ok()
+        may_send(&message) && self.say(message)
+    }
+
+    /// What the app itself has to say, not the interface.
+    pub(crate) fn say(&self, message: Value) -> bool {
+        self.out.try_send(message).is_ok()
     }
 }
 

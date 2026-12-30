@@ -218,6 +218,30 @@ The older plan had us write all four, and relied on a LiveKit feature still mark
   app says so when it's missing.
 - **Watching** is unchanged: LiveKit's JavaScript client in an isolated frame, joining as a hidden, watch-only participant.
 
+### Going directly
+
+A shared screen can go straight from PC to PC, so the server carries none of it. The server's `HEARTH_SHARE_ROUTE` and
+`HEARTH_VOICE_ROUTE` choose between `server`, `prefer-direct` and `direct`.
+
+```
+OBS ─► WHIP on 127.0.0.1 ─► relay in the app ─► each person watching (UDP, encrypted)
+                                    └─ only while someone needs it ─► WHIP ─► LiveKit
+```
+
+- **OBS can't do it alone.** It sends to one address, and never says where it can be reached. `crates/relay` takes its one stream on
+  loopback, behind a token made for that share, and passes the packets on without encoding again. WebRTC there is
+  [str0m](https://github.com/algesten/str0m)'s.
+- **The rooms service introduces the apps.** `signal` messages carry one offer and one answer, only between two people in the same
+  voice room and only to the devices they are in it with. STUN finds the public addresses. There is no TURN and no UPnP.
+- **Whoever can't connect within 8 seconds watches through the server**, unless only `direct` is allowed. The service tells the sharing
+  app (`share_need`) when someone watches there, and it sends LiveKit a copy until 15 seconds after the last one left.
+- **At most 4 people get it directly with `prefer-direct`**, as each takes the sharer's upload. With `direct` there is no such limit.
+- **The bitrate follows the loss** most of those watching have, down to 800 kbps, and comes back slowly.
+- **Voice** is a connection between every two people (`ui/voice/direct.ts`). With only `direct`, LiveKit isn't started, and the
+  service keeps who is in a room by what each app says over its connection.
+- **The server can't cut a direct connection.** On a kick or a timeout it tells everyone's apps, which close theirs. An app someone
+  changed could stay connected to others who did the same, but not to anyone with the real one.
+
 ### Choices and limits
 
 - **Window capture is the default, not OBS's game capture.** Game capture is faster but injects code into the game. OBS users report
@@ -230,7 +254,8 @@ The older plan had us write all four, and relied on a LiveKit feature still mark
   back 20 seconds after another program came in front of the one that did. A game in HDR is too bright until its first highlight.
 - **Sharing a whole screen could echo.** OBS can capture one app's sound or everything, but not "everything except Hearth", so friends
   would hear themselves. Instead, the app adds each program that's making sound, one by one, and leaves itself out.
-- **OBS doesn't adjust to a poor connection over WHIP.** Lowering the bitrate by itself is still to do. Until then, pick a lower quality.
+- **OBS doesn't adjust to a poor connection over WHIP.** The relay does it when the screen goes directly. Through the server
+  only, pick a lower quality.
 - **OBS doesn't answer requests for a fresh picture**, so someone joining waits for the next keyframe. We send one every second.
 - **Slow viewers:** OBS can send two sizes at once over WHIP, and LiveKit picks one for each viewer. That's extra encoding and upload, so
   it comes after v1.
@@ -361,7 +386,8 @@ The older `/setup-password?token=` links put their token in the query string. Wo
 - LiveKit's key is generated at first start and kept in `/data`, readable only by the app user, like `SECRET_KEY`.
 - LiveKit's relay (TURN) stays off, so the server can't be used as an open relay.
 - **It shows the server's public IP address to people in a voice room**, even behind Cloudflare. The settings page says so
-  before it's turned on. Media goes through the server, so members aren't given each other's addresses.
+  before it's turned on. Media that goes through the server doesn't give members each other's addresses.
+  What goes directly does, and the room and the share picker say so. See [Going directly](#going-directly).
 - LiveKit and its clients use Google's STUN servers by default. We set our own list or a fixed address, so members'
   addresses aren't sent to a third party without the owner choosing it.
 - Sharing starts only from the picker. OBS turns off Windows' own capture border, so the app shows its own small "You're sharing"

@@ -4,6 +4,7 @@ use crate::address::{self, Address};
 use crate::api::{Api, SignIn};
 use crate::capture::Capture;
 use crate::cards::Cards;
+use crate::direct::{Direct, Lately};
 use crate::download::{self, Wanted};
 use crate::pictures::Pictures;
 use crate::rooms::{self, Rooms};
@@ -46,6 +47,9 @@ pub struct App {
     savers: Arc<tokio::sync::Semaphore>,
     pictures: Pictures,
     share: Arc<Share>,
+    /// The share that goes straight to who watches, while there is one.
+    direct: Mutex<Option<Arc<Direct>>>,
+    pub(crate) lately: Mutex<HashMap<String, Lately>>,
     pub capture: Arc<Capture>,
     pub updates: Updates,
     cards: Cards,
@@ -99,7 +103,7 @@ impl App {
             capture, updates, cards: Cards::new(), data: data.into(), device: device.into(), servers, pictures: Pictures::open(pictures),
             apis: Default::default(), rooms: Default::default(), files: Default::default(), uploads: Default::default(),
             downloads: Mutex::new(crate::capture::windows::downloads()), saving: Default::default(), saved: Default::default(), savers: Arc::new(tokio::sync::Semaphore::new(3)),
-            turn: Arc::new(tokio::sync::Semaphore::new(1)), share: Arc::new(Share::new(places)), fetching: Default::default(),
+            turn: Arc::new(tokio::sync::Semaphore::new(1)), share: Arc::new(Share::new(places)), direct: Default::default(), lately: Default::default(), fetching: Default::default(),
             settings: Mutex::new(settings), count: AtomicU64::new(1), emit,
         });
         app.home_changed();
@@ -214,7 +218,7 @@ impl App {
                 }
                 Ok(Value::Null)
             }
-            "share_ready" => Ok(json!({"ready": self.share.places().ready(), "recording_ready": self.share.places().complete(), "size": runtime::download_size(&self.share.places().data, true),
+            "share_ready" => Ok(json!({"by_page": self.share.places().by_page(), "ready": self.share.places().ready(), "recording_ready": self.share.places().complete(), "size": runtime::download_size(&self.share.places().data, true),
                                       "more": runtime::download_size(&self.share.places().data, false), "needs_runtime": runtime::needs_microsoft_runtime(), "live": self.share.is_live().await,
                                       "version": runtime::version(), "outdated": runtime::outdated(&self.share.places().data), "busy": self.fetching.try_lock().is_err()})),
             // `again` is for one that is here already, and has something wrong with it.
@@ -243,6 +247,24 @@ impl App {
                 Ok(Value::Null)
             }
             "share_start" => self.start_share(args(a)?).await,
+            // The two of a share that the interface sends: what WHIP is to the sharing program.
+            "share_offer" => {
+                let offer = a["offer"].as_str().filter(|o| o.len() <= 64 * 1024).ok_or_else(|| Error::new("args", "That isn't an offer."))?;
+                let pass = self.share.page_pass()?;
+                let direct = self.direct.lock().unwrap().clone();
+                let answer = match direct {
+                    Some(d) => d.relay.source(offer).await.ok_or_else(|| Error::new("share", "The app couldn't take the picture from the browser."))?,
+                    None => {
+                        let (api, _) = self.known(a["server"].as_str().unwrap_or_default())?;
+                        crate::direct::send(&api, &pass, offer.into()).await?
+                    }
+                };
+                Ok(answer.into())
+            }
+            "share_said" => {
+                self.share.page_said(args(a)?);
+                Ok(Value::Null)
+            }
             "share_stop" => {
                 self.share.stop().await;
                 Ok(Value::Null)
@@ -400,6 +422,7 @@ impl App {
         let connection = Rooms::connect(api.address, token, move |event| {
             let Some(app) = app.upgrade() else { return };
             let payload = match event {
+                rooms::Event::Message(m) if app.direct_news(&server, &m) => return,
                 rooms::Event::Message(m) => json!({"server": server, "is": "message", "message": m}),
                 rooms::Event::Online => json!({"server": server, "is": "online"}),
                 rooms::Event::Offline => json!({"server": server, "is": "offline"}),
@@ -410,6 +433,27 @@ impl App {
         });
         self.rooms.lock().unwrap().insert(id.into(), connection);
         Ok(())
+    }
+
+    pub(crate) fn sharer(&self) -> Arc<Share> {
+        self.share.clone()
+    }
+
+    pub(crate) fn tell(&self, what: &str, about: Value) {
+        (self.emit)(what, about);
+    }
+
+    /// Over a server's rooms connection. False when it can't be sent now.
+    pub(crate) fn say(&self, server: &str, message: Value) -> bool {
+        self.rooms.lock().unwrap().get(server).is_some_and(|r| r.say(message))
+    }
+
+    pub(crate) fn lately(&self, server: &str) -> Lately {
+        self.lately.lock().unwrap().get(server).cloned().unwrap_or_default()
+    }
+
+    pub(crate) fn direct(&self, server: &str) -> Option<Arc<Direct>> {
+        self.direct.lock().unwrap().as_ref().filter(|d| d.server == server).cloned()
     }
 
     /// Game capture's own work and the look for updates, for as long as the app runs.
@@ -535,27 +579,51 @@ impl App {
 
     async fn start_share(self: &Arc<Self>, a: ShareTo) -> Result<Value> {
         let (api, token) = self.known(&a.server)?;
-        if !self.share.places().ready() {
+        let by_page = self.share.places().by_page();
+        if !by_page && !self.share.places().ready() {
             return Err(Error::new("share", "Sharing isn't set up yet."));
         }
         if self.share.is_live().await {
             return Err(Error::new("share", "You're already sharing."));
         }
         let leave = self.watched(&a.server, &token, api.share(&token, a.room).await)?;
-        let pass = leave["token"].as_str().ok_or_else(|| Error::new("server", "The server gave no leave to share."))?;
         let most = |key: &str, default: u64| leave["limits"][key].as_u64().unwrap_or(default) as u32;
         let height = lines(a.height, &leave["limits"]);
         let fps = a.fps.min(most("fps", 60)).clamp(15, 60);
         let kbps = bitrate(height, fps).min(most("mbps", 8).clamp(1, 50) * 1000);
+        // A server from before there was a choice says nothing of it.
+        let route = leave["route"].as_str().unwrap_or("server");
+        let direct = match route {
+            "server" => None,
+            "direct" => Some(self.open_direct(&a.server, a.room, &leave, kbps, true).await?),
+            _ => self.open_direct(&a.server, a.room, &leave, kbps, false).await.ok(),
+        };
+        let (url, pass) = match &direct {
+            Some(d) => (d.relay.url.clone(), d.relay.token.clone()),
+            // The app's own idea of where that is, not the server's.
+            None => (api.address.join("/_voice/whip/v1")?.into(), leave["token"].as_str().ok_or_else(|| Error::new("server", "The server gave no leave to share."))?.into()),
+        };
         let start = Start {
             source: a.source, sound: a.sound, height, fps, kbps, cursor: a.cursor,
-            // The app's own idea of where that is, not the server's.
-            url: api.address.join("/_voice/whip/v1")?.into(), token: pass.into(), app_pid: std::process::id(),
+            url, token: pass.clone(), app_pid: std::process::id(),
         };
         self.share.close_picker().await;
         let (emit, server, room) = (self.emit.clone(), a.server.clone(), a.room);
         let app = Arc::downgrade(self);
-        self.share.start(start, Arc::new(move |event| {
+        let way = if direct.is_some() { route } else { "server" };
+        let mine = direct.as_ref().map(Arc::downgrade);
+        *self.direct.lock().unwrap() = direct;
+        let tell: crate::share::Tell = Arc::new(move |event| {
+            if let (Some(app), Some(d)) = (app.upgrade(), mine.as_ref().and_then(|d| d.upgrade())) {
+                match &event {
+                    Event::Live { .. } => app.direct_live(&d),
+                    Event::Stopped { .. } => {
+                        app.say(&server, json!({"type": "share", "on": false}));
+                        app.direct.lock().unwrap().take_if(|now| Arc::ptr_eq(now, &d));
+                    }
+                    _ => {}
+                }
+            }
             if let Event::Stopped { .. } = &event {
                 // A share that was cut off may still stand on the server, and keep a new one out.
                 if let (Some(app), Ok(api), Some(token)) = (app.upgrade(), Api::new(api.address.clone()), Some(token.clone())) {
@@ -563,11 +631,21 @@ impl App {
                 }
             }
             emit("share", json!({"server": server, "room": room, "event": event}));
-        })).await?;
-        Ok(json!({"height": height, "fps": fps, "kbps": kbps}))
+        });
+        let started = if by_page {
+            self.share.start_by_page(pass, tell);
+            Ok(())
+        } else {
+            self.share.start(start, tell).await
+        };
+        if started.is_err() {
+            *self.direct.lock().unwrap() = None;
+        }
+        started?;
+        Ok(json!({"height": height, "fps": fps, "kbps": kbps, "route": way}))
     }
 
-    async fn clear_share(&self, api: &Api, token: &str, room: u64) {
+    pub(crate) async fn clear_share(&self, api: &Api, token: &str, room: u64) {
         if let Ok(me) = api.ask(token, "GET", "/api/app/me", &[], None).await && let Some(id) = me["id"].as_u64() {
             let _ = api.ask(token, "DELETE", &format!("/api/rooms/{room}/voice/{id}"), &[("only".into(), "share".into())], None).await;
         }
