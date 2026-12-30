@@ -12,7 +12,7 @@
 .opening .light { animation: opening-show .8s .65s ease-out both; }
 .opening .wake { transform-origin: 256px 400px; animation: opening-wake .75s .55s both; }
 .opening .open { transform-origin: 256px 322px; animation: opening-eyes .3s 1.3s cubic-bezier(.3, 1.6, .6, 1) both; }
-.opening .name { fill: none; stroke: var(--text); stroke-width: 19; stroke-linecap: round; stroke-linejoin: round; animation: opening-name .6s 1.35s cubic-bezier(.2, .8, .3, 1) both; }
+.opening .name { fill: var(--text); animation: opening-name .6s 1.35s cubic-bezier(.2, .8, .3, 1) both; }
 .opening .flicker { animation-delay: 1.4s; } .opening .flame { animation-delay: .55s; } .opening .look { animation-delay: 1.8s; } .opening .blink { animation-delay: 2.1s; }
 
 @keyframes opening-rise { from { opacity: 0; transform: translateY(14px); } }
