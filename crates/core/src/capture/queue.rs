@@ -88,6 +88,7 @@ struct NewClip {
     /// A PNG with the text, as large as the picture and see-through elsewhere.
     text: Option<String>,
     upload: Option<String>,
+    private: Option<bool>,
     #[serde(flatten)]
     edit: Edit,
 }
@@ -118,6 +119,11 @@ fn wanted_game(s: &Settings, item: &Item) -> Option<String> {
         Some(name) => Some(name).filter(|n| !n.is_empty()),
         None => (item.folder != names::DESKTOP).then(|| item.game.clone()),
     }
+}
+
+/// Only for the one who uploads it, as was chosen for this one or else for all of them.
+fn is_private(s: &Settings, item: &Item) -> bool {
+    item.send.as_ref().and_then(|s| s.private).unwrap_or(s.private)
 }
 
 /// What the server calls that game, which it is told of if it hadn't heard of it. Ids mean
@@ -179,14 +185,15 @@ async fn details(api: &Api, token: &str, s: &Settings, item: &Item, asked: bool,
         },
         None => None,
     };
-    if s.private {
+    let private = is_private(s, item);
+    if private {
         let me = api.ask(token, "GET", "/api/app/me", &[], None).await?;
         if !me["features"].as_array().is_some_and(|f| f.iter().any(|f| f == "private_uploads")) {
             return Err(Error::new("private", "This server can't take private uploads yet. Update Fireshare there, or upload to the public feed."));
         }
     }
     Ok(Details {
-        title: Some(title_of(item)), folder: folder.and_then(|f| f.remote.clone()), game_id, private: Some(s.private),
+        title: Some(title_of(item)), folder: folder.and_then(|f| f.remote.clone()), game_id, private: Some(private),
         tag_ids: find_tags(api, token, folder.map_or(&[], |f| &f.tags)).await?, chat_only: false,
     })
 }
@@ -272,7 +279,7 @@ impl Capture {
         }
         let _ = library.change(id, |i| {
             i.edit = Some(edit);
-            i.send = a.upload.map(|server| Send::to(server, false));
+            i.send = a.upload.map(|server| Send { private: a.private, ..Send::to(server, false) });
         });
         Ok(id)
     }
@@ -364,7 +371,7 @@ impl Capture {
 
     fn unsent(&self, id: u64, why: &Error) {
         // Nothing helps these but someone changing something.
-        let refused = !matches!(why.code, "offline" | "wait" | "signed_out" | "server" | "game" | "private" | "file" | "changed" | "gone");
+        let refused = !matches!(why.code, "offline" | "wait" | "signed_out" | "old_app" | "old_server" | "server" | "game" | "private" | "file" | "changed" | "gone" | "store");
         let _ = self.library.lock().unwrap().change(id, |i| if let Some(s) = &mut i.send {
             (s.why, s.code, s.refused) = (Some(why.text.clone()), Some(why.code.to_string()), refused);
         });
@@ -425,7 +432,7 @@ impl Capture {
         #[derive(Deserialize)]
         struct One { id: u64 }
         #[derive(Deserialize)]
-        struct To { id: u64, server: Option<String> }
+        struct To { id: u64, server: Option<String>, private: Option<bool> }
         #[derive(Deserialize)]
         struct Name { id: u64, title: String }
         #[derive(Deserialize)]
@@ -476,7 +483,11 @@ impl Capture {
                 let home = self.home.lock().unwrap().clone();
                 let server = to.server.or_else(|| self.settings().upload_to).or(home).ok_or_else(|| Error::new("home", "Choose your home server first."))?;
                 self.queue.later.lock().unwrap().remove(&to.id);
-                let item = self.library.lock().unwrap().change(to.id, |i| i.send = Some(Send::to(server, true)))?;
+                let item = self.library.lock().unwrap().change(to.id, |i| {
+                    // Tried again, it's as was chosen for it before.
+                    let before = i.send.as_ref().and_then(|s| s.private);
+                    i.send = Some(Send { private: to.private.or(before), ..Send::to(server, true) });
+                })?;
                 changed();
                 Ok(self.about(&item))
             }
@@ -688,6 +699,18 @@ mod tests {
         s.folders.insert("Game".into(), Folder { clips: Some(false), sessions: Some(true), to: Some("third".into()), ..Default::default() });
         assert_eq!((by_itself(&s, &clip, Some("home")), by_itself(&s, &session, Some("home")).as_deref()), (None, Some("third")));
         assert_eq!(by_itself(&s, &item(Kind::Clip, "Another"), Some("home")).as_deref(), Some("other"));
+    }
+
+    #[test]
+    fn who_can_see_one() {
+        let mut s = Settings::default();
+        let chosen = |private| Item { send: Some(Send { private, ..Send::to("home".into(), true) }), ..item(Kind::Clip, "Game") };
+        assert_eq!([None, Some(true), Some(false)].map(|p| is_private(&s, &chosen(p))), [false, true, false]);
+        s.private = true;
+        assert_eq!([None, Some(true), Some(false)].map(|p| is_private(&s, &chosen(p))), [true, true, false]);
+        // One from before there was a choice.
+        let old: Send = serde_json::from_value(json!({"server": "home", "asked": true})).unwrap();
+        assert_eq!(old.private, None);
     }
 
     #[test]

@@ -27,17 +27,24 @@ export function SettingsPage({ server, tab }: { server: string; tab: SettingsTab
   )
 }
 
+export function LeaveServer({ server, onClose }: { server: string; onClose: () => void }) {
+  const here = useStore((s) => s.servers.find((x) => x.id === server))
+  const { me, unfit } = useLive(server)
+  // One that doesn't fit doesn't say whether it has private messages.
+  const lost = has(me, 'private') ? ' Your private messages are only on your PCs, so this deletes them from this one.' : unfit ? ' If you have private messages there, this deletes them from this PC.' : ''
+  return <Confirm title={`Sign out of ${here?.name}?`} text={`It's taken off this PC. Your account and everything in it stay on the server.${lost}`} yes="Sign out" onClose={onClose} onYes={() => leaveServer(server).catch(complain)} />
+}
+
 type Device = { id: number; name: string; this: boolean; last_used_at?: string; created_at?: string; last_ip?: string }
 function Devices({ server }: { server: string }) {
   const { data, error, reload } = useLoad(() => ask<{ devices: Device[] }>(server, '/api/app/sessions').then((r) => r.devices), [server])
   const here = useStore((s) => s.servers.find((x) => x.id === server))
   const [leaving, setLeaving] = useState(false)
-  const { me } = useLive(server)
   return (
     <>
       <h1>Your sign-in</h1>
       <div className="card list"><div className="row line-item"><span><b>Signed in as {here?.username}</b><small>{here?.shown}</small></span><Button look="danger" onClick={() => setLeaving(true)}>Sign out</Button></div></div>
-      {leaving && <Confirm title={`Sign out of ${here?.name}?`} text={`It's taken off this PC. Your account and everything in it stay on the server.${has(me, 'private') ? ' Your private messages are only on your PCs, so this deletes them from this one.' : ''}`} yes="Sign out" onClose={() => setLeaving(false)} onYes={() => leaveServer(server).catch(complain)} />}
+      {leaving && <LeaveServer server={server} onClose={() => setLeaving(false)} />}
       <h3>Signed-in devices</h3>
       <p className="lead">Where your account on this server is signed in with the app. Sign out one you don't know, then change your password on the website.</p>
       {!data ? <Loading error={error} retry={reload} /> : <div className="card list">
@@ -81,6 +88,16 @@ function ServerPicture({ server, name, picture, onChange }: { server: string; na
   )
 }
 
+/** What a server gets by an update of Fireshare. Not here: what its owner can also have turned off. */
+const NEWER = { chat_only: 'files that stay out of the website', reactions: 'reactions', pins: 'pinned messages', animated_pictures: 'moving profile pictures', private_uploads: 'private uploads', capture: 'the same capture settings on all your PCs' } as const
+
+function Older({ server }: { server: string }) {
+  const { me } = useLive(server)
+  const lacks = me ? (Object.keys(NEWER) as (keyof typeof NEWER)[]).filter((f) => !has(me, f)).map((f) => NEWER[f]) : []
+  if (!lacks.length) return null
+  return <div className="card warn"><Icon name="info" /><span>Update Fireshare on this server to get {new Intl.ListFormat('en').format(lacks)}.</span></div>
+}
+
 function ServerTab({ server }: { server: string }) {
   const [name, setName] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -104,6 +121,7 @@ function ServerTab({ server }: { server: string }) {
   return (
     <>
       <h1>This server</h1>
+      <Older server={server} />
       {data.picture !== undefined && <ServerPicture server={server} name={data.shown} picture={data.picture} onChange={(picture) => setData({ ...data, picture })} />}
       <form className="stack" onSubmit={save}>
         <TextField label="Server name" maxLength={48} placeholder={data.default} disabled={data.locked} value={typed} error={error} onChange={(e) => { setName(e.target.value); setError(null) }}

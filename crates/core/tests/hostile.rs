@@ -181,6 +181,14 @@ async fn an_endless_or_odd_answer_ends() {
     assert_eq!(Api::new(a).unwrap().info().await.unwrap_err().code, "not_fireshare");
     let (a, _) = server(|_| answer("200 OK", "content-type: application/json\r\n", r#"{"fireshare":true,"api":2,"name":"x","hearth":"on","voice":true}"#)).await;
     assert_eq!(Api::new(a).unwrap().info().await.unwrap_err().code, "old_app");
+    // A newer one says whether it still works with this app.
+    for (oldest, fits) in [("1", true), ("2", false), ("\"1\"", false)] {
+        let body = format!(r#"{{"fireshare":true,"api":2,"api_oldest":{oldest},"name":"x","hearth":"on","voice":true}}"#);
+        let (a, _) = server(move |_| answer("200 OK", "content-type: application/json\r\n", &body)).await;
+        assert_eq!(Api::new(a).unwrap().info().await.is_ok(), fits, "{oldest}");
+    }
+    let (a, _) = server(|_| answer("200 OK", "content-type: application/json\r\n", r#"{"fireshare":true,"api":0,"name":"x","hearth":"on","voice":true}"#)).await;
+    assert_eq!(Api::new(a).unwrap().info().await.unwrap_err().code, "old_server");
     // One whose owner turned the app off, and one from before there was a Hearth.
     let (a, _) = server(|_| answer("200 OK", "content-type: application/json\r\n", r#"{"fireshare":true,"api":1,"name":"x","hearth":"off","voice":false}"#)).await;
     assert_eq!(Api::new(a).unwrap().info().await.unwrap_err().code, "hearth_off");

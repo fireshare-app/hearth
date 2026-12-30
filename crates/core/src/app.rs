@@ -1,7 +1,7 @@
 //! What the interface can have done, by name, and what it is told of. The window
 //! (src-tauri) passes these on; tests and the development bridge do too.
 use crate::address::{self, Address};
-use crate::api::{Api, SignIn};
+use crate::api::{Api, Info, SignIn};
 use crate::capture::Capture;
 use crate::cards::Cards;
 use crate::direct::{Direct, Lately};
@@ -13,7 +13,7 @@ use crate::share::{Places, Share};
 use crate::store::{Secrets, Server, Servers};
 use crate::update::{self, Updates};
 use crate::upload::{self, Details};
-use crate::{Error, Result, media, private, runtime};
+use crate::{Error, Result, disk, media, private, runtime};
 use fireshare_share::protocol::{ANY_HEIGHT, Event, Sound, Source, Start, bitrate};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -34,6 +34,8 @@ pub struct App {
     device: String,
     servers: Servers,
     apis: Mutex<HashMap<String, Api>>,
+    /// The servers this version of the app can't work with, and why. Nothing is asked of them.
+    unfit: Mutex<HashMap<String, Error>>,
     rooms: Mutex<HashMap<String, Rooms>>,
     /// The files someone chose or dropped here, by a number: the interface never names a path.
     files: Mutex<HashMap<u64, PathBuf>>,
@@ -93,19 +95,19 @@ struct ShareTo { server: String, room: u64, source: Source, sound: Sound, height
 
 impl App {
     pub fn new(data: &Path, device: &str, secrets: Box<dyn Secrets>, places: Places, emit: Emit) -> Arc<App> {
-        let settings = std::fs::read(data.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+        let settings = disk::read::<Value>(&data.join("settings.json")).filter(Value::is_object).unwrap_or_else(|| json!({}));
         // What was pasted the last time and never sent.
         let _ = std::fs::remove_dir_all(pasted(&places));
         let servers = Servers::open(&data.join("servers.json"), secrets);
         let pictures = places.data.join("pictures");
         let (folder, known) = (pictures.clone(), servers.list().into_iter().map(|s| s.id).collect::<Vec<_>>());
-        private::tidy(data, &known);
+        private::tidy(data);
         std::thread::spawn(move || Pictures::tidy(&folder, &known));
         let capture = Capture::new(data, places.clone(), emit.clone());
         let updates = Updates::new(&places.data, emit.clone());
         let app = Arc::new(App {
             capture, updates, cards: Cards::new(), posts: Default::default(), pages: Pages::new(), data: data.into(), device: device.into(), servers, pictures: Pictures::open(pictures),
-            apis: Default::default(), rooms: Default::default(), files: Default::default(), uploads: Default::default(),
+            apis: Default::default(), unfit: Default::default(), rooms: Default::default(), files: Default::default(), uploads: Default::default(),
             downloads: Mutex::new(crate::capture::windows::downloads()), saving: Default::default(), saved: Default::default(), savers: Arc::new(tokio::sync::Semaphore::new(3)),
             turn: Arc::new(tokio::sync::Semaphore::new(1)), share: Arc::new(Share::new(places)), direct: Default::default(), lately: Default::default(), fetching: Default::default(),
             settings: Mutex::new(settings), count: AtomicU64::new(1), emit,
@@ -139,10 +141,10 @@ impl App {
         }
         match what {
             "servers" => Ok(self.servers.list().iter().map(|s| self.about(s)).collect()),
-            // Its name or picture may have changed since it was signed in to.
+            // Its name or picture may have changed since it was signed in to, or its version.
             "server_refresh" => {
                 let a: OnServer = args(a)?;
-                let info = self.api(&a.server)?.info().await?;
+                let info = self.meet(&a.server).await?;
                 Ok(self.about(&self.servers.looks(&a.server, &info.name, info.picture)?))
             }
             "look" => self.look(a["text"].as_str().unwrap_or_default()).await,
@@ -175,6 +177,7 @@ impl App {
                 self.home_changed();
                 self.capture.leave(&a.server);
                 self.apis.lock().unwrap().remove(&a.server);
+                self.unfit.lock().unwrap().remove(&a.server);
                 self.pictures.forget(&a.server);
                 self.drop_post(&a.server, true);
                 let told = match (token, api) { (Ok(token), Ok(api)) => api.sign_out(&token).await.is_ok(), _ => true };
@@ -250,6 +253,7 @@ impl App {
             }
             "share_sources" => Ok(json!(self.share.sources().await?)),
             "share_preview" => Ok(json!(self.share.preview(args(a["source"].clone())?).await?)),
+            "share_icon" => Ok(json!(self.share.icon(args(a["handle"].clone())?).await?)),
             "share_close" => {
                 self.share.close_picker().await;
                 Ok(Value::Null)
@@ -393,6 +397,7 @@ impl App {
         self.pictures.forget(&server.id);
         self.drop_post(&server.id, false);
         self.apis.lock().unwrap().insert(server.id.clone(), api);
+        self.unfit.lock().unwrap().remove(&server.id);
         Ok(json!({"server": self.about(&server)}))
     }
 
@@ -407,7 +412,35 @@ impl App {
         Ok(api)
     }
 
+    /// What a server says of itself now. With one of a version that can't work with this app's,
+    /// everything stops, until it's asked again and can.
+    async fn meet(&self, id: &str) -> Result<Info> {
+        let api = self.api(id)?;
+        let mut result = api.info().await;
+        match &mut result {
+            Ok(_) => { self.unfit.lock().unwrap().remove(id); }
+            Err(e) if matches!(e.code, "old_app" | "old_server") => {
+                // Whether it's this person who can update it. An answer that makes no sense is a no.
+                let me = match self.servers.token(id) { Ok(token) if e.code == "old_server" => api.ask(&token, "GET", "/api/app/me", &[], None).await.ok(), _ => None };
+                e.detail = Some(json!({"admin": me.is_some_and(|me| me["admin"] == true)}));
+                // It may have been signed out of in the meantime.
+                if self.has_server(id) {
+                    self.unfit.lock().unwrap().insert(id.into(), e.clone());
+                }
+                self.rooms.lock().unwrap().remove(id);
+                self.drop_post(id, false);
+                (self.emit)("unfit", json!({"server": id, "error": e}));
+            }
+            // Away, or restarting. What it was before holds.
+            Err(_) => {}
+        }
+        result
+    }
+
     pub(crate) fn known(&self, id: &str) -> Result<(Api, String)> {
+        if let Some(why) = self.unfit.lock().unwrap().get(id) {
+            return Err(why.clone());
+        }
         Ok((self.api(id)?, self.servers.token(id)?))
     }
 
@@ -690,11 +723,7 @@ impl App {
         if text.len() > 64 * 1024 {
             return Err(Error::new("args", "Those settings are too large."));
         }
-        let failed = |_| Error::new("store", "The settings could not be saved.");
-        std::fs::create_dir_all(&self.data).map_err(failed)?;
-        let file = self.data.join("settings.json");
-        std::fs::write(file.with_extension("new"), text).map_err(failed)?;
-        std::fs::rename(file.with_extension("new"), &file).map_err(failed)?;
+        disk::write(&self.data.join("settings.json"), &text).map_err(|_| Error::new("store", "The settings could not be saved."))?;
         *settings = next.clone();
         Ok(next)
     }
@@ -771,8 +800,8 @@ mod tests {
 
     struct NoSecrets;
     impl Secrets for NoSecrets {
-        fn get(&self, _: &str) -> Option<String> {
-            None
+        fn get(&self, _: &str) -> Result<Option<String>> {
+            Ok(None)
         }
         fn set(&self, _: &str, _: &str) -> Result<()> {
             Ok(())
@@ -782,8 +811,8 @@ mod tests {
 
     struct Signed;
     impl Secrets for Signed {
-        fn get(&self, _: &str) -> Option<String> {
-            Some("fsd_t".into())
+        fn get(&self, _: &str) -> Result<Option<String>> {
+            Ok(Some("fsd_t".into()))
         }
         fn set(&self, _: &str, _: &str) -> Result<()> {
             Ok(())
@@ -830,6 +859,65 @@ mod tests {
         let _ = std::fs::remove_dir_all(&data);
     }
 
+    #[tokio::test]
+    async fn nothing_is_asked_of_a_server_that_doesnt_fit() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = Address::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        // Which versions it is good for, and what it was asked.
+        let (versions, asked) = (Arc::new(Mutex::new((1, 1))), Arc::new(Mutex::new(Vec::<String>::new())));
+        let (its, kept) = (versions.clone(), asked.clone());
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = listener.accept().await {
+                let mut buf = vec![0; 16 * 1024];
+                let n = s.read(&mut buf).await.unwrap_or(0);
+                let path = String::from_utf8_lossy(&buf[..n]).split(' ').nth(1).unwrap_or_default().to_string();
+                let (oldest, newest) = *its.lock().unwrap();
+                let body = match path.as_str() {
+                    "/api/app/info" => json!({"fireshare": true, "api": newest, "api_oldest": oldest, "name": "A", "hearth": "on", "voice": true}),
+                    _ => json!({"admin": true}),
+                }.to_string();
+                kept.lock().unwrap().push(path);
+                let _ = s.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+                let _ = s.shutdown().await;
+            }
+        });
+        let data = std::env::temp_dir().join(format!("fireshare-unfit-{:x}", rand::random::<u64>()));
+        let id = Servers::open(&data.join("servers.json"), Box::new(Signed)).add(address, "A", "sam", "fsd_t").unwrap().id;
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let heard = told.clone();
+        let emit: Emit = Arc::new(move |what: &str, v: Value| if what == "unfit" { heard.lock().unwrap().push(v) });
+        let app = App::new(&data, "Test", Box::new(Signed), Places { helper: PathBuf::new(), data: data.clone(), obs: None }, emit);
+        let refresh = || app.call("server_refresh", json!({"server": id}));
+        let ask = || app.call("ask", json!({"server": id, "method": "GET", "path": "/api/videos"}));
+
+        // A newer one that still works with this app.
+        *versions.lock().unwrap() = (1, 7);
+        refresh().await.unwrap();
+        ask().await.unwrap();
+        for (now, code, admin) in [((6, 7), "old_app", false), ((0, 0), "old_server", true)] {
+            *versions.lock().unwrap() = now;
+            let e = refresh().await.unwrap_err();
+            assert_eq!((e.code, e.detail), (code, Some(json!({"admin": admin}))));
+            let last = told.lock().unwrap().pop().unwrap();
+            assert_eq!((&last["server"], &last["error"]["code"]), (&json!(id), &json!(code)));
+            asked.lock().unwrap().clear();
+            assert_eq!(ask().await.unwrap_err().code, code);
+            assert!(app.call("rooms_open", json!({"server": id})).await.is_err());
+            assert!(asked.lock().unwrap().is_empty());
+        }
+        // It was updated.
+        *versions.lock().unwrap() = (1, 1);
+        refresh().await.unwrap();
+        ask().await.unwrap();
+        // One that doesn't fit can still be signed out of.
+        *versions.lock().unwrap() = (6, 7);
+        refresh().await.unwrap_err();
+        assert_eq!(app.call("sign_out", json!({"server": id})).await.unwrap()["told"], true);
+        assert!(app.unfit.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
     #[test]
     fn a_share_is_no_larger_than_the_server_allows() {
         for (chosen, limits, height) in [
@@ -839,6 +927,58 @@ mod tests {
         ] {
             assert_eq!(lines(chosen, &limits), height, "{chosen:?} {limits}");
         }
+    }
+
+    /// Private messages are on this PC and nowhere else.
+    #[test]
+    fn private_messages_outlive_what_goes_wrong_around_them() {
+        use crate::store::testing::MemorySecrets;
+        /// A credential store that can't be asked right now.
+        #[derive(Clone, Default)]
+        struct Moody(Arc<MemorySecrets>, Arc<std::sync::atomic::AtomicBool>);
+        impl Secrets for Moody {
+            fn get(&self, id: &str) -> Result<Option<String>> {
+                if self.1.load(Ordering::Relaxed) { Err(Error::new("store", "Not now.")) } else { self.0.get(id) }
+            }
+            fn set(&self, id: &str, token: &str) -> Result<()> {
+                self.0.set(id, token)
+            }
+            fn remove(&self, id: &str) {
+                self.0.remove(id)
+            }
+        }
+        let data = std::env::temp_dir().join(format!("fireshare-kept-{:x}", rand::random::<u64>()));
+        let secrets = Moody::default();
+        let start = || App::new(&data, "Test", Box::new(secrets.clone()), Places { helper: PathBuf::new(), data: data.clone(), obs: None }, Arc::new(|_: &str, _: Value| ()));
+        let app = start();
+        let server = app.servers.add(Address::parse("a.example").unwrap(), "A", "sam", "fsd_t").unwrap().id;
+        let ed = app.open_vault(&server, 1).unwrap().ed();
+        let vaults = || std::fs::read_dir(data.join("private")).unwrap().flatten().map(|f| f.file_name().to_string_lossy().into_owned()).filter(|n| !n.ends_with("-journal")).collect::<Vec<_>>();
+
+        // The key can't be read: nothing is opened, and no other is made in its place.
+        secrets.1.store(true, Ordering::Relaxed);
+        assert_eq!(app.open_vault(&server, 1).err().map(|e| e.code), Some("store"));
+        secrets.1.store(false, Ordering::Relaxed);
+        assert_eq!(app.open_vault(&server, 1).unwrap().ed(), ed);
+
+        // The list was cut off as it was written: the copy of it is read.
+        std::fs::write(data.join("servers.json"), "[{\"id\"").unwrap();
+        let app = start();
+        assert_eq!(app.servers.list().iter().map(|s| s.id.clone()).collect::<Vec<_>>().join(" "), server);
+        assert_eq!(app.open_vault(&server, 1).unwrap().ed(), ed);
+
+        // And without one the list is lost, but not the messages, however often the app starts.
+        std::fs::write(data.join("servers.json"), "").unwrap();
+        std::fs::write(data.join("servers.json.bak"), "").unwrap();
+        assert!(start().servers.list().is_empty());
+        start().servers.add(Address::parse("b.example").unwrap(), "B", "sam", "fsd_t").unwrap();
+        assert_eq!(start().open_vault(&server, 1).unwrap().ed(), ed);
+
+        // What was signed out of goes, also what was in use at the time.
+        std::fs::write(data.join("private").join(format!("{server}.left")), "").unwrap();
+        start();
+        assert_eq!(vaults(), Vec::<String>::new());
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]

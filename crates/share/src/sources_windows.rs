@@ -1,6 +1,7 @@
 //! What there is to share on Windows, and how OBS is told to capture it.
 use crate::obs::{Data, Obs, c};
 use base64::Engine;
+use fireshare_share::about;
 use fireshare_share::protocol::{Device, Heard, Record, Screen, Sound, Source, Start, Window};
 use fireshare_share::sounds::{self, Process};
 use std::collections::{HashMap, HashSet};
@@ -12,7 +13,7 @@ use windows::Win32::Devices::Display::{
     DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SDR_WHITE_LEVEL, DISPLAYCONFIG_SOURCE_DEVICE_NAME, DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes,
     QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
 };
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, TRUE};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, PROPERTYKEY, RECT, SIZE, TRUE};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Dxgi::Common::DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, IDXGIOutput6};
@@ -22,17 +23,26 @@ use windows::Win32::Media::Audio::{
     AudioSessionStateActive, DEVICE_STATE_ACTIVE, EDataFlow, IAudioSessionControl2, IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator,
     MMDeviceEnumerator, eCapture, eCommunications, eConsole, eRender,
 };
+use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
 use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, STGM_READ};
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
-use windows::Win32::UI::Shell::{QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState};
+use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
+use windows::Win32::UI::Shell::{
+    IShellItem, IShellItemImageFactory, QUNS_RUNNING_D3D_FULL_SCREEN, SHCreateItemFromParsingName, SHQueryUserNotificationState, SIGDN_NORMALDISPLAY,
+    SIIGBF_ICONONLY,
+};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{BOOL, Interface, PCWSTR, PWSTR};
+use windows::core::{BOOL, GUID, HSTRING, Interface, PCWSTR, PWSTR};
 
 /// Pictures in the picker are at most this wide.
 const PREVIEW: (i32, i32) = (320, 180);
+/// Icons there are this wide and high.
+const ICON: i32 = 48;
+/// What Windows' taskbar knows an app by.
+const APP_ID: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3), pid: 5 };
 /// Windows Graphics Capture, for both: it needs nothing put into the program captured.
 const WGC: i64 = 2;
 /// Whatever suits the screen: Windows' desktop duplication, which also shows a game that has
@@ -79,7 +89,7 @@ fn pid_of(w: HWND) -> u32 {
     pid
 }
 
-fn exe(pid: u32) -> Option<String> {
+fn path(pid: u32) -> Option<String> {
     unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut buffer = [0u16; 1024];
@@ -87,8 +97,65 @@ fn exe(pid: u32) -> Option<String> {
         let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buffer.as_mut_ptr()), &mut size);
         let _ = CloseHandle(process);
         ok.ok()?;
-        from_wide(&buffer).rsplit('\\').next().map(str::to_string)
+        Some(from_wide(&buffer))
     }
+}
+
+fn file_of(path: &str) -> &str {
+    path.rsplit('\\').next().unwrap_or(path)
+}
+
+fn exe(pid: u32) -> Option<String> {
+    path(pid).map(|p| file_of(&p).to_string())
+}
+
+/// What a program from the Store is known by, or one that is installed like those.
+fn packaged(pid: u32) -> Option<String> {
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buffer = [0u16; 256];
+        let mut size = buffer.len() as u32;
+        let ok = GetApplicationUserModelId(process, &mut size, Some(PWSTR(buffer.as_mut_ptr())));
+        let _ = CloseHandle(process);
+        ok.is_ok().then(|| from_wide(&buffer))
+    }
+}
+
+/// The app a window is of, as it is in the Start menu. A window can say so itself: those of many
+/// Store apps do, which belong to one program of Windows, and of websites installed as apps.
+fn listed(w: HWND) -> Option<IShellItem> {
+    unsafe {
+        let said = SHGetPropertyStoreForWindow::<IPropertyStore>(w).and_then(|s| s.GetValue(&APP_ID)).map(|v| v.to_string()).unwrap_or_default();
+        let id = if said.is_empty() { packaged(pid_of(w))? } else { said };
+        SHCreateItemFromParsingName(&HSTRING::from(format!("shell:AppsFolder\\{id}")), None).ok()
+    }
+}
+
+/// The program to name a window by. One that shows another's windows is known by that one:
+/// steamwebhelper.exe is Steam to everyone.
+fn known_by(pid: u32, all: &HashMap<u32, Process>) -> Option<String> {
+    let own = path(pid)?;
+    if file_of(&own).to_lowercase().contains("helper") && let Some(parent) = all.get(&pid).and_then(|p| path(p.parent)) {
+        let folder = parent[..parent.len() - file_of(&parent).len()].to_lowercase();
+        if !folder.is_empty() && own.to_lowercase().starts_with(&folder) {
+            return Some(parent);
+        }
+    }
+    Some(own)
+}
+
+fn name(w: HWND, all: &HashMap<u32, Process>) -> Option<String> {
+    let listed = listed(w).and_then(|item| unsafe {
+        let text = item.GetDisplayName(SIGDN_NORMALDISPLAY).ok()?;
+        let name = text.to_string().ok();
+        CoTaskMemFree(Some(text.0.cast()));
+        name.filter(|n| !n.is_empty())
+    });
+    listed.or_else(|| {
+        let path = known_by(pid_of(w), all)?;
+        let file = file_of(&path);
+        Some(about::says(&path, "FileDescription").unwrap_or_else(|| file.strip_suffix(".exe").unwrap_or(file).to_string()))
+    })
 }
 
 /// Every window at the top level, frontmost first.
@@ -126,6 +193,7 @@ fn describe(w: HWND) -> Option<String> {
 }
 
 pub fn list() -> (Vec<Window>, Vec<Screen>) {
+    let all = processes();
     let app = app();
     let mut seen = HashSet::new();
     let windows = all_windows().into_iter().filter(|&w| is_shareable(w)).filter_map(|w| {
@@ -135,11 +203,10 @@ pub fn list() -> (Vec<Window>, Vec<Screen>) {
         if app == Some(pid) || !seen.insert(describe(w)?) {
             return None;
         }
-        let program = exe(pid)?;
         Some(Window {
             handle: w.0 as isize as i64,
             title: title(w),
-            program: program.strip_suffix(".exe").unwrap_or(&program).to_string(),
+            program: name(w, &all)?,
             minimized: unsafe { IsIconic(w) }.as_bool(),
         })
     }).collect();
@@ -597,6 +664,58 @@ pub fn preview(source: &Source) -> Option<String> {
         })();
         ReleaseDC(None, desktop);
         result
+    }
+}
+
+/// The icon of a window's app, as an address an <img> takes.
+pub fn icon(handle: i64) -> Option<String> {
+    let w = hwnd(handle);
+    let item = listed(w).or_else(|| {
+        let path = known_by(pid_of(w), &processes())?;
+        unsafe { SHCreateItemFromParsingName(&HSTRING::from(path), None) }.ok()
+    })?;
+    unsafe {
+        let bitmap = item.cast::<IShellItemImageFactory>().ok()?.GetImage(SIZE { cx: ICON, cy: ICON }, SIIGBF_ICONONLY).ok()?;
+        let header = BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: ICON, biHeight: ICON, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default()
+        };
+        let mut info = BITMAPINFO { bmiHeader: header, ..Default::default() };
+        let mut pixels = vec![0u8; (ICON * ICON * 4) as usize];
+        let mut about = BITMAP::default();
+        let known = GetObjectW(bitmap.into(), size_of::<BITMAP>() as i32, Some((&raw mut about).cast())) != 0;
+        let desktop = GetDC(None);
+        let rows = GetDIBits(desktop, bitmap, 0, ICON as u32, Some(pixels.as_mut_ptr().cast()), &mut info, DIB_RGB_COLORS);
+        ReleaseDC(None, desktop);
+        let _ = DeleteObject(bitmap.into());
+        if !known || (about.bmWidth, about.bmHeight) != (ICON, ICON) || rows != ICON {
+            return None;
+        }
+        straighten(&mut pixels);
+        // An .ico file with the one picture: its header, what is in it, and the bitmap, which
+        // counts the mask below it in its height. The mask is left clear, as it has transparency.
+        let mask = (ICON as usize).div_ceil(32) * 4 * ICON as usize;
+        let long = (40 + pixels.len() + mask) as u32;
+        let mut file = vec![0, 0, 1, 0, 1, 0, ICON as u8, ICON as u8, 0, 0, 1, 0, 32, 0];
+        file.extend_from_slice(&long.to_le_bytes());
+        file.extend_from_slice(&22u32.to_le_bytes());
+        let header = BITMAPINFOHEADER { biHeight: ICON * 2, ..header };
+        file.extend_from_slice(std::slice::from_raw_parts((&raw const header).cast::<u8>(), 40));
+        file.extend_from_slice(&pixels);
+        file.resize(file.len() + mask, 0);
+        Some(format!("data:image/x-icon;base64,{}", base64::engine::general_purpose::STANDARD.encode(file)))
+    }
+}
+
+/// Windows gives colours already darkened by how clear they are, and an .ico has them as they
+/// are. One where a colour is brighter than that allows wasn't darkened.
+fn straighten(pixels: &mut [u8]) {
+    if pixels.as_chunks::<4>().0.iter().any(|p| p[..3].iter().any(|&c| c > p[3])) {
+        return;
+    }
+    for p in pixels.as_chunks_mut::<4>().0.iter_mut().filter(|p| p[3] > 0) {
+        for i in 0..3 {
+            p[i] = (p[i] as u32 * 255 / p[3] as u32) as u8;
+        }
     }
 }
 

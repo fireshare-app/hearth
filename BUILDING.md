@@ -15,8 +15,8 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 
 It prints where the installer is, and its SHA-256. The first build takes a while.
 
-The **Build** workflow does the same for Windows and Linux on every push to `main` and for every pull request, and
-keeps both as downloads on the run's page. Then nothing has to be installed.
+The **Build** workflow does the same for Windows, Linux and Mac on every push to `main` and for every pull request, and
+keeps all three as downloads on the run's page. Then nothing has to be installed.
 
 ## What to test first
 
@@ -65,6 +65,25 @@ sh tools/try-linux.sh target/linux/Hearth_*_x64-linux.tar.gz
 The first makes one package for all distributions, on x86-64. The second installs it in an empty home, tries it
 with a stand-in for the browser, and removes it.
 
+## Hearth for Mac
+
+It is the Tauri app, as on Windows, in one image for Apple's own processors and Intel's. On a Mac with
+[Rust](https://rustup.rs), [Node.js](https://nodejs.org) 24 and Xcode's command line tools:
+
+```sh
+bash build-mac.sh
+bash tools/try-mac.sh target/universal-apple-darwin/release/bundle/dmg/Hearth_*_universal.dmg
+```
+
+The second looks at what is in the image, and whether the app starts and keeps running. What differs from Windows is in
+`src-tauri/tauri.macos.conf.json`, and in the interface where it says `MAC`.
+
+- **What isn't there:** sharing a screen, game capture, push to talk, being shown as away, notifications, and updating itself.
+  The parts of OBS that the app downloads are for Windows, and the rest asks Windows itself.
+- **It isn't notarized.** The image has no Apple Developer ID, so macOS stops it the first time. With one, put the certificate and
+  account in the variables [Tauri reads](https://v2.tauri.app/distribute/sign/macos/), which take the place of `signingIdentity`.
+- **Try first:** voice, with the microphone. It runs in WebKit there, and not in Chromium as everywhere else.
+
 ## Tests
 
 ```sh
@@ -86,7 +105,8 @@ uses OBS's functions directly. The same goes for recording. `ffmpeg-9.1.json` is
 The app looks for a newer version when it opens, and every six hours after. It reads `latest.json` from this
 repository's newest release (`crates/core/src/update.rs`), and only installs what was signed with the owner's key.
 Fireshare's website links to `releases/latest/download/Hearth-Windows-x64.exe` and `Hearth-Linux-x64.tar.gz`, which GitHub
-sends on to the newest release: those names have to stay as they are. All of it needs **this repository to be public**.
+sends on to the newest release. Those names, and `Hearth-macOS.dmg`, have to stay as they are. All of it needs **this
+repository to be public**.
 
 Once, by the owner:
 
@@ -96,12 +116,28 @@ Once, by the owner:
 3. Add the key and its password to the repository's secrets, as `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
 4. Make the repository public.
 
+### Working with other versions of Fireshare
+
+People update Hearth and their servers at different times, so the two say what they're good for (`agree` in
+`crates/core/src/api.rs`, `API_VERSION` and `API_OLDEST` in Fireshare's `api/desktop.py`):
+
+- **Something new on the server** gets a name in its `features`, and the app leaves out what isn't there. No number changes.
+  Add it to `NEWER` in `ui/src/Settings.tsx` too, so administrators hear that updating Fireshare would bring it.
+- **Something the app relies on that changes or goes** raises `API_VERSION`, and `API` here. Raise `API_OLDEST`, or `OLDEST`
+  here, only once older ones can't be made to work: from then on people are told to update, and can't use that server until they do.
+
+Release the server first, and give people time to update before raising either of the oldest.
+
+Until 1.0.0, versions are betas: `0.0.1-beta`, then `0.0.1-beta.2` or `0.0.2-beta`. An app takes the highest one, and `0.0.1`
+comes after every `0.0.1-beta`. **Don't tick "Set as a pre-release" on GitHub**, also not for a beta: GitHub leaves those out of
+its latest release, so neither apps nor the website would find it.
+
 For each release:
 
-1. Raise `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock` has it too, and get both on `main`.
-2. Tag that with what is new, which the app and the release show: `git tag -a v0.2.0 -m "What is new"`, and push the tag.
-3. The **Build** workflow checks the tag, builds and tries both versions, signs them and drafts a release.
-4. Try the draft's files, and publish it as the latest release. From then on apps and the website offer it.
+1. Raise `version` in `Cargo.toml` and `ui/package.json`, run `cargo check` so `Cargo.lock` has it too, and get both on `main`.
+2. Tag that with what is new, which the app and the release show: `git tag -a v0.0.1-beta -m "What is new"`, and push the tag.
+3. The **Build** workflow checks the tag, builds and tries all three versions, signs them and drafts a release.
+4. Try the draft's files, and publish it as the latest release, not as a pre-release. From then on apps and the website offer it.
 
 An app from before the key was added has to be updated by hand, once.
 

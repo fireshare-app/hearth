@@ -1,4 +1,4 @@
-# Signs what was built for Windows and Linux, writes the list by which apps find it, and drafts
+# Signs what was built for Windows, Linux and Mac, writes the list by which apps find it, and drafts
 # a GitHub release with all of it. Run by the Build workflow for a tag. -DryRun stops before GitHub.
 param([Parameter(Mandatory)][string]$Folder, [Parameter(Mandatory)][string]$Tag, [Parameter(Mandatory)][string]$Repo, [switch]$DryRun)
 $ErrorActionPreference = 'Stop'
@@ -22,6 +22,8 @@ function Read-KeyId([string]$text) {
 $systems = @(
     @{ Platform = 'windows-x86_64'; Name = 'Windows'; Built = "Hearth_${version}_x64-setup.exe"; Given = 'Hearth-Windows-x64.exe' }
     @{ Platform = 'linux-x86_64'; Name = 'Linux'; Built = "Hearth_${version}_x64-linux.tar.gz"; Given = 'Hearth-Linux-x64.tar.gz' }
+    # Only to be downloaded, so far: no app looks for it (HERE in update.rs).
+    @{ Platform = 'darwin-universal'; Name = 'Mac'; Built = "Hearth_${version}_universal.dmg"; Given = 'Hearth-macOS.dmg' }
 )
 $platforms = @{}
 $sums = @()
@@ -59,5 +61,6 @@ $about = Join-Path $Folder 'notes.md'
 [IO.File]::WriteAllText($about, (@($notes, '', '| | File | SHA-256 |', '| --- | --- | --- |') + $sums -join "`n"))
 if ($DryRun) { return }
 
+# Betas too: GitHub leaves what is marked as a pre-release out of releases/latest, where apps look.
 gh release create $Tag @files $latest --repo $Repo --draft --title "Hearth $version" --notes-file $about
 if ($LASTEXITCODE -ne 0) { throw 'The release could not be drafted.' }

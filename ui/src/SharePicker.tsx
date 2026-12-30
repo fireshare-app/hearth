@@ -9,6 +9,7 @@ import { share, voice } from './voice'
 type Win = { handle: number; title: string; program: string; minimized: boolean }
 type Scr = { id: string; name: string; width: number; height: number; primary: boolean }
 type Source = { kind: 'window'; handle: number } | { kind: 'screen'; id: string }
+type Item = { source: Source; name: string; about: string; minimized?: boolean }
 const keyOf = (s: Source) => (s.kind === 'window' ? `w${s.handle}` : `s${s.id}`)
 
 // Null: as large as what is shared.
@@ -77,6 +78,8 @@ function Pick({ byPage, onClose }: { byPage?: boolean; onClose: () => void }) {
   const [tab, setTab] = useState<'window' | 'screen'>('window')
   const [found, setFound] = useState<{ windows: Win[]; screens: Scr[] } | null>(null)
   const [pictures, setPictures] = useState<Record<string, string>>({})
+  /** By window. */
+  const [icons, setIcons] = useState<Record<number, string>>({})
   const [picked, setPicked] = useState<Source | null>(null)
   // Unless they chose, as good as the server allows up to 1440p: more takes a fast connection at both ends.
   const [height, setHeight] = useState(liked && sizes.includes(liked.height) ? liked.height : sizes.filter((h) => h !== null && h <= 1440).pop() ?? 720)
@@ -87,18 +90,25 @@ function Pick({ byPage, onClose }: { byPage?: boolean; onClose: () => void }) {
   const load = () => { setError(null); call<{ windows: Win[]; screens: Scr[] }>('share_sources').then(setFound, (e) => setError(failure(e).text)) }
   useEffect(() => { if (byPage) return; load(); return () => void call('share_close') }, [])
 
-  const list: { source: Source; name: string; about: string }[] = !found ? [] : tab === 'window'
-    ? found.windows.map((w) => ({ source: { kind: 'window', handle: w.handle }, name: w.title, about: w.program + (w.minimized ? ', minimized' : '') }))
+  const list: Item[] = !found ? [] : tab === 'window'
+    ? found.windows.map((w) => ({ source: { kind: 'window', handle: w.handle }, name: w.title, about: w.program, minimized: w.minimized }))
     : found.screens.map((s) => ({ source: { kind: 'screen', id: s.id }, name: s.name, about: `${s.width} × ${s.height}${s.primary ? ', main screen' : ''}` }))
+  const [seen, minimized] = [list.filter((x) => !x.minimized), list.filter((x) => x.minimized)]
 
-  // One picture at a time, so a PC with many windows isn't held up.
+  // One at a time, so a PC with many windows isn't held up: the icons, which take no time, and
+  // then the pictures. One that can't be pictured isn't asked again, and a minimized one never is.
   useEffect(() => {
     let here = true
     void (async () => {
       for (const { source } of list) {
-        if (!here || pictures[keyOf(source)]) continue
+        if (!here || source.kind !== 'window' || source.handle in icons) continue
+        const image = await call<string | null>('share_icon', { handle: source.handle }).catch(() => null)
+        if (here) setIcons((i) => ({ ...i, [source.handle]: image?.startsWith('data:image/') ? image : '' }))
+      }
+      for (const { source } of seen) {
+        if (!here || keyOf(source) in pictures) continue
         const image = await call<string | null>('share_preview', { source }).catch(() => null)
-        if (here && image?.startsWith('data:image/')) setPictures((p) => ({ ...p, [keyOf(source)]: image }))
+        if (here) setPictures((p) => ({ ...p, [keyOf(source)]: image?.startsWith('data:image/') ? image : '' }))
       }
     })()
     return () => { here = false }
@@ -120,43 +130,64 @@ function Pick({ byPage, onClose }: { byPage?: boolean; onClose: () => void }) {
   const largest = Math.max(1080, ...(picked?.kind === 'screen' ? screens.filter((s) => s.id === picked.id) : screens).map(linesOf))
   const lines = height !== null && height <= 1440 ? height : Math.min(height ?? Infinity, largest - 8)
   const mbps = Math.min(most.mbps, mbpsOf(lines, fps))
+  const upload = `About ${Math.round(mbps * 10) / 10} Mbps of your upload`
+  const choice = ({ source, name, about, minimized }: Item) => {
+    const key = keyOf(source)
+    const on = !!picked && keyOf(picked) === key
+    const icon = source.kind === 'window' && icons[source.handle]
+    const face = (size: number) => (icon ? <img className="app-icon" src={icon} alt="" width={size} height={size} /> : <Icon name="screen" size={size} />)
+    return (
+      <button key={key} type="button" role="radio" aria-checked={on} title={name} className={cx(minimized && 'low')} onClick={() => setPicked(source)}>
+        {minimized ? face(24) : (
+          <span className="picture">{pictures[key] ? <img src={pictures[key]} alt="" /> : <>{face(36)}{pictures[key] === '' && <small>No preview</small>}</>}</span>
+        )}
+        <span className="said"><b>{name}</b><small>{!minimized && icon && face(16)}<span>{about}</span></small></span>
+        {on && <span className="tick"><Icon name="check" size={14} /></span>}
+      </button>
+    )
+  }
   return (
     <>
       {byPage ? <p>Your desktop asks which window or screen to share next.</p>
         : <Tabs value={tab} onChange={(t) => { setTab(t); setPicked(null) }} options={[{ value: 'window', name: 'Apps' }, { value: 'screen', name: 'Screens' }]} />}
-      {byPage ? null : !found ? <Loading error={error} retry={load} /> : (
-        <div className="sources" role="radiogroup" aria-label="What to share">
-          {!list.length && <p className="hint">No {tab === 'window' ? 'open windows were' : 'screens were'} found.</p>}
-          {list.map(({ source, name, about }) => {
-            const on = !!picked && keyOf(picked) === keyOf(source)
-            return (
-              <button key={keyOf(source)} type="button" role="radio" aria-checked={on} className={cx(on && 'on')} onClick={() => setPicked(source)}>
-                <span className="picture">{pictures[keyOf(source)] ? <img src={pictures[keyOf(source)]} alt="" /> : <Icon name="screen" size={28} />}</span>
-                <b>{name}{on && <Icon name="check" size={16} />}</b><small>{about}</small>
-              </button>
-            )
-          })}
+      {!byPage && (
+        <div className="sources">
+          {!found ? <Loading error={error} retry={load} /> : (
+            <div role="radiogroup" aria-label="What to share">
+              {tab === 'screen' && <SeesAll what="this screen" />}
+              {!list.length && <p className="hint">No {tab === 'window' ? 'open windows were' : 'screens were'} found.</p>}
+              {!!seen.length && <div className={cx('grid', tab === 'screen' && 'two')}>{seen.map(choice)}</div>}
+              {!!minimized.length && <><h3>Minimized</h3><div className="grid">{minimized.map(choice)}</div></>}
+            </div>
+          )}
         </div>
       )}
-      <div className="share-options">
-        <div>
-          <h3>Quality</h3>
-          <div className="row" role="group" aria-label="Size">{sizes.map((h) => <Button key={String(h)} className={cx(h === height && 'on')} aria-pressed={h === height} title={h === null ? 'As large as what you share' : undefined} onClick={() => setHeight(h)}>{sizeName(h)}</Button>)}</div>
-          <div className="row" role="group" aria-label="Frames a second">{rates.map((f) => <Button key={f} className={cx(f === fps && 'on')} aria-pressed={f === fps} onClick={() => setFps(f)}>{f} fps</Button>)}</div>
+      {byPage && <SeesAll what="a shared screen" />}
+      <div className="share-tray">
+        <div className="share-options">
+          <div>
+            <h3>Resolution</h3>
+            <div className="segments" role="group" aria-label="Resolution">{sizes.map((h) => <button key={String(h)} type="button" aria-pressed={h === height} title={h === null ? 'As large as what you share' : undefined} onClick={() => setHeight(h)}>{sizeName(h)}</button>)}</div>
+          </div>
+          <div>
+            <h3>Frames a second</h3>
+            <div className="segments" role="group" aria-label="Frames a second">{rates.map((f) => <button key={f} type="button" aria-pressed={f === fps} onClick={() => setFps(f)}>{f}</button>)}</div>
+          </div>
+          {byPage ? <p className="hint">Sound isn't shared from Linux yet.</p> : tab === 'window'
+            ? <Check on={sound} onChange={setSound} title="Share this app's sound" hint="Your other apps stay private" />
+            : <Check on={sound} onChange={setSound} title="Share this PC's sound" hint="All but your friends' voices" />}
         </div>
-        {byPage ? <p className="hint">Sound isn't shared from Linux yet.</p> : tab === 'window'
-          ? <Check on={sound} onChange={setSound} title="Share the sound of this app" hint="Only this app. Your other apps stay private." />
-          : <Check on={sound} onChange={setSound} title="Share this PC's sound" hint="Everything you hear, except your friends' voices." />}
+        {error && (found || byPage) && <p className="error" role="alert">{error}</p>}
+        <footer>
+          <p className="hint">{routes.share === 'server'
+            ? `${upload}. The server sends as much again to each person watching.`
+            : `${upload} for each person watching. It goes straight to them, so they can see your IP address.`}</p>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button look="main" icon="share" busy={busy} disabled={!picked && !byPage} onClick={start}>Start sharing</Button>
+        </footer>
       </div>
-      {(byPage || tab === 'screen') && <p className="card warn"><Icon name="warn" size={18} />Everyone watching sees everything on {byPage ? 'a shared screen' : 'this screen'}, notifications and messages too.</p>}
-      {error && (found || byPage) && <p className="error" role="alert">{error}</p>}
-      <footer className="split">
-        <p className="hint">{routes.share === 'server'
-          ? `Uses about ${Math.round(mbps * 10) / 10} Mbps of your upload, and the same from the server for each person watching.`
-          : `Goes straight to who watches, and uses about ${Math.round(mbps * 10) / 10} Mbps of your upload for each of them. Your IP address is visible to them.`}</p>
-        <Button onClick={onClose}>Cancel</Button>
-        <Button look="main" icon="share" busy={busy} disabled={!picked && !byPage} onClick={start}>Start sharing</Button>
-      </footer>
     </>
   )
 }
+
+const SeesAll = ({ what }: { what: string }) => <p className="card warn"><Icon name="warn" size={18} />Everyone watching sees everything on {what}, notifications and messages too.</p>

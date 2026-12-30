@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Without it macOS ends the app when it asks for the microphone. -->
+  <key>NSMicrophoneUsageDescription</key>
+  <string>So your friends hear you in voice rooms. Hearth only listens while you are in one, or test your microphone.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>To reach Fireshare servers on your own network, and friends who are on it too.</string>
+  <!-- Servers on a home network may have no encryption, which the app asks about first. What the
+       window may connect to is up to its own policy (tauri.conf.json and protocols.rs). -->
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsArbitraryLoadsInWebContent</key>
+    <true/>
+  </dict>
+</dict>
+</plist>

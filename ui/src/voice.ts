@@ -2,7 +2,7 @@
 // frame (voice/voice.ts), which does the actual talking.
 import { useSyncExternalStore } from 'react'
 import { type Chime, type Device, type Ended, type FromVoice, type Hold, QUIETEST, type Signal, type Sound, type ToVoice } from '../voice/messages'
-import { call, failure, host, listen, type OutWindow, VOICE } from './bridge'
+import { call, failure, host, listen, MAC, type OutWindow, VOICE } from './bridge'
 import type { InVoice, Message, Route } from './types'
 import { fileOf, isOn, keepFile, loudOf, MOST } from './sounds'
 import { ask, complain, get, liveOf, note, open, saveSettings, tell } from './store'
@@ -483,6 +483,7 @@ const ENDED: Record<Ended, string> = {
 export function begin() {
   listen<News>('rooms', roomsNews)
   listen<{ server: string }>('signed_out', ({ server }) => { if (server === v.server && onlyDirect) off() })
+  listen<{ server: string }>('unfit', ({ server }) => { if (server === v.server) off() })
   listen<ShareNews>('share', shareNews)
   startPageShare()
   listen<Sent>('upload', uploadNews)
@@ -534,7 +535,7 @@ export function begin() {
       case 'signal': return v.server ? signalTo(v.server, m.to, m.data) : undefined
       case 'mic':
         set({ mic: m.ok ? 'ok' : m.why ?? 'none' })
-        if (!m.ok) note({ blocked: 'Windows doesn\'t let Hearth use the microphone. Allow it in Windows\' privacy settings.', busy: 'Another program is keeping the microphone to itself.', none: 'No microphone was found. You can still listen.' }[m.why ?? 'none'], true)
+        if (!m.ok) note({ blocked: MAC ? 'macOS doesn\'t let Hearth use the microphone. Allow it in System Settings, under Privacy & Security.' : 'Windows doesn\'t let Hearth use the microphone. Allow it in Windows\' privacy settings.', busy: 'Another program is keeping the microphone to itself.', none: 'No microphone was found. You can still listen.' }[m.why ?? 'none'], true)
         return
       case 'watch':
         if (v.watching?.user !== m.user) return

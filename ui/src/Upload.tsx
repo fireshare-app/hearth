@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { host } from './bridge'
 import { Icon } from './icons'
 import { GamePicker, TagPicker, useGames } from './Library'
-import { addFiles, ask, can, changeSending, complain, dropUpload, has, type Sending, startUpload, useLive, useStore } from './store'
+import { addFiles, ask, can, changeSending, complain, dropUpload, has, mayPublish, type Sending, startUpload, useLive, useStore } from './store'
 import type { Tag } from './types'
 import { bytes, Button, Check, cx, Empty, Field, IconButton, Select, TextField, useLoad } from './ui'
 
@@ -59,6 +59,10 @@ export function UploadPage({ server }: { server: string }) {
   )
 }
 
+export const SEEN: { value: 'public' | 'private'; name: string }[] = [{ value: 'public', name: 'Public' }, { value: 'private', name: 'Private' }]
+export const seenBy = (hidden: boolean | undefined) => (hidden === undefined ? 'The server\'s owner decided whether new uploads start public or private.'
+  : hidden ? 'Only people with an account that may see private media find it. A link to it still opens.' : 'Everyone who can open this server sees it, in a room and in its library.')
+
 /** What can be said about a file before it is sent. */
 export function Fields({ server, s }: { server: string; s: Sending }) {
   const { me } = useLive(server)
@@ -73,6 +77,14 @@ export function Fields({ server, s }: { server: string; s: Sending }) {
       <GamePicker games={games} value={s.details.game_id ?? null} disabled={fixed} onChange={(id) => put({ game_id: id ?? undefined })} />
       {!!folders?.folders.length && <Field label="Folder">{(id) => <Select id={id} disabled={fixed} value={s.details.folder ?? folders.default_folder ?? folders.folders[0]} onChange={(folder) => put({ folder })} options={folders.folders.map((f) => ({ value: f, name: f }))} />}</Field>}
       {can(me, 'manage_tags') && <div className="field"><label>Tags</label><TagPicker server={server} tags={tags} mayMake onChange={(t) => { setTags(t); put({ tag_ids: t.map((x) => x.id) }) }} /></div>}
+      {has(me, 'private_uploads') && (
+        <Field label="Who can see it" hint={seenBy(s.details.private)}>
+          {(id) => <Select id={id} disabled={fixed} value={s.details.private === undefined ? 'server' : s.details.private ? 'private' : 'public'} onChange={(v) => put({ private: v === 'server' ? undefined : v === 'private' })} options={[
+            ...(s.details.private === undefined || !s.inRoom ? [{ value: 'server', name: 'As the server is set' }] : []),
+            ...(mayPublish(me) ? [{ value: 'public', name: 'Public' }] : []), { value: 'private', name: 'Private' },
+          ]} />}
+        </Field>
+      )}
       {has(me, 'chat_only') && (
         <Check on={!!s.details.chat_only} disabled={fixed} onChange={(chat_only) => put({ chat_only })} title="Keep it out of the website" hint="It's seen in the app, and left out of Home, Videos and Images on the website. An administrator can add it there later." />
       )}
@@ -81,7 +93,10 @@ export function Fields({ server, s }: { server: string; s: Sending }) {
 }
 
 function About({ server, s }: { server: string; s: Sending }) {
-  const rooms = useLive(server).rooms.filter((r) => r.kind === 'text' || r.id === s.postTo)
+  const live = useLive(server)
+  const rooms = live.rooms.filter((r) => r.kind === 'text' || r.id === s.postTo)
+  // In a room it is for everyone there, unless its privacy was chosen already.
+  const post = (on: boolean) => changeSending(s.key, { postTo: on ? rooms[0].id : null, ...(on && s.details.private === undefined && has(live.me, 'private_uploads') && mayPublish(live.me) && { details: { ...s.details, private: false } }) })
   const fixed = s.state !== 'draft' && s.state !== 'failed'
   return (
     <fieldset className="card stack about-upload" disabled={fixed}>
@@ -89,7 +104,7 @@ function About({ server, s }: { server: string; s: Sending }) {
       <Fields server={server} s={s} />
       {rooms.length > 0 && (
         <>
-          <Check on={s.postTo !== null} disabled={fixed} onChange={(on) => changeSending(s.key, { postTo: on ? rooms[0].id : null })} title="Post it when it's ready" />
+          <Check on={s.postTo !== null} disabled={fixed} onChange={post} title="Post it when it's ready" />
           {s.postTo !== null && <Select label="Room" disabled={fixed} value={s.postTo} onChange={(postTo) => changeSending(s.key, { postTo })} options={rooms.map((r) => ({ value: r.id, name: `#${r.name}` }))} />}
         </>
       )}

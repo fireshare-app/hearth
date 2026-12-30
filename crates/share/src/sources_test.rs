@@ -19,6 +19,10 @@ pub fn preview(_source: &Source) -> Option<String> {
     None
 }
 
+pub fn icon(_handle: i64) -> Option<String> {
+    None
+}
+
 pub fn size(_source: &Source) -> Option<(u32, u32)> {
     Some((1280, 720))
 }

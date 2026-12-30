@@ -13,7 +13,7 @@ pub mod windows;
 
 use crate::app::Emit;
 use crate::share::{self, Places};
-use crate::{Error, Result, media};
+use crate::{Error, Result, disk, media};
 use base64::Engine as _;
 use fireshare_share::protocol::{Codec, Event, Record, Replay, Request, Source, Stopped};
 use games::{Game, Known, Watch};
@@ -141,7 +141,7 @@ impl Capture {
 
     fn with(data: &Path, places: Places, emit: Emit, drive: Box<dyn Drive + Send + Sync>) -> Arc<Capture> {
         let file = data.join("capture.json");
-        let read: Value = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+        let read: Value = disk::read(&file).unwrap_or(Value::Null);
         let settings = Settings::read(&read);
         let library = Library::open(&data.join("library.json"), &root_of(&settings));
         Arc::new(Capture {
@@ -669,13 +669,7 @@ impl Capture {
     }
 
     fn save(&self, next: Settings) -> Result<()> {
-        let failed = |_| Error::new("store", "The settings could not be saved.");
-        let text = serde_json::to_vec_pretty(&next).unwrap_or_default();
-        if let Some(folder) = self.file.parent() {
-            std::fs::create_dir_all(folder).map_err(failed)?;
-        }
-        std::fs::write(self.file.with_extension("new"), text).map_err(failed)?;
-        std::fs::rename(self.file.with_extension("new"), &self.file).map_err(failed)?;
+        disk::write(&self.file, &serde_json::to_vec_pretty(&next).unwrap_or_default()).map_err(|_| Error::new("store", "The settings could not be saved."))?;
         *self.settings.lock().unwrap() = next;
         Ok(())
     }

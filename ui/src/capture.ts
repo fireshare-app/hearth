@@ -36,7 +36,7 @@ export type Recording = {
   id: number; kind: 'session' | 'clip'; title: string; game: string; folder: string; file: string; when: number; seconds: number; size: number
   marks: number[]; kept: boolean; made: boolean; open: boolean; making: boolean; picture: boolean
   on: { server: string; video: string | null }[]
-  send: { server: string; asked: boolean; why: string | null; code: string | null; refused: boolean } | null
+  send: { server: string; asked: boolean; private?: boolean | null; why: string | null; code: string | null; refused: boolean } | null
 }
 export type LiveNow = {
   screen: boolean; game: string; auto: boolean; file: boolean; started: boolean; replay: boolean; stopping: boolean; muted: boolean

@@ -9,8 +9,10 @@ use serde::{Deserialize, Serialize};
 pub enum Request {
     /// What there is to share. Answered with `Event::Sources`.
     List,
-    /// A small picture of one of them. Answered with `Event::Preview`, or nothing.
+    /// A small picture of one of them. Answered with `Event::Preview`.
     Preview { source: Source },
+    /// The icon of a window's app. Answered with `Event::Icon`.
+    Icon { handle: i64 },
     Start(Box<Start>),
     SetBitrate { kbps: u32 },
     Stop,
@@ -171,7 +173,9 @@ pub const TRACKS: u32 = 4;
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
     Sources { windows: Vec<Window>, screens: Vec<Screen> },
+    /// `image` is empty when it can't be pictured, as here below when it has no icon.
     Preview { source: Source, image: String },
+    Icon { handle: i64, image: String },
     /// OBS is set up and connecting.
     Starting { encoder: String },
     Live { width: u32, height: u32, fps: u32, encoder: String },
@@ -222,6 +226,7 @@ pub enum Stopped {
 pub struct Window {
     pub handle: i64,
     pub title: String,
+    /// The name people know it by, or its file's when it says none.
     pub program: String,
     pub minimized: bool,
 }

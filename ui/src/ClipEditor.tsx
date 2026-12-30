@@ -4,6 +4,7 @@ import { type KeyboardEvent, type PointerEvent as Point, useEffect, useMemo, use
 import { call, failure, media } from './bridge'
 import { when } from './CapturePages'
 import { amount, clipMbps, type Codec, long, openCapture, target, useCapture } from './capture'
+import { SEEN } from './Upload'
 import { tracksOf } from './CaptureSettings'
 import { Icon } from './icons'
 import { note, useStore } from './store'
@@ -73,6 +74,7 @@ function Editor({ about, item }: { about: About; item: NonNullable<ReturnType<ty
   const home = target(item.folder)
   const [uploads, setUploads] = useState(s.folders[item.folder]?.clips ?? s.up_clips)
   const [to, setTo] = useState(servers.some((x) => x.id === home) ? home! : servers[0]?.id ?? '')
+  const [hidden, setHidden] = useState(s.private)
   const [busy, setBusy] = useState(false)
   const more = length > span
   const [whole, setWhole] = useState<number[]>([])
@@ -218,7 +220,7 @@ function Editor({ about, item }: { about: About; item: NonNullable<ReturnType<ty
       if (cut.text.trim()) draw(canvas, cut.text, Math.round(frame.w), Math.round(frame.h))
       await call('capture_clip', {
         id: item.id, title, from: cut.a, to: cut.b, speed: cut.speed, frame: cut.frame, loud: cut.loud, bright: cut.bright, contrast: cut.contrast, saturate: cut.saturate, quality,
-        text: cut.text.trim() ? canvas.toDataURL('image/png') : null, upload: uploads && to ? to : null,
+        text: cut.text.trim() ? canvas.toDataURL('image/png') : null, upload: uploads && to ? to : null, private: hidden,
       })
       note('The clip is being made.')
       openCapture('clips')
@@ -310,6 +312,7 @@ function Editor({ about, item }: { about: About; item: NonNullable<ReturnType<ty
           <div className="ed-save">
             <label className="cap-field">Quality<Select value={quality} onChange={setQuality} options={[{ value: 'set', name: 'As in settings' }, { value: 'same', name: 'Same as the session' }, { value: 'small', name: 'Small, 720p' }]} /></label>
             <div className="ed-upload"><label><input type="checkbox" checked={uploads && !!to} disabled={!to} onChange={(e) => setUploads(e.target.checked)} />Upload to</label><Select label="Server for this clip" value={to} disabled={!servers.length} onChange={setTo} options={servers.length ? servers.map((x) => ({ value: x.id, name: x.name })) : [{ value: '', name: 'Signed out' }]} /></div>
+            {uploads && to && <label className="cap-field">Who can see it<Select value={hidden ? 'private' : 'public'} onChange={(v) => setHidden(v === 'private')} options={SEEN} /></label>}
             <small><b>{Math.round(played)} seconds</b>, about {amount(played * mbps / 8 * 1e6)} at {Math.min(height, about.height)}p, {constant ? `quality ${s.clip_level}` : `${mbps} Mbps`}{about.hdr && !(same && only) && ', in normal colors instead of HDR'}{same && only && '. Only cut, so it\'s quick, and may start up to 2 seconds early'}</small>
             <button type="button" className="plain-button main ed-done" disabled={busy} onClick={() => void save()}>Save clip</button>
           </div>

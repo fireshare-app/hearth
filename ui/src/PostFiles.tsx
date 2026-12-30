@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { media } from './bridge'
 import { amount, long, useCapture } from './capture'
 import { Icon } from './icons'
-import { changeSending, dropUpload, type Sending, startUpload, useStore } from './store'
+import { changeSending, dropUpload, mayPublish, type Sending, startUpload, useLive, useStore } from './store'
 import { Avatar, Button, bytes, clock, cx, IconButton, Modal, nameColorOf, SlidingTitle } from './ui'
 import { Fields, progress } from './Upload'
 
@@ -37,10 +37,16 @@ export function PostFiles({ server, room, name }: { server: string; room: number
 
 /** A file that goes with the message being written. */
 export function Waiting({ s }: { s: Sending }) {
+  const { me } = useLive(s.server)
+  const hidden = s.details.private
   return (
     <div className="file slides">
       {s.recording ? <img src={media('local', `/${s.recording}/picture`)} alt="" /> : <Icon name={s.kind ?? 'video'} size={24} />}
       <span><SlidingTitle>{s.details.title || s.name}</SlidingTitle><small>{bytes(s.size)}</small></span>
+      {hidden !== undefined && mayPublish(me) && (
+        <button type="button" className="seen-by" aria-pressed={hidden} aria-label={`Private: ${s.details.title || s.name}`} title={hidden ? 'Only people who may see private media see it. Click to make it public.' : 'Everyone on the server can see it. Click to make it private.'}
+          onClick={() => changeSending(s.key, { details: { ...s.details, private: !hidden } })}><Icon name={hidden ? 'lock' : 'people'} size={13} />{hidden ? 'Private' : 'Public'}</button>
+      )}
     </div>
   )
 }

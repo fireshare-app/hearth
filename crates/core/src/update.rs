@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-const LIST: &str = "https://github.com/fireshare-app/fireshare-desktop/releases/latest/download/latest.json";
+const LIST: &str = "https://github.com/fireshare-app/hearth/releases/latest/download/latest.json";
 /// Empty until the owner has made one: then the app says which version it is, and no more.
 const KEY: &str = include_str!("../update.pub");
 /// What a release has for a system: its name in the list, and how its file's name ends.
@@ -25,6 +25,9 @@ struct System { platform: &'static str, ending: &'static str }
 const WINDOWS: System = System { platform: "windows-x86_64", ending: "x64-setup.exe" };
 const LINUX: System = System { platform: "linux-x86_64", ending: "x64-linux.tar.gz" };
 const OURS: System = if cfg!(windows) { WINDOWS } else { LINUX };
+/// On a Mac a newer version is downloaded and put in place by hand, for now. Without a key the
+/// app says so, and never looks for what is meant for another system.
+const HERE: &str = if cfg!(target_os = "macos") { "" } else { KEY };
 const LARGEST: usize = 300 * 1024 * 1024;
 /// How often an app that is left running looks.
 pub const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
@@ -58,11 +61,10 @@ pub struct Updates {
     emit: Emit,
 }
 
-/// "1.2.3", and nothing after it.
-fn number(version: &str) -> Option<[u64; 3]> {
-    let mut parts = version.strip_prefix('v').unwrap_or(version).split('.').map(|p| p.parse::<u64>().ok());
-    let number = [parts.next()??, parts.next()??, parts.next()??];
-    parts.next().is_none().then_some(number)
+/// "1.2.3", or "1.2.3-beta" of one that comes before it. It becomes part of a file's name, and
+/// has nothing in it but letters, digits, dots and dashes.
+fn number(version: &str) -> Option<semver::Version> {
+    semver::Version::parse(version.strip_prefix('v').unwrap_or(version)).ok().filter(|v| v.build.is_empty())
 }
 
 /// Both halves of a key, and signatures, come from Tauri as Base64 of what minisign writes.
@@ -127,7 +129,7 @@ impl Updates {
     pub fn new(data: &Path, emit: Emit) -> Updates {
         // To try it out with a list and a key of one's own. Not in a release.
         let own = |name: &str| if cfg!(debug_assertions) { std::env::var(name).ok() } else { None };
-        Updates::from(OURS, &own("FIRESHARE_UPDATE_LIST").unwrap_or_else(|| LIST.into()), &own("FIRESHARE_UPDATE_KEY").unwrap_or_else(|| KEY.into()), env!("CARGO_PKG_VERSION"), data, emit)
+        Updates::from(OURS, &own("FIRESHARE_UPDATE_LIST").unwrap_or_else(|| LIST.into()), &own("FIRESHARE_UPDATE_KEY").unwrap_or_else(|| HERE.into()), env!("CARGO_PKG_VERSION"), data, emit)
     }
 
     fn from(system: System, list: &str, public: &str, version: &str, data: &Path, emit: Emit) -> Updates {
@@ -331,9 +333,12 @@ mod tests {
 
     #[test]
     fn numbers() {
-        assert_eq!(number("v1.2.3"), Some([1, 2, 3]));
-        assert!(number("0.10.0") > number("0.9.12"));
-        for bad in ["", "1.2", "1.2.3.4", "1.2.3-beta", "1.2.x", "../1.2.3"] {
+        assert_eq!(number("v1.2.3"), Some(semver::Version::new(1, 2, 3)));
+        for (new, old) in [("0.10.0", "0.9.12"), ("0.0.1-beta.2", "0.0.1-beta"), ("0.0.1-beta.10", "0.0.1-beta.9"),
+                           ("0.0.2-beta", "0.0.1-beta.3"), ("0.0.1", "0.0.1-beta.3"), ("1.0.0", "0.0.9-beta")] {
+            assert!(number(new) > number(old), "{new} after {old}");
+        }
+        for bad in ["", "1.2", "1.2.3.4", "1.2.3-", "1.2.3-../x", "1.2.3-a/b", "1.2.3+more", "1.2.x", "../1.2.3"] {
             assert_eq!(number(bad), None, "{bad}");
         }
     }

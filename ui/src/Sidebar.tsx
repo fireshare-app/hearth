@@ -1,6 +1,6 @@
 import { type ButtonHTMLAttributes, type KeyboardEvent, useRef, useState } from 'react'
 import { RecordingDock } from './CapturePages'
-import { LINUX } from './bridge'
+import { LINUX, MAC } from './bridge'
 import { openCapture, useCapture } from './capture'
 import { EditProfile } from './EditProfile'
 import { useHasGames } from './Games'
@@ -31,7 +31,7 @@ export function Rail() {
   const live = useStore((s) => s.live)
   return (
     <nav className="rail" aria-label="Capture, servers and settings">
-      {servers.length > 0 && !LINUX && <><button type="button" className="capture" title="Game capture" aria-label={recording ? 'Game capture, recording' : 'Game capture'} aria-current={capture} onClick={() => openCapture()}><Icon name="camera" size={24} />{recording && <b>REC</b>}</button>
+      {servers.length > 0 && !LINUX && !MAC && <><button type="button" className="capture" title="Game capture" aria-label={recording ? 'Game capture, recording' : 'Game capture'} aria-current={capture} onClick={() => openCapture()}><Icon name="camera" size={24} />{recording && <b>REC</b>}</button>
       {!Object.keys(posts).length && <hr />}</>}
       {Object.keys(posts).length > 0 && <><button type="button" className="capture" title="Private messages" aria-label={`Private messages${written ? `, ${written} unread` : asks ? ', a PC waits to be approved' : ''}`} aria-current={inbox} onClick={() => openInbox(...lastTalk(posts))}><Icon name="chat" size={24} />{written > 0 ? <em>{written > 99 ? '99+' : written}</em> : asks && <em className="asks">!</em>}</button>
       <hr /></>}
@@ -39,7 +39,7 @@ export function Rail() {
         const l = live[s.id]
         const unread = !!l && l.rooms.some((r) => isUnread(l, r.id))
         return (
-          <button key={s.id} type="button" title={s.name + (s.id === home ? ', your home server' : '')} aria-label={s.name + (s.id === home ? ', your home server' : '') + (unread ? ', unread messages' : '')} aria-current={s.id === now} onClick={() => open(s.id)} className={cx(!s.signed_in && 'out')}>
+          <button key={s.id} type="button" title={s.name + (s.id === home ? ', your home server' : '') + (l?.unfit ? ', needs an update' : '')} aria-label={s.name + (s.id === home ? ', your home server' : '') + (unread ? ', unread messages' : '') + (l?.unfit ? ', needs an update' : '')} aria-current={s.id === now} onClick={() => open(s.id)} className={cx((!s.signed_in || l?.unfit) && 'out')}>
             <ServerIcon name={s.name} picture={s.picture} />{s.id === home && <span className="home"><Icon name="home" size={14} /></span>}{unread && s.id !== now && <i />}
           </button>
         )
@@ -106,7 +106,7 @@ function VoiceItem({ server, room, look, on }: { server: string; room: Room; loo
 export function VoicePanel() {
   const v = useVoice()
   const room = useStore((s) => liveOf(s, v.server).rooms.find((r) => r.id === v.room)?.name)
-  const mayShare = useStore((s) => can(liveOf(s, v.server).me, 'share_screen'))
+  const mayShare = useStore((s) => !MAC && can(liveOf(s, v.server).me, 'share_screen'))
   const [sharing, setSharing] = useState(false)
   if (v.state === 'off') return null
   return (

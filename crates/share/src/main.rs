@@ -37,9 +37,13 @@ fn main() {
                 say(&Event::Sources { windows, screens });
             }
             Ok(Request::Preview { source }) => {
-                if let Some(image) = sources::preview(&source) {
-                    say(&Event::Preview { source, image });
-                }
+                // Said when there is none too, or the app waits for it.
+                let image = sources::preview(&source).unwrap_or_default();
+                say(&Event::Preview { source, image });
+            }
+            Ok(Request::Icon { handle }) => {
+                let image = sources::icon(handle).unwrap_or_default();
+                say(&Event::Icon { handle, image });
             }
             Ok(Request::Devices) => {
                 let (microphones, speakers, one_for_both) = sources::devices();

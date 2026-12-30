@@ -2,7 +2,7 @@
 //! holds what a file can't say, such as which this app made and which to keep.
 use super::clips::Edit;
 use super::names;
-use crate::{Error, Result};
+use crate::{Error, Result, disk};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
@@ -72,6 +72,9 @@ pub struct Send {
     pub server: String,
     /// Someone asked for it, so it goes before what goes by itself.
     pub asked: bool,
+    /// Whether someone chose who can see it. None: as the settings say.
+    #[serde(default)]
+    pub private: Option<bool>,
     /// Why it isn't on its way, in words. It's tried again unless it was refused.
     #[serde(default)]
     pub why: Option<String>,
@@ -84,7 +87,7 @@ pub struct Send {
 
 impl Send {
     pub fn to(server: String, asked: bool) -> Send {
-        Send { server, asked, why: None, code: None, refused: false }
+        Send { server, asked, private: None, why: None, code: None, refused: false }
     }
 }
 
@@ -170,7 +173,7 @@ pub fn now() -> u64 {
 
 impl Library {
     pub fn open(file: &Path, root: &Path) -> Library {
-        let mut saved: Saved = std::fs::read(file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let mut saved: Saved = disk::read(file).unwrap_or_default();
         // One that was edited can't name a place outside its folder.
         saved.items.retain(|i| [&i.folder, &i.file].iter().all(|n| is_name(n)));
         let mut library = Library { file: file.into(), root: root.into(), saved };
@@ -327,11 +330,7 @@ impl Library {
     }
 
     pub fn save(&self) {
-        let new = self.file.with_extension("new");
-        let _ = self.file.parent().map(std::fs::create_dir_all);
-        if std::fs::write(&new, serde_json::to_vec(&self.saved).unwrap_or_default()).is_ok() {
-            let _ = std::fs::rename(&new, &self.file);
-        }
+        let _ = disk::write(&self.file, &serde_json::to_vec(&self.saved).unwrap_or_default());
     }
 }
 

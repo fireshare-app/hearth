@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs a package of Hearth for Linux in an empty home, opens it with a stand-in for the
 # browser, and removes it again.
-#   sh tools/try-linux.sh target/linux/Hearth_0.1.0_x64-linux.tar.gz
+#   sh tools/try-linux.sh target/linux/Hearth_0.0.1-beta_x64-linux.tar.gz
 set -e
 package=$(readlink -f "$1")
 HOME=$(mktemp -d)

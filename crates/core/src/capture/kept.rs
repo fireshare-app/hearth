@@ -40,7 +40,7 @@ fn with_kept(settings: &Settings, kept: &Value) -> Settings {
 }
 
 impl App {
-    /// What the home server keeps. Err with "missing" when it's too old to.
+    /// What the home server keeps. None when that is nothing yet.
     async fn kept(&self, home: &str) -> Result<Option<Value>> {
         let (api, token) = self.known(home)?;
         let result = api.ask(&token, "GET", PATH, &[], None).await;
@@ -132,8 +132,9 @@ pub async fn run(app: Arc<App>) {
                 let _ = std::fs::write(&file, serde_json::to_vec_pretty(&next).unwrap_or_default());
                 (asked, common) = (Some(home), Some(next));
             }
-            // Signed out, away, or too old for it. It may be updated one day.
-            Err(e) => tokio::time::sleep(Duration::from_secs(if e.code == "missing" { 3600 } else { 60 })).await,
+            // Signed out, away, or too old for it, which it says by refusing a device what it
+            // doesn't know. It may be updated one day.
+            Err(e) => tokio::time::sleep(Duration::from_secs(if matches!(e.code, "refused" | "gone") { 3600 } else { 60 })).await,
         }
     }
 }

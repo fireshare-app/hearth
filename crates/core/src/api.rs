@@ -9,8 +9,11 @@ use serde_json::{Value, json};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-/// The newest version of the server's app API this app knows.
+/// The newest version of the server's app API this app knows, and the oldest it still works with.
+/// Something new a server can do is no version of its own: it's in `features`, and what isn't there
+/// is left out. API goes up along with the server's API_VERSION, OLDEST once older ones are given up.
 const API: u64 = 1;
+const OLDEST: u64 = 1;
 /// The most an answer may be. A library of ten thousand clips is some 15 MB.
 const MOST: usize = 48 * 1024 * 1024;
 
@@ -25,6 +28,18 @@ pub struct Info {
     pub account_requests: bool,
     #[serde(default)]
     pub picture: Option<String>,
+}
+
+/// Whether an app and a server, each good for a range of versions, have one in common. If not,
+/// it's the older of the two that has to be updated.
+fn agree((oldest, newest): (u64, u64), (servers_oldest, servers_newest): (u64, u64)) -> Result<()> {
+    if newest < servers_oldest {
+        return Err(Error::new("old_app", "This server needs a newer version of Hearth. Update the app to use it."));
+    }
+    if servers_newest < oldest {
+        return Err(Error::new("old_server", "This server's Fireshare is too old for this version of Hearth. Its owner has to update it."));
+    }
+    Ok(())
 }
 
 /// The picture a server has for itself, as the interface may show it: small, and nothing but WebP.
@@ -101,9 +116,9 @@ impl Api {
         if found["fireshare"] != true {
             return Err(not());
         }
-        if found["api"].as_u64().is_none_or(|v| v > API) {
-            return Err(Error::new("old_app", "This server is newer than the app. Update the app to use it."));
-        }
+        let newest = found["api"].as_u64().ok_or_else(not)?;
+        // One that doesn't say works with no older app than itself.
+        agree((OLDEST, API), (found["api_oldest"].as_u64().unwrap_or(newest), newest))?;
         let mut info: Info = serde_json::from_value(found).map_err(|_| not())?;
         if info.hearth == "off" {
             return Err(Error::new("hearth_off", "Hearth is turned off on this server. Its owner can turn it on."));
@@ -262,6 +277,16 @@ mod tests {
                      "/api//app/login", "/api/app/log%69n", "/login", "/_hearth/", "/_voice/rtc"] {
             assert!(!may_ask(&Method::POST, path), "{path}");
         }
+    }
+
+    #[test]
+    fn the_older_one_has_to_be_updated() {
+        let who = |app, server| agree(app, server).err().map(|e| e.code);
+        for (app, server) in [((1, 1), (1, 1)), ((1, 1), (1, 3)), ((1, 3), (1, 1)), ((2, 3), (3, 5)), ((3, 5), (2, 3))] {
+            assert_eq!(who(app, server), None, "{app:?} {server:?}");
+        }
+        assert_eq!(who((1, 1), (2, 3)), Some("old_app"));
+        assert_eq!(who((2, 3), (1, 1)), Some("old_server"));
     }
 
     #[test]

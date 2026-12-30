@@ -149,7 +149,7 @@ impl Share {
             *picker = None;
             return Err(Error::new("share", "The sharing part of the app stopped. Try again."));
         }
-        // A window that can't be pictured has no answer, which is ordinary.
+        // One that hangs is left be after a while.
         Ok(tokio::time::timeout(Duration::from_secs(4), rx).await.ok().and_then(|r| r.ok()))
     }
 
@@ -162,7 +162,14 @@ impl Share {
 
     pub async fn preview(&self, source: Source) -> Result<Option<String>> {
         Ok(match self.ask(Request::Preview { source: source.clone() }).await? {
-            Some(Event::Preview { source: s, image }) if s == source => Some(image),
+            Some(Event::Preview { source: s, image }) if s == source && !image.is_empty() => Some(image),
+            _ => None,
+        })
+    }
+
+    pub async fn icon(&self, handle: i64) -> Result<Option<String>> {
+        Ok(match self.ask(Request::Icon { handle }).await? {
+            Some(Event::Icon { handle: h, image }) if h == handle && !image.is_empty() => Some(image),
             _ => None,
         })
     }

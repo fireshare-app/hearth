@@ -15,8 +15,8 @@ use std::time::Duration;
 #[derive(Default, Clone)]
 struct Kept(Arc<Mutex<HashMap<String, String>>>);
 impl Secrets for Kept {
-    fn get(&self, id: &str) -> Option<String> {
-        self.0.lock().unwrap().get(id).cloned()
+    fn get(&self, id: &str) -> Result<Option<String>> {
+        Ok(self.0.lock().unwrap().get(id).cloned())
     }
     fn set(&self, id: &str, token: &str) -> Result<()> {
         self.0.lock().unwrap().insert(id.into(), token.into());

@@ -21,6 +21,8 @@ export type Talk = { list: Message[]; quoted: Record<number, Message>; more: boo
 export type Live = {
   status: 'connecting' | 'online' | 'offline' | 'no_rooms'
   me: Me | null
+  /** Why this version of the app and the server's can't work together. */
+  unfit: Failure | null
   rooms: Room[]
   people: Person[]
   voice: Record<number, InVoice[]>
@@ -40,7 +42,7 @@ export type Live = {
 
 export type Sending = {
   key: number; id: number | null; server: string; file: number; name: string; size: number; kind: 'video' | 'image' | null
-  details: { title?: string; folder?: string; game_id?: number; tag_ids: number[]; chat_only?: boolean }
+  details: { title?: string; folder?: string; game_id?: number; tag_ids: number[]; chat_only?: boolean; private?: boolean }
   postTo: number | null
   /** One of this PC's clips, by its number. */
   recording?: number
@@ -107,13 +109,15 @@ export type State = {
   settings: Settings
   /** What is open over the app, and whether it is to fill the screen. */
   viewing: { server: string; media: Attached; full: boolean } | null
+  /** Whether the library shows a video or image without what is beside it. */
+  theater: boolean
   note: { text: string; bad: boolean; key: number } | null
   /** What went wrong with what is being written in a room, said at its message field. `at` is its `server/room`. */
   fieldNote: { at: string; text: string; key: number } | null
 }
 
 let state: State = {
-  started: false, servers: [], server: null, page: { at: 'home' }, capture: null, prefs: null, inbox: null, from: null, adding: null, live: {}, sending: [], writing: {}, settings: {}, viewing: null, note: null, fieldNote: null,
+  started: false, servers: [], server: null, page: { at: 'home' }, capture: null, prefs: null, inbox: null, from: null, adding: null, live: {}, sending: [], writing: {}, settings: {}, viewing: null, theater: false, note: null, fieldNote: null,
 }
 const watchers = new Set<() => void>()
 
@@ -127,7 +131,7 @@ export function useStore<T>(pick: (s: State) => T): T {
 }
 
 const NOTHING: Live = {
-  status: 'connecting', me: null, rooms: [], people: [], voice: {}, newest: {}, read: {}, talk: {}, typing: {}, pins: {},
+  status: 'connecting', me: null, unfit: null, rooms: [], people: [], voice: {}, newest: {}, read: {}, talk: {}, typing: {}, pins: {},
   share: { height: 1080, fps: 60, mbps: 8 },
   // A server from before there was a choice says nothing of it.
   routes: { share: 'server', voice: 'server' }, stun: [],
@@ -187,6 +191,10 @@ export async function start() {
     set({ servers: state.servers.map((x) => (x.id === server ? { ...x, signed_in: false } : x)) })
     if (s) note(`You were signed out of ${s.name}.`, true)
   })
+  listen<{ server: string; error: Failure }>('unfit', ({ server, error }) => {
+    setLive(server, { ...NOTHING, unfit: error })
+    lookAgain(server)
+  })
   listen<{ id: number; is: string; sent?: number; error?: Failure }>('upload', uploadNews)
   const [servers, settings] = await Promise.all([call<Server[]>('servers'), call<Settings>('settings')])
   set({ started: true, servers, settings, server: firstOf(servers, settings) })
@@ -196,24 +204,45 @@ export async function start() {
 /** What the app opens with: the home server, or the first on the list. Never game capture. */
 export const firstOf = (servers: Server[], settings: Settings) => (servers.find((s) => s.id === settings.home_server) ?? servers[0])?.id ?? null
 
-/** Takes up the name and picture the server goes by now, which its administrator can change. */
-export async function refresh(id: string) {
-  const now = await call<Server>('server_refresh', { server: id }).catch(() => null)
-  if (now) set({ servers: state.servers.map((s) => (s.id === id ? { ...s, name: now.name, picture: now.picture } : s)) })
+/** Takes up the name and picture the server goes by now, which its administrator can change.
+ *  Also whether its version still works with this app: when it doesn't, 'unfit' says so. */
+export async function refresh(id: string): Promise<'fits' | 'unfit' | 'unknown'> {
+  try {
+    const now = await call<Server>('server_refresh', { server: id })
+    set({ servers: state.servers.map((s) => (s.id === id ? { ...s, name: now.name, picture: now.picture } : s)) })
+    return 'fits'
+  } catch (e) { return isUnfit(failure(e)) ? 'unfit' : 'unknown' }
+}
+const isUnfit = (f: Failure) => f.code === 'old_app' || f.code === 'old_server'
+
+const looks = new Map<string, ReturnType<typeof setTimeout>>()
+/** Goes on asking a server that didn't fit, until it was updated. */
+function lookAgain(id: string) {
+  clearTimeout(looks.get(id))
+  looks.set(id, setTimeout(() => void retry(id), 60000))
+}
+export async function retry(id: string) {
+  if (!state.servers.some((s) => s.id === id && s.signed_in) || !liveOf(state, id).unfit) return
+  const now = await refresh(id)
+  if (now === 'unknown') return lookAgain(id)
+  if (now === 'unfit') return // It was said again, and is looked at again.
+  clearTimeout(looks.get(id))
+  await connect(id)
 }
 
 export async function connect(id: string) {
   setLive(id, { ...NOTHING })
+  const fits = refresh(id)
   try {
     const me = await ask<Me>(id, '/api/app/me')
+    if (await fits === 'unfit') return
     // A server whose owner hasn't turned rooms on. The connection goes on trying, and gets
     // through once they are.
     setLive(id, has(me, 'rooms') ? { me } : { me, status: 'no_rooms' })
-    void refresh(id)
     await call('rooms_open', { server: id })
   } catch (e) {
     const f = failure(e)
-    if (f.code === 'signed_out') return
+    if (f.code === 'signed_out' || isUnfit(f) || await fits === 'unfit') return
     setLive(id, { status: 'offline' })
     // The rooms connection tries again by itself, once there has been one.
     setTimeout(() => { if (state.servers.some((s) => s.id === id && s.signed_in) && !liveOf(state, id).me) void connect(id) }, 15000)
@@ -283,6 +312,9 @@ function heard(id: string, is: string, m?: Incoming) {
   }
   if (is === 'no_rooms') return setLive(id, { status: 'no_rooms' })
   if (is !== 'message' || !m) return
+  if (['message', 'edited', 'deleted', 'reactions', 'pinned'].includes(m.type)) {
+    for (const d of during) if (d.id === id && d.room === (m.room ?? m.message?.room)) d.said.push(m)
+  }
   switch (m.type) {
     case 'hello':
       if (liveOf(state, id).status === 'offline') void refresh(id)
@@ -345,9 +377,17 @@ async function catchUp(id: string) {
 type Pageful = { messages: Message[]; quoted: Message[]; more: boolean }
 const quotes = (p: Pageful) => Object.fromEntries(p.quoted.map((m) => [m.id, m]))
 
+/** What is said of a room while its messages are on their way. The answer may be from before it. */
+const during = new Set<{ id: string; room: number; said: Incoming[] }>()
+
 export async function loadTalk(id: string, room: number) {
-  const p = await ask<Pageful>(id, `/api/rooms/${room}/messages`)
-  setLive(id, (l) => ({ talk: { ...l.talk, [room]: { list: p.messages, quoted: quotes(p), more: p.more, loaded: true } } }))
+  const now = { id, room, said: [] as Incoming[] }
+  during.add(now)
+  try {
+    const p = await ask<Pageful>(id, `/api/rooms/${room}/messages`)
+    setLive(id, (l) => ({ talk: { ...l.talk, [room]: { list: p.messages, quoted: quotes(p), more: p.more, loaded: true } } }))
+  } finally { during.delete(now) }
+  for (const m of now.said) heard(id, 'message', m)
 }
 export async function loadOlder(id: string, room: number) {
   const talk = liveOf(state, id).talk[room]
@@ -470,7 +510,9 @@ let sendKey = 0
 export function addFiles(server: string, files: Picked[], room: number | null = null) {
   if (room !== null && files.length && !mayUpload(server, room)) return
   const good = files.filter((f) => f.kind)
-  const chat_only = room !== null && has(liveOf(state, server).me, 'chat_only')
+  // What is said in a room is for everyone there, and so is what is shown with it. Elsewhere the server's own setting holds.
+  const { me } = liveOf(state, server)
+  const shown = room !== null && has(me, 'private_uploads') && mayPublish(me) ? { private: false } : {}
   if (good.length < files.length) {
     const why = 'Hearth takes MP4, MOV, WebM, JPG, PNG, WebP, GIF and AVIF files. The others were left out.'
     if (room === null) note(why, true)
@@ -479,17 +521,21 @@ export function addFiles(server: string, files: Picked[], room: number | null = 
   if (!good.length) return
   const added: Sending[] = good.map((f) => ({
     key: ++sendKey, id: null, server, file: f.file, name: f.name, size: f.size, kind: f.kind, postTo: room, inRoom: room !== null, sent: 0, began: 0, state: 'draft',
-    details: { title: f.title ?? f.name.replace(/\.[^.]+$/, ''), tag_ids: [], chat_only },
+    details: { title: f.title ?? f.name.replace(/\.[^.]+$/, ''), tag_ids: [], ...shown },
   }))
   set({ sending: [...state.sending, ...added], ...(room === null && { page: { at: 'upload' }, from: null }) })
 }
-/** Puts one of this PC's clips with what is being written in a room, without asking anything more. */
-export async function addRecording(server: string, room: number, id: number, title: string) {
+
+/** Whether one may show what they upload to everyone. It takes the same right as changing it later. */
+export const mayPublish = (me: Me | null) => can(me, 'edit_own') || can(me, 'edit_any')
+
+/** Puts one of this PC's clips with what is being written in a room. Who can see it is on it there, to change. */
+export async function addRecording(server: string, room: number, id: number, title: string, hidden: boolean) {
   if (!mayUpload(server, room)) return
   try {
     const last = sendKey
     addFiles(server, (await call<Picked[]>('upload_recording', { id })).map((f) => ({ ...f, title })), room)
-    for (const s of state.sending.filter((x) => x.key > last && x.server === server)) changeSending(s.key, { recording: id, state: 'added' })
+    for (const s of state.sending.filter((x) => x.key > last && x.server === server)) changeSending(s.key, { recording: id, state: 'added', ...(hidden && s.details.private === false && { details: { ...s.details, private: true } }) })
   } catch (e) { noteAt(server, room, failure(e).text) }
 }
 export const changeSending = (key: number, c: Partial<Sending>) => set({ sending: state.sending.map((s) => (s.key === key ? { ...s, ...c } : s)) })

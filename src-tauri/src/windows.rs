@@ -39,7 +39,7 @@ fn dragged(app: &AppHandle, event: &DragDropEvent) {
 
 pub fn open(app: &App) -> tauri::Result<()> {
     let quiet = std::env::args().any(|a| a == "--quiet");
-    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("Hearth")
         .inner_size(1280.0, 800.0)
         .min_inner_size(940.0, 560.0)
@@ -54,8 +54,11 @@ pub fn open(app: &App) -> tauri::Result<()> {
         .on_permission_request(|_, kind| match kind {
             PermissionKind::Microphone | PermissionKind::Autoplay => PermissionResponse::Allow,
             _ => PermissionResponse::Deny,
-        })
-        .build()?;
+        });
+    // A Mac's own three buttons, over the app's title bar.
+    #[cfg(target_os = "macos")]
+    let builder = builder.decorations(true).title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
+    let window = builder.build()?;
     keep_movable(&window);
     let app_handle = app.handle().clone();
     window.on_window_event(move |event| match event {

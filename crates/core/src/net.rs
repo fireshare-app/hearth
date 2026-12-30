@@ -1,5 +1,5 @@
 //! Connecting: which addresses a name may lead to, and the HTTP clients.
-use crate::address::{Address, is_private, is_private_ip};
+use crate::address::{Address, is_private, is_private_ip, is_public_ip};
 use crate::{Error, Result};
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use std::net::SocketAddr;
@@ -23,7 +23,7 @@ impl Leads {
     fn allows(self, ip: std::net::IpAddr) -> bool {
         match self {
             Leads::Anywhere => true,
-            Leads::PublicOnly => !is_private_ip(ip) && !ip.is_unspecified() && !ip.is_multicast(),
+            Leads::PublicOnly => is_public_ip(ip),
             Leads::PrivateOnly => is_private_ip(ip),
         }
     }
