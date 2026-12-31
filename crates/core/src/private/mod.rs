@@ -4,20 +4,24 @@
 //!
 //! The keys are those of Olm, by the vodozemac library: every message has a key of its own that
 //! is thrown away after it, so one that gets out later opens none of the earlier ones.
+pub mod files;
 pub mod keys;
 pub mod vault;
 
 use crate::app::App;
-use crate::{Error, Result};
+use crate::{Error, Result, media, net};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD_NO_PAD as B64;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use futures_util::StreamExt;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::oneshot;
-use vault::{Got, Mail, Pc, Trust, Vault};
+use tokio::io::AsyncWriteExt;
+use tokio::sync::{Notify, oneshot};
+use vault::{Dropped, Got, Mail, Parcel, Pc, Trust, Vault, is_uid};
 
 /// How long a list of someone's PCs is good for. That one came or went the server says itself
 /// as something is sent; not that one was vouched for.
@@ -25,6 +29,16 @@ const FRESH: Duration = Duration::from_secs(60);
 const COPIES: usize = 10;
 
 type Answer = std::result::Result<(), (String, String)>;
+
+/// A file on its way, one way or the other.
+struct Going { task: tokio::task::AbortHandle, stop: Arc<AtomicBool> }
+
+impl Drop for Going {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        self.task.abort();
+    }
+}
 
 /// One account's private messages, while there is a connection to its server or there was.
 pub struct Post {
@@ -46,6 +60,14 @@ pub struct Post {
     waiting: Mutex<HashMap<String, oneshot::Sender<Answer>>>,
     /// The PCs that were told to begin again, and when.
     again: Mutex<HashMap<String, Instant>>,
+    /// The files on their way, by the number of their message.
+    going: Mutex<HashMap<i64, Going>>,
+    /// One file goes at a time, and one comes.
+    up: tokio::sync::Mutex<()>,
+    down: tokio::sync::Mutex<()>,
+    letting: tokio::sync::Mutex<()>,
+    /// The connection is back, for what waits for it.
+    back: Notify,
 }
 
 pub type Posts = Mutex<HashMap<String, Arc<Post>>>;
@@ -94,7 +116,11 @@ impl App {
     }
 
     pub(crate) fn drop_post(&self, server: &str, for_good: bool) {
-        self.posts.lock().unwrap().remove(server);
+        if let Some(post) = self.posts.lock().unwrap().remove(server) {
+            // They go on from where they were once there is a connection again.
+            post.going.lock().unwrap().clear();
+            post.back.notify_waiters();
+        }
         if for_good {
             forget(self.data(), server);
             self.servers().secrets().remove(&secret(server));
@@ -192,10 +218,13 @@ impl App {
             match posts.get(server) {
                 Some(p) if p.me == me => p.clone(),
                 _ => {
+                    let vault = self.open_vault(server, me)?;
+                    let _ = vault.tidy();
                     let post = Arc::new(Post {
-                        server: server.into(), me, vault: Mutex::new(self.open_vault(server, me)?), about: Default::default(), own: Default::default(), people: Default::default(),
+                        server: server.into(), me, vault: Mutex::new(vault), about: Default::default(), own: Default::default(), people: Default::default(),
                         sending: Default::default(), taking: Default::default(), looking: Default::default(), looked: Default::default(),
-                        waiting: Default::default(), again: Default::default(),
+                        waiting: Default::default(), again: Default::default(), going: Default::default(), up: Default::default(), down: Default::default(),
+                        letting: Default::default(), back: Default::default(),
                     });
                     posts.insert(server.into(), post.clone());
                     post
@@ -203,7 +232,9 @@ impl App {
             }
         };
         let left = if about["device"].is_u64() { about["keys"].as_u64().unwrap_or(0) as usize } else { 0 };
-        let public = post.vault.lock().unwrap().public(left)?;
+        let mut public = post.vault.lock().unwrap().public(left)?;
+        // This one takes files too.
+        public["files"] = true.into();
         let about = self.private_ask(server, "PUT", "/api/private/device", Some(public)).await?;
         *post.about.lock().unwrap() = about;
         post.know(people);
@@ -215,7 +246,22 @@ impl App {
         self.tell("private", json!({"server": server, "is": "state"}));
         let unsent = post.vault.lock().unwrap().outbox()?;
         for id in unsent {
-            self.deliver_soon(&post, id);
+            self.send_soon(&post, id)?;
+        }
+        let wanted = post.vault.lock().unwrap().wanted()?;
+        for n in wanted {
+            self.carry_soon(&post, n, None);
+        }
+        post.back.notify_waiters();
+        self.let_go(&post).await;
+        Ok(())
+    }
+
+    fn send_soon(self: &Arc<Self>, post: &Arc<Post>, id: String) -> Result<()> {
+        let file = post.vault.lock().unwrap().file_of(&id)?;
+        match file {
+            Some(n) => self.carry_soon(post, n, None),
+            None => self.deliver_soon(post, id),
         }
         Ok(())
     }
@@ -269,7 +315,7 @@ impl App {
         tokio::spawn(async move {
             let _turn = post.sending.lock().await;
             let Ok(Some(with)) = post.vault.lock().unwrap().unsent(&id) else { return };
-            let (state, why) = match app.deliver(&post, with, &id).await {
+            let (state, why) = match app.deliver(&post, with, &id, None).await {
                 Ok(()) => ("sent", None),
                 // It goes by itself once the server can be reached.
                 Err(e) if matches!(e.code, "offline" | "signed_out") => return,
@@ -280,19 +326,26 @@ impl App {
         });
     }
 
-    async fn deliver(&self, post: &Post, with: u64, id: &str) -> Result<()> {
+    /// Whether there is a PC of theirs that this may go to.
+    fn has_somewhere(vault: &Vault, with: u64) -> Result<Vec<Pc>> {
+        let theirs = vault.pcs(with)?;
+        if theirs.iter().all(|p| p.gone) {
+            return Err(Error::new("private_none", "They need a newer version of Hearth before they can get private messages."));
+        }
+        if !theirs.iter().any(|p| !p.gone && p.trust.is_good()) {
+            return Err(Error::new("private_new_pc", "Not sent: decide about their new PC first."));
+        }
+        Ok(theirs)
+    }
+
+    /// `file` is what the server calls the one that goes with it.
+    async fn deliver(&self, post: &Post, with: u64, id: &str, file: Option<&str>) -> Result<()> {
         let mut now = false;
         for _ in 0..5 {
             self.look_at(post, &[with, post.me], now).await?;
             let (targets, seen) = {
                 let vault = post.vault.lock().unwrap();
-                let (theirs, own, mine) = (vault.pcs(with)?, vault.pcs(post.me)?, vault.ed());
-                if theirs.iter().all(|p| p.gone) {
-                    return Err(Error::new("private_none", "They need a newer version of Hearth before they can get private messages."));
-                }
-                if !theirs.iter().any(|p| !p.gone && p.trust.is_good()) {
-                    return Err(Error::new("private_new_pc", "Not sent: decide about their new PC first."));
-                }
+                let (theirs, own, mine) = (App::has_somewhere(&vault, with)?, vault.pcs(post.me)?, vault.ed());
                 let seen: Vec<u64> = theirs.iter().chain(&own).filter(|p| !p.gone && p.ed != mine).map(|p| p.id).collect();
                 (vault.targets(with)?, seen)
             };
@@ -301,7 +354,7 @@ impl App {
                 return Err(Error::new("private", "Not sent: the keys the server has for them aren't good."));
             }
             let copies = post.vault.lock().unwrap().copies(id, &targets)?;
-            if self.send_copies(post, with, id, &seen, &copies).await? {
+            if self.send_copies(post, with, id, &seen, &copies, file).await? {
                 return Ok(());
             }
             now = true;
@@ -310,19 +363,23 @@ impl App {
     }
 
     /// False when the PCs have to be looked at again first, which aren't what they were.
-    async fn send_copies(&self, post: &Post, with: u64, id: &str, seen: &[u64], copies: &[Value]) -> Result<bool> {
-        let mut parts = copies.chunks(COPIES).peekable();
+    async fn send_copies(&self, post: &Post, with: u64, id: &str, seen: &[u64], copies: &[Value], file: Option<&str>) -> Result<bool> {
+        let mut parts = copies.chunks(COPIES);
         let mut waits = 0;
-        while let Some(some) = parts.peek() {
+        let mut next = parts.next();
+        while let Some(some) = next {
+            let mut message = json!({"type": "private_send", "id": id, "to": with, "seen": seen, "copies": some});
+            if let Some(file) = file {
+                message["file"] = file.into();
+                message["more"] = (parts.len() > 0).into();
+            }
             let (tell, told) = oneshot::channel();
             post.waiting.lock().unwrap().insert(id.into(), tell);
-            let went = self.say(&post.server, json!({"type": "private_send", "id": id, "to": with, "seen": seen, "copies": some}));
+            let went = self.say(&post.server, message);
             let answer = if went { tokio::time::timeout(Duration::from_secs(15), told).await.ok().and_then(|a| a.ok()) } else { None };
             post.waiting.lock().unwrap().remove(id);
             match answer {
-                Some(Ok(())) => {
-                    parts.next();
-                }
+                Some(Ok(())) => next = parts.next(),
                 Some(Err((code, text))) => return match code.as_str() {
                     "private_devices" => Ok(false),
                     // A lot was written at once. It goes a little later.
@@ -332,6 +389,7 @@ impl App {
                         continue;
                     }
                     "private_device" => Err(Error::new("offline", text)),
+                    "private_file" => Err(Error::new("private_file", text)),
                     _ => Err(Error::new("private_no", text)),
                 },
                 None => return Err(Error::new("offline", "The server can't be reached.")),
@@ -349,10 +407,18 @@ impl App {
         };
         // Without the lists nothing is opened, and nothing given up: it comes again.
         self.look_at(post, &unknown.into_iter().collect::<Vec<_>>(), true).await?;
-        let (mut got, mut news, mut bad) = (Vec::new(), Vec::new(), HashMap::new());
+        let blocked: Vec<u64> = post.about.lock().unwrap()["blocked"].as_array().into_iter().flatten().filter_map(Value::as_u64).collect();
+        let (mut got, mut news, mut bad, mut files) = (Vec::new(), Vec::new(), HashMap::new(), Vec::new());
         let mut failed = None;
         for m in &mail {
-            let one = post.vault.lock().unwrap().open_mail(m);
+            let one = {
+                let mut vault = post.vault.lock().unwrap();
+                vault.open_mail(m).and_then(|got| Ok((got, vault.came(m, blocked.contains(&m.user))?)))
+            };
+            let one = one.map(|(got, file)| {
+                files.extend(file);
+                got
+            });
             match one {
                 Ok(Got::Message { with, n, mine }) => news.push((with, n, mine)),
                 Ok(Got::Nothing) => {}
@@ -383,9 +449,13 @@ impl App {
             drop(vault);
             self.tell("private", json!({"server": post.server, "is": "message", "user": with, "mine": mine, "quiet": quiet, "text": text}));
         }
+        for n in files {
+            self.carry_soon(post, n, None);
+        }
         for pc in bad.into_values() {
             self.start_again(post, &pc).await;
         }
+        self.let_go(post).await;
         failed.map_or(Ok(()), Err)
     }
 
@@ -409,7 +479,7 @@ impl App {
             vault.again(pc, &id).ok().flatten().map(|copy| (seen, copy))
         };
         if let Some((seen, copy)) = made {
-            let _ = self.send_copies(post, pc.user, &id, &seen, &[copy]).await;
+            let _ = self.send_copies(post, pc.user, &id, &seen, &[copy], None).await;
         }
     }
 
@@ -425,6 +495,264 @@ impl App {
         Ok(())
     }
 
+    // -- files -------------------------------------------------------------------------------------
+
+    /// Has a file sent or downloaded, unless it is on its way already. `chosen` is where one is that
+    /// isn't encrypted yet.
+    fn carry_soon(self: &Arc<Self>, post: &Arc<Post>, n: i64, chosen: Option<PathBuf>) {
+        let mut going = post.going.lock().unwrap();
+        if going.contains_key(&n) {
+            return;
+        }
+        let (app, its, stop) = (Arc::downgrade(self), post.clone(), Arc::new(AtomicBool::new(false)));
+        let (counts, stops) = (Arc::new(AtomicU64::new(0)), stop.clone());
+        let task = tokio::spawn(async move {
+            let mut tries = 0;
+            loop {
+                let before = counts.load(Ordering::Relaxed);
+                let Some(now) = app.upgrade() else { return };
+                if now.carry(&its, n, chosen.as_deref(), &counts, &stops).await {
+                    break;
+                }
+                // It goes on by itself once the server can be reached, from where it was.
+                drop(now);
+                tries = if counts.load(Ordering::Relaxed) > before { 1 } else { tries + 1 };
+                let _ = tokio::time::timeout(Duration::from_secs(1 << tries.min(6)), its.back.notified()).await;
+            }
+            let Some(app) = app.upgrade() else { return };
+            its.going.lock().unwrap().remove(&n);
+            app.tell("private", json!({"server": its.server, "is": "changed"}));
+        });
+        going.insert(n, Going { task: task.abort_handle(), stop });
+    }
+
+    /// False when it should be tried again later.
+    async fn carry(self: &Arc<Self>, post: &Arc<Post>, n: i64, chosen: Option<&Path>, have: &Arc<AtomicU64>, stop: &Arc<AtomicBool>) -> bool {
+        let Ok(Some(p)) = post.vault.lock().unwrap().file(n) else { return true };
+        let result = if p.own { self.send_file(post, &p, chosen, have, stop).await } else { self.fetch_file(post, &p, have).await };
+        let Err(e) = result else { return true };
+        // An administrator changed the limits since.
+        if matches!(e.code, "private_no_files" | "private_large") && let Ok(about) = self.private_ask(&post.server, "GET", "/api/private", None).await {
+            *post.about.lock().unwrap() = about;
+        }
+        let mut vault = post.vault.lock().unwrap();
+        let _ = match e.code {
+            "offline" | "wait" => return false,
+            "signed_out" | "old_app" | "old_server" => Ok(()),
+            _ if p.own => vault.set_state(&p.uid, "failed", Some(&e.text)),
+            "gone" => vault.file_is(n, "gone", None),
+            "damaged" => vault.file_is(n, "bad", None),
+            _ => vault.file_is(n, "ask", Some(&e.text)),
+        };
+        true
+    }
+
+    /// How far a file is, now and then.
+    fn count(self: &Arc<Self>, post: &Arc<Post>, p: &Parcel, have: &Arc<AtomicU64>, from: u64) -> impl Fn(u64) + Send + Sync + 'static {
+        have.store(from, Ordering::Relaxed);
+        let (app, server, n, size) = (Arc::downgrade(self), post.server.clone(), p.n, p.lock.as_ref().map_or(0, |l| l.sealed));
+        let (have, last) = (have.clone(), Mutex::new(Instant::now() - Duration::from_secs(1)));
+        move |more| {
+            let now = have.fetch_add(more, Ordering::Relaxed) + more;
+            let mut last = last.lock().unwrap();
+            if last.elapsed() >= Duration::from_millis(200) && let Some(app) = app.upgrade() {
+                *last = Instant::now();
+                app.tell("private", json!({"server": server, "is": "file", "n": n, "part": now as f64 / size.max(1) as f64}));
+            }
+        }
+    }
+
+    async fn send_file(self: &Arc<Self>, post: &Arc<Post>, p: &Parcel, chosen: Option<&Path>, have: &Arc<AtomicU64>, stop: &Arc<AtomicBool>) -> Result<()> {
+        // Before anything is uploaded for nobody.
+        self.look_at(post, &[p.with, post.me], false).await?;
+        App::has_somewhere(&post.vault.lock().unwrap(), p.with)?;
+        if p.lock.is_none() {
+            let Some(chosen) = chosen else { return Err(Error::new("file", "Not sent: Hearth was closed before this file was ready. Choose it again.")) };
+            let (from, to, size, most, stop) = (chosen.to_path_buf(), p.place.clone(), p.size, post.most().0, stop.clone());
+            let (lock, kind) = on_disk(move || {
+                let lock = files::lock(&from, size, most, &to, &stop)?;
+                let kind = files::kind(&lock.read(&to, 0, size.min(files::START))?);
+                Ok((lock, kind))
+            }).await?;
+            post.vault.lock().unwrap().file_locked(p.n, &lock, kind)?;
+            if self.was_pasted(chosen) {
+                let _ = std::fs::remove_file(chosen);
+            }
+            self.tell("private", json!({"server": post.server, "is": "changed", "user": p.with}));
+        }
+        for _ in 0..3 {
+            let up = {
+                let _turn = post.up.lock().await;
+                self.upload_file(post, p.n, have).await?
+            };
+            let _turn = post.sending.lock().await;
+            match self.deliver(post, p.with, &p.uid, Some(&up)).await {
+                // It waited here too long, or was sent once and expired.
+                Err(e) if e.code == "private_file" => post.vault.lock().unwrap().file_up(p.n, "")?,
+                Err(e) => return Err(e),
+                Ok(()) => return post.vault.lock().unwrap().set_state(&p.uid, "sent", None),
+            }
+        }
+        Err(Error::new("private_no", "The server didn't keep the file. Try again."))
+    }
+
+    /// Sees to it that the server has all of it, and says what it calls it.
+    async fn upload_file(self: &Arc<Self>, post: &Arc<Post>, n: i64, have: &Arc<AtomicU64>) -> Result<String> {
+        let odd = || Error::new("server", "The server answered with something the app doesn't understand.");
+        let p = post.vault.lock().unwrap().file(n)?;
+        let Some((p, lock)) = p.and_then(|p| Some((p.lock.clone()?, p))).map(|(l, p)| (p, l)) else { return Err(Error::new("file", "That file isn't on this PC any more.")) };
+        if p.is == "up" {
+            return Ok(p.up);
+        }
+        if !p.place.is_file() {
+            return Err(Error::new("file", "That file isn't on this PC any more."));
+        }
+        let (mut up, mut there) = (p.up.clone(), 0);
+        if !up.is_empty() {
+            match self.private_ask(&post.server, "GET", &format!("/api/private/files/{up}"), None).await.map_err(settled) {
+                Ok(v) => there = v["received"].as_u64().ok_or_else(odd)?,
+                Err(e) if e.code == "gone" => up.clear(),
+                Err(e) => return Err(e),
+            }
+        }
+        if up.is_empty() {
+            let begun = self.private_ask(&post.server, "POST", "/api/private/files", Some(json!({"to": p.with, "size": lock.sealed}))).await.map_err(settled)?;
+            up = begun["id"].as_str().filter(|id| is_uid(id)).ok_or_else(odd)?.into();
+            post.vault.lock().unwrap().file_up(n, &up)?;
+        }
+        let part = post.most().1;
+        while there < lock.sealed {
+            let (place, from) = (p.place.clone(), there);
+            let bytes = on_disk(move || {
+                use std::io::{Read, Seek};
+                let mut file = std::fs::File::open(place).map_err(files::disk)?;
+                let mut bytes = Vec::new();
+                file.seek(std::io::SeekFrom::Start(from)).and_then(|_| file.take(part).read_to_end(&mut bytes)).map_err(files::disk)?;
+                Ok(bytes)
+            }).await?;
+            let (api, token) = self.known(&post.server)?;
+            let result = api.put_part(&token, &up, from, bytes, self.count(post, &p, have, from)).await;
+            let now = match self.watched(&post.server, &token, result).map_err(settled) {
+                Ok(v) => v["received"].as_u64(),
+                Err(e) if e.code == "offset" => e.detail.and_then(|d| d["received"].as_u64()).filter(|r| *r != from),
+                // Given up on by the server meanwhile. The next try begins anew.
+                Err(e) if e.code == "gone" => return Err(Error::new("wait", e.text)),
+                Err(e) => return Err(e),
+            };
+            there = now.filter(|now| *now <= lock.sealed && *now != from).ok_or_else(odd)?;
+        }
+        have.store(there, Ordering::Relaxed);
+        post.vault.lock().unwrap().file_is(n, "up", None)?;
+        Ok(up)
+    }
+
+    async fn fetch_file(self: &Arc<Self>, post: &Arc<Post>, p: &Parcel, have: &Arc<AtomicU64>) -> Result<()> {
+        let _turn = post.down.lock().await;
+        let damaged = || Error::new("damaged", "This file was damaged on its way.");
+        let (Some(lock), true) = (p.lock.clone(), is_uid(&p.up)) else { return Err(damaged()) };
+        // Once more from the start, should what came not be what was sent.
+        for _ in 0..2 {
+            let mut file = tokio::fs::OpenOptions::new().append(true).create(true).open(p.part()).await.map_err(files::disk)?;
+            let mut there = file.metadata().await.map_err(files::disk)?.len();
+            let count = self.count(post, p, have, there);
+            let result = async {
+                while there < lock.sealed {
+                    let (api, token) = self.known(&post.server)?;
+                    let (response, size) = self.watched(&post.server, &token, api.get_part(&token, &p.up, there).await).map_err(settled)?;
+                    if size != Some(lock.sealed) {
+                        return Err(damaged());
+                    }
+                    let (mut parts, before) = (response.bytes_stream(), there);
+                    while let Some(some) = parts.next().await {
+                        let some = some.map_err(net::failed)?;
+                        there += some.len() as u64;
+                        if there > lock.sealed {
+                            return Err(damaged());
+                        }
+                        file.write_all(&some).await.map_err(files::disk)?;
+                        count(some.len() as u64);
+                    }
+                    if there == before {
+                        return Err(Error::new("offline", "The download was cut off."));
+                    }
+                }
+                Ok(())
+            }.await;
+            // What is written has to be counted right to go on after it.
+            file.flush().await.map_err(files::disk)?;
+            file.sync_all().await.map_err(files::disk)?;
+            drop(file);
+            let (part, place, size) = (p.part(), p.place.clone(), p.size);
+            let kind = match result {
+                Err(e) if e.code != "damaged" => return Err(e),
+                Err(_) => None,
+                Ok(()) => {
+                    let lock = lock.clone();
+                    on_disk(move || {
+                        if !lock.fits(&part)? {
+                            return Ok(None);
+                        }
+                        let Ok(start) = lock.read(&part, 0, size.min(files::START)) else { return Ok(None) };
+                        std::fs::rename(&part, &place).map_err(files::disk)?;
+                        Ok(Some(files::kind(&start)))
+                    }).await?
+                }
+            };
+            if let Some(kind) = kind {
+                post.vault.lock().unwrap().file_here(p.n, kind)?;
+                self.let_go(post).await;
+                return Ok(());
+            }
+            let _ = std::fs::remove_file(p.part());
+        }
+        Err(damaged())
+    }
+
+    /// Tells the server of the files this PC is done with. What it can't be told now it is later.
+    async fn let_go(&self, post: &Post) {
+        let _turn = post.letting.lock().await;
+        let all = post.vault.lock().unwrap().let_go().unwrap_or_default();
+        for up in all {
+            match self.private_ask(&post.server, "POST", &format!("/api/private/files/{up}/got"), Some(json!({}))).await {
+                Ok(_) => {}
+                Err(e) if e.code == "gone" => {}
+                Err(_) => return,
+            }
+            let _ = post.vault.lock().unwrap().told(&up);
+        }
+    }
+
+    /// Messages with files were deleted, and these were theirs.
+    fn clear(self: &Arc<Self>, post: &Arc<Post>, gone: Vec<Dropped>) {
+        if gone.is_empty() {
+            return;
+        }
+        let (app, post) = (self.clone(), post.clone());
+        for d in &gone {
+            post.going.lock().unwrap().remove(&d.n);
+            d.clear();
+        }
+        tokio::spawn(async move {
+            app.let_go(&post).await;
+            for d in gone.iter().filter(|d| d.own && !d.up.is_empty()) {
+                // Only one that wasn't sent yet can be taken back. The server knows which are.
+                let _ = app.private_ask(&post.server, "DELETE", &format!("/api/private/files/{}", d.up), None).await;
+            }
+            // One that was just being written couldn't be deleted.
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            gone.iter().for_each(Dropped::clear);
+        });
+    }
+
+    /// A picture or video of a private message, for the interface: "<server>/<message>".
+    pub(crate) async fn private_media(&self, place: &str, range: Option<&str>) -> Result<media::Media> {
+        let gone = || Error::new("gone", "That file isn't on this PC any more.");
+        let (server, n) = place.split('?').next().unwrap_or_default().split_once('/').ok_or_else(gone)?;
+        let p = self.post(server)?.vault.lock().unwrap().file(n.parse().map_err(|_| gone())?)?.ok_or_else(gone)?;
+        let (Some(lock), Some(kind), range) = (p.lock, p.kind, range.map(String::from)) else { return Err(gone()) };
+        on_disk(move || media::opened(&kind, p.size, range.as_deref(), |from, to| lock.read(&p.place, from, to))).await
+    }
+
     // -- what the interface asks -------------------------------------------------------------------
 
     pub(crate) async fn private_call(self: &Arc<Self>, what: &str, a: Value) -> Result<Value> {
@@ -433,9 +761,17 @@ impl App {
         let user = a["user"].as_u64().ok_or_else(odd);
         let ed = a["ed"].as_str();
         let vault = || post.vault.lock().unwrap();
+        let file = || vault().file(a["n"].as_i64().ok_or_else(odd)?)?.ok_or_else(|| Error::new("gone", "That file isn't there any more."));
         match what {
             "state" => post.state(),
-            "messages" => vault().messages(user?, a["before"].as_i64()),
+            "messages" => {
+                let mut found = vault().messages(user?, a["before"].as_i64())?;
+                let going = post.going.lock().unwrap();
+                for m in found["messages"].as_array_mut().into_iter().flatten().filter(|m| m["file"].is_object()) {
+                    m["file"]["going"] = m["n"].as_i64().is_some_and(|n| going.contains_key(&n)).into();
+                }
+                Ok(found)
+            }
             // About one person, as the server has it now, or else as it was last.
             "person" => {
                 let user = user?;
@@ -460,13 +796,74 @@ impl App {
             "retry" => {
                 let id = a["id"].as_str().ok_or_else(odd)?;
                 vault().set_state(id, "sending", None)?;
-                self.deliver_soon(&post, id.into());
+                self.send_soon(&post, id.into())?;
                 Ok(Value::Null)
             }
-            "drop" => vault().delete_one(a["id"].as_str().ok_or_else(odd)?).map(|()| Value::Null),
+            // One of the files someone chose, by its number.
+            "file_send" => {
+                let (user, path) = (user?, self.file(a["file"].as_u64().ok_or_else(odd)?)?);
+                if user == post.me {
+                    return Err(odd());
+                }
+                let size = std::fs::metadata(&path).ok().filter(|m| m.is_file()).ok_or_else(|| Error::new("file", "That file can't be read. It may have been moved."))?.len();
+                let (most, _) = post.most();
+                if most == 0 {
+                    return Err(Error::new("private_no_files", "This server takes no files in private messages."));
+                }
+                if size == 0 {
+                    return Err(Error::new("file", "That file is empty."));
+                }
+                if size > most {
+                    return Err(Error::new("private_large", format!("That file is too large. This server takes up to {} MB in a private message.", most / 1_048_576)));
+                }
+                let name = if self.was_pasted(&path) { "Picture.png".into() } else { path.file_name().unwrap_or_default().to_string_lossy() };
+                let (id, n) = vault().write_file(user, &name, size)?;
+                post.name_all();
+                vault().read(user)?;
+                self.carry_soon(&post, n, Some(path));
+                Ok(id.into())
+            }
+            "file_get" => {
+                let p = file()?;
+                if !p.own && ["ask", "bad"].contains(&p.is.as_str()) {
+                    vault().file_is(p.n, "wanted", None)?;
+                    self.carry_soon(&post, p.n, None);
+                }
+                Ok(Value::Null)
+            }
+            "file_stop" => {
+                let p = file()?;
+                if p.own {
+                    let gone = vault().take_back(p.n)?;
+                    self.clear(&post, gone);
+                } else if p.is == "wanted" {
+                    post.going.lock().unwrap().remove(&p.n);
+                    vault().file_is(p.n, "ask", None)?;
+                }
+                Ok(Value::Null)
+            }
+            "file_remove" => {
+                let gone = vault().remove_file(a["n"].as_i64().ok_or_else(odd)?)?;
+                self.clear(&post, gone);
+                Ok(Value::Null)
+            }
+            "file_save" => {
+                let p = file()?;
+                let Some(lock) = p.lock.filter(|_| p.place.is_file()) else { return Err(Error::new("gone", "That file isn't on this PC any more.")) };
+                Ok(self.save_copy(p.name.clone(), move |folder| files::save(&lock, &p.place, &p.name, p.size, folder)).into())
+            }
+            "drop" => {
+                let gone = vault().delete_one(a["id"].as_str().ok_or_else(odd)?)?;
+                self.clear(&post, gone);
+                Ok(Value::Null)
+            }
             "read" => vault().read(user?).map(Value::from),
             "mute" => vault().mute(user?, a["on"] == true).map(|()| Value::Null),
-            "delete" => vault().delete(user?).map(|()| Value::Null),
+            "delete" => {
+                let gone = vault().delete(user?)?;
+                self.clear(&post, gone);
+                Ok(Value::Null)
+            }
             "code" => {
                 let user = user?;
                 let _ = self.look_at(&post, &[user, post.me], true).await;
@@ -515,7 +912,32 @@ impl App {
     }
 }
 
+/// Work with files, away from what mustn't wait for a disk.
+async fn on_disk<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    tokio::task::spawn_blocking(work).await.unwrap_or_else(|_| Err(Error::new("disk", "The file could not be read or saved on this PC.")))
+}
+
+/// What the server said about a file, by its own code for it: a "wait" that is a limit won't be
+/// over in a moment, and isn't tried over and over.
+fn settled(e: Error) -> Error {
+    let code = match e.detail.as_ref().and_then(|d| d["code"].as_str()) {
+        Some("private_file") => "gone",
+        Some("private_device") => "offline",
+        Some("offset") => "offset",
+        Some(_) => "private_no",
+        None => e.code,
+    };
+    Error { code, ..e }
+}
+
 impl Post {
+    /// The largest file the server takes, or 0 where it takes none or knows of none, and the
+    /// largest part of one.
+    fn most(&self) -> (u64, u64) {
+        let about = self.about.lock().unwrap();
+        (about["files"]["max"].as_u64().unwrap_or(0), about["files"]["part"].as_u64().unwrap_or(8 * 1024 * 1024).clamp(64 * 1024, 64 * 1024 * 1024))
+    }
+
     /// The server's list of everyone, for the names in the conversations.
     fn know(&self, people: &Value) -> bool {
         *self.people.lock().unwrap() = people.clone();

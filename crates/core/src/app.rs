@@ -206,7 +206,7 @@ impl App {
                 let (api, token) = self.known(&a.server)?;
                 let result = upload::known(&api, &token, &path, a.details.chat_only).await;
                 let found = self.watched(&a.server, &token, result)?;
-                if found.is_some() && path.starts_with(pasted(self.share.places())) {
+                if found.is_some() && self.was_pasted(&path) {
                     let _ = std::fs::remove_file(&path);
                 }
                 Ok(found.into())
@@ -528,9 +528,8 @@ impl App {
             let about = std::fs::metadata(&path).ok().filter(|m| m.is_file())?;
             let name = path.file_name()?.to_string_lossy().into_owned();
             let number = self.count.fetch_add(1, Ordering::Relaxed);
-            if kind.is_some() {
-                files.insert(number, path);
-            }
+            // Of any kind: a private message takes them all. What isn't for a room isn't uploaded.
+            files.insert(number, path);
             Some(json!({"file": number, "name": name, "size": about.len(), "kind": kind}))
         }).collect()
     }
@@ -549,7 +548,12 @@ impl App {
         Ok(self.add_files([file]))
     }
 
-    fn file(&self, number: u64) -> Result<PathBuf> {
+    /// Someone pasted it, and once it was sent it has no use.
+    pub(crate) fn was_pasted(&self, path: &Path) -> bool {
+        path.starts_with(pasted(self.share.places()))
+    }
+
+    pub(crate) fn file(&self, number: u64) -> Result<PathBuf> {
         self.files.lock().unwrap().get(&number).cloned().ok_or_else(|| Error::new("file", "Choose that file again."))
     }
 
@@ -578,7 +582,7 @@ impl App {
                     if !a.details.chat_only {
                         app.capture.sent(&path, &a.server);
                     }
-                    if path.starts_with(pasted(app.share.places())) {
+                    if app.was_pasted(&path) {
                         let _ = std::fs::remove_file(&path);
                     }
                     json!({"id": id, "is": "done"})
@@ -624,6 +628,25 @@ impl App {
         });
         saving.insert(id, task.abort_handle());
         Ok(id.into())
+    }
+
+    /// Saves something that is on this PC already where downloads go, and shows it among them.
+    pub(crate) fn save_copy(self: &Arc<Self>, title: String, save: impl FnOnce(&Path) -> Result<PathBuf> + Send + 'static) -> u64 {
+        let folder = self.downloads.lock().unwrap().clone();
+        let id = self.count.fetch_add(1, Ordering::Relaxed);
+        let app = self.clone();
+        (self.emit)("download", json!({"id": id, "is": "going", "title": title, "have": 0, "size": null}));
+        tokio::task::spawn_blocking(move || {
+            let said = match save(&folder) {
+                Ok(path) => {
+                    app.saved.lock().unwrap().insert(id, path);
+                    json!({"id": id, "is": "done", "title": title})
+                }
+                Err(e) => json!({"id": id, "is": "failed", "title": title, "error": e}),
+            };
+            (app.emit)("download", said);
+        });
+        id
     }
 
     /// Where a download went, to show it there.
@@ -743,6 +766,9 @@ impl App {
         }
         if id == "page" {
             return self.pages.media(path, range).await;
+        }
+        if id == "private" {
+            return self.private_media(path, range).await;
         }
         let (api, token) = self.known(id)?;
         let path = format!("/{path}");

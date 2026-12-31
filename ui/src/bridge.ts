@@ -62,7 +62,8 @@ export const VOICE = DEV && !inApp ? 'http://127.0.0.1:5174' : WINDOWS ? 'http:/
 
 /** What only the window can do. In a browser these do nothing, or the nearest thing. */
 export const host = {
-  pickFiles: () => (DEV && !inApp ? overHttp<Picked[]>('dev_pick_files', {}) : invoke<Picked[]>('pick_files')),
+  /** `any`: not only clips and pictures. */
+  pickFiles: (any = false) => (DEV && !inApp ? overHttp<Picked[]>('dev_pick_files', {}) : invoke<Picked[]>('pick_files', { any })),
   /** The files that were copied, in Explorer say: a browser has no way to ask. */
   pasteFiles: () => (DEV && !inApp ? Promise.resolve<Picked[]>([]) : invoke<Picked[]>('paste_files')),
   /** A copied picture that is no file. */
