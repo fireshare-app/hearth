@@ -1542,7 +1542,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "fireshare-core"
-version = "0.0.1-beta"
+version = "0.0.2-beta"
 dependencies = [
  "aead-stream",
  "axum",
@@ -1574,7 +1574,7 @@ dependencies = [
 
 [[package]]
 name = "fireshare-relay"
-version = "0.0.1-beta"
+version = "0.0.2-beta"
 dependencies = [
  "rand 0.9.5",
  "socket2",
@@ -1584,7 +1584,7 @@ dependencies = [
 
 [[package]]
 name = "fireshare-share"
-version = "0.0.1-beta"
+version = "0.0.2-beta"
 dependencies = [
  "base64 0.22.1",
  "jpeg-encoder",
@@ -2080,7 +2080,7 @@ dependencies = [
 
 [[package]]
 name = "hearth"
-version = "0.0.1-beta"
+version = "0.0.2-beta"
 dependencies = [
  "fireshare-core",
  "serde_json",
