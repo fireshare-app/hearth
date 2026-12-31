@@ -108,14 +108,6 @@ Fireshare's website links to `releases/latest/download/Hearth-Windows-x64.exe` a
 sends on to the newest release. Those names, and `Hearth-macOS.dmg`, have to stay as they are. All of it needs **this
 repository to be public**.
 
-Once, by the owner:
-
-1. Run `npx --prefix ui tauri signer generate -w fireshare.key`, and keep `fireshare.key` and its password somewhere safe and
-   backed up. Without them, installed apps can never update again. Neither belongs in this repository.
-2. Put what is in `fireshare.key.pub` in `crates/core/update.pub`. While that is empty, the app can't look for updates.
-3. Add the key and its password to the repository's secrets, as `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
-4. Make the repository public.
-
 ### Working with other versions of Fireshare
 
 People update Hearth and their servers at different times, so the two say what they're good for (`agree` in
