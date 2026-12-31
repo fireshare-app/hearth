@@ -11,7 +11,7 @@ import { PostFiles, Waiting } from './PostFiles'
 import { usePeopleMenu } from './Talks'
 import { EmojiPicker, Reactions, react } from './Reactions'
 import { RoomDialog } from './Sidebar'
-import { addFiles, addRecording, attach, can, closeFieldNote, complain, dropUpload, go, has, isUnread, liveOf, loadOlder, loadTalk, markRead, noteAt, pasted, sendWritten, showField, tell, useLive, useStore, write, writingIn } from './store'
+import { addFiles, addRecording, attach, can, cantWrite, closeFieldNote, complain, dropUpload, go, has, isUnread, liveOf, loadOlder, loadTalk, markRead, noteAt, pasted, sendWritten, showField, tell, useLive, useStore, write, writingIn } from './store'
 import type { Attached, Message, Person } from './types'
 import { Avatar, Button, clock, Confirm, cx, Empty, IconButton, Loading, Modal, nameColorOf, Select } from './ui'
 import { goWatch } from './voice'
@@ -163,7 +163,8 @@ export function MessageList({ server, room, onReply, onShow, small, shown }: { s
   }
   const find = (id: number) => talk.list.find((m) => m.id === id) ?? talk.quoted[id] ?? null
   const mod = !!live.me?.moderator
-  const reacts = has(live.me, 'reactions') && !live.me?.restriction
+  const writes = !cantWrite(live.me)
+  const reacts = has(live.me, 'reactions') && writes
   const mayPin = has(live.me, 'pins') && !live.me?.restriction && (mod || can(live.me, 'manage_rooms'))
   // As it is now: it can change, or go, while its menu is open.
   const about = menu && talk.list.find((m) => m.id === menu.id && !m.deleted)
@@ -171,7 +172,7 @@ export function MessageList({ server, room, onReply, onShow, small, shown }: { s
   return (
     <div className={cx('messages', small && 'small')} ref={box} onScroll={scrolled}>
       <div>
-        {!talk.list.length && <Empty icon="hash" title="Nothing here yet">Say something, or post a clip.</Empty>}
+        {!talk.list.length && <Empty icon="hash" title="Nothing here yet">{writes && 'Say something, or post a clip.'}</Empty>}
         {talk.list.map((m) => {
           const last = before
           before = m
@@ -206,8 +207,8 @@ export function MessageList({ server, room, onReply, onShow, small, shown }: { s
                   {m.pinned && <span className="pinned" title="Pinned"><Icon name="pin" size={13} /></span>}
                   <div className="tools">
                     {reacts && <IconButton icon="smile" label="React" size={16} onClick={(e) => setPicking({ id: m.id, x: e.clientX, y: e.clientY })} />}
-                    {onReply && <IconButton icon="reply" label="Reply" size={16} onClick={() => onReply(m)} />}
-                    {mine && !!m.text && <IconButton icon="pencil" label="Edit" size={16} onClick={() => setEditing({ id: m.id, text: m.text ?? '' })} />}
+                    {onReply && writes && <IconButton icon="reply" label="Reply" size={16} onClick={() => onReply(m)} />}
+                    {mine && writes && !!m.text && <IconButton icon="pencil" label="Edit" size={16} onClick={() => setEditing({ id: m.id, text: m.text ?? '' })} />}
                     {!mine && mod && m.user && <IconButton icon="warn" label="Moderate" size={16} onClick={() => setAsking({ what: 'moderate', m })} />}
                     {(mine || mod) && <IconButton icon="trash" label="Delete" size={16} onClick={() => setAsking({ what: 'delete', m })} />}
                     <IconButton icon="more" label="More" size={16} aria-haspopup="menu" onClick={(e) => {
@@ -225,8 +226,8 @@ export function MessageList({ server, room, onReply, onShow, small, shown }: { s
       {menu && about && (
         <MessageMenu key={menu.key} server={server} m={about} at={menu} onClose={() => setMenu((now) => (now === menu ? null : now))}
           onReact={reacts ? (emoji) => (emoji ? react(server, about, live.me!.id, emoji) : setPicking({ id: about.id, x: menu.x, y: menu.y })) : undefined}
-          onReply={onReply && (() => onReply(about))} mayPin={mayPin}
-          onEdit={about.user === live.me?.id && about.text ? () => setEditing({ id: about.id, text: about.text ?? '' }) : undefined}
+          onReply={onReply && writes ? () => onReply(about) : undefined} mayPin={mayPin}
+          onEdit={about.user === live.me?.id && writes && about.text ? () => setEditing({ id: about.id, text: about.text ?? '' }) : undefined}
           onModerate={mod && about.user && about.user !== live.me?.id ? () => setAsking({ what: 'moderate', m: about }) : undefined}
           onDelete={mod || about.user === live.me?.id ? () => setAsking({ what: 'delete', m: about }) : undefined} />
       )}
@@ -288,7 +289,7 @@ export function Composer({ server, room, name, reply, onReplied }: { server: str
   // Something was put with it: what there is to say about that comes next.
   const count = media.length + files.length
   useEffect(() => { if (count) box.current?.focus() }, [count])
-  const held = live.me?.restriction
+  const held = cantWrite(live.me)
   const wrong = useStore((s) => (s.fieldNote?.at === `${server}/${room}` ? s.fieldNote : null))
   useLayoutEffect(() => (held ? undefined : showField(server, room)), [server, room, !held])
   useEffect(() => {
@@ -311,7 +312,7 @@ export function Composer({ server, room, name, reply, onReplied }: { server: str
     void sendWritten(server, room, reply?.id)
     onReplied?.()
   }
-  if (held) return <div className="composer held">{held.kind === 'ban' ? 'You\'re banned from chat here.' : 'You\'re timed out, and can read but not write.'}</div>
+  if (held) return <div className="composer held">{held}</div>
   const upload = () => { setPicking(false); host.pickFiles().then((f) => addFiles(server, f, room), (e) => noteAt(server, room, failure(e).text)) }
   return (
     <>

@@ -190,7 +190,13 @@ export async function ask<T>(server: string, path: string, { method = 'GET', que
 
 /** Whether the server can do it: an older one can't. */
 export const has = (me: Me | null, feature: NonNullable<Me['features']>[number]) => !!me?.features?.includes(feature)
-export const can = (me: Me | null, permission: string) => !!me && (me.admin || me.permissions.includes(permission))
+/** What these were part of on a server from before it had room_permissions. */
+const PART_OF: Record<string, string> = { write_in_rooms: 'use_rooms', use_voice: 'use_rooms', manage_hearth: 'manage_rooms', permanent_invites: 'invite_people' }
+/** Moderating rooms isn't asked here: `me.moderator` is that, on every server. */
+export const can = (me: Me | null, permission: string) => !!me && (me.admin || me.permissions.includes((!has(me, 'room_permissions') && PART_OF[permission]) || permission))
+/** Why someone can't write in rooms now, or null when they can. */
+export const cantWrite = (me: Me | null) => (me?.restriction ? (me.restriction.kind === 'ban' ? 'You\'re banned from chat here.' : 'You\'re timed out, and can read but not write.')
+  : me && !can(me, 'write_in_rooms') ? 'You can read here, but not write.' : null)
 
 // ---- servers ----------------------------------------------------------------------------------
 

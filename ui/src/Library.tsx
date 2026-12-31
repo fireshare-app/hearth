@@ -4,7 +4,7 @@ import { copyLink, download, downloadHint, useCardMenu } from './Downloads'
 import { GamePicker, sameGame, useGames } from './GamePicker'
 import { Icon } from './icons'
 import { Picture, picturesOf } from './Picture'
-import { addGame, ask, attach, back, can, complain, go, note, set, useLive, useStore } from './store'
+import { addGame, ask, attach, back, can, cantWrite, complain, go, note, set, useLive, useStore } from './store'
 import type { Game, Image, Tag, Uploader, Video } from './types'
 import { Avatar, Button, Confirm, ContextMenu, cx, day, duration, Empty, Field, IconButton, Loading, pathOf, Select, Tabs, TextField, useLoad, useStretch } from './ui'
 import { Words } from './TextRoom'
@@ -210,7 +210,7 @@ function Actions({ server, kind, id, file }: { server: string; kind: 'video' | '
   const post = (room: number) => { attach(server, room, { type: kind, id }); go({ at: 'text', room }) }
   return (
     <>
-      {live.status === 'online' && !live.me?.restriction && rooms.length > 0 && <Button icon="hash" className="shrinks" title="Post to a room" aria-haspopup={rooms.length > 1 ? 'menu' : undefined} onClick={(e) => {
+      {live.status === 'online' && !cantWrite(live.me) && rooms.length > 0 && <Button icon="hash" className="shrinks" title="Post to a room" aria-haspopup={rooms.length > 1 ? 'menu' : undefined} onClick={(e) => {
         if (rooms.length === 1) return post(rooms[0].id)
         const { left, bottom } = e.currentTarget.getBoundingClientRect()
         setChoosing({ x: left, y: bottom + 4 })

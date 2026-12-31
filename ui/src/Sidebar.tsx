@@ -79,7 +79,7 @@ function PersonInVoice({ server, room, person }: { server: string; room: number;
   return (
     <>
       <div className={cx('voice-person', person.sharing && 'sharing')} {...on(person.user)}
-        {...(person.sharing && {
+        {...(person.sharing && can(live.me, 'use_voice') && {
           title: person.user === live.me?.id ? 'View your stream' : `Watch ${name}'s stream`,
           onClick: () => goWatch(server, room, person.user),
           onKeyDown: (e: KeyboardEvent) => { if (e.key === 'Enter') goWatch(server, room, person.user) },
@@ -102,7 +102,7 @@ function VoiceItem({ server, room, look, on }: { server: string; room: Room; loo
   return (
     <div data-room={room.id} className={look}>
       <div className="voice-room">
-        <button type="button" {...on} className={cx('item', here && 'here')} aria-current={here || undefined} onClick={() => { go({ at: 'voice', room: room.id }); void join(server, room.id) }}>
+        <button type="button" {...on} className={cx('item', here && 'here')} aria-current={here || undefined} onClick={() => { go({ at: 'voice', room: room.id }); if (can(live.me, 'use_voice')) void join(server, room.id) }}>
           <Icon name="speaker" size={18} /><span>{room.name}</span><Unread server={server} room={room.id} />{people.length > 0 && <small>{people.length}/{room.people_limit}</small>}
         </button>
         <IconButton icon="chat" size={17} label={`Open the chat of ${room.name}`} title="Open chat" onContextMenu={on.onContextMenu} onClick={() => go({ at: 'voice', room: room.id, chat: true })} />

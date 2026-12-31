@@ -15,7 +15,7 @@ export function SettingsPage({ server, tab }: { server: string; tab: SettingsTab
     { value: 'devices', name: 'Your sign-in' },
     ...(has(me, 'private') ? [{ value: 'private' as const, name: 'Private messages' }] : []),
     ...(me?.admin ? [{ value: 'server' as const, name: 'This server' }] : []),
-    ...(can(me, 'manage_rooms') && status !== 'no_rooms' ? [{ value: 'rooms' as const, name: 'Rooms on this server' }] : []),
+    ...(can(me, 'manage_hearth') && status !== 'no_rooms' ? [{ value: 'rooms' as const, name: 'Limits' }] : []),
   ]
   return (
     <>
@@ -89,7 +89,7 @@ function ServerPicture({ server, name, picture, onChange }: { server: string; na
 }
 
 /** What a server gets by an update of Fireshare. Not here: what its owner can also have turned off. */
-const NEWER = { chat_only: 'files that stay out of the website', reactions: 'reactions', pins: 'pinned messages', mentions: 'mentions you missed while you were offline', animated_pictures: 'moving profile pictures', private_uploads: 'private uploads', capture: 'the same capture settings on all your PCs' } as const
+const NEWER = { chat_only: 'files that stay out of the website', reactions: 'reactions', pins: 'pinned messages', mentions: 'mentions you missed while you were offline', animated_pictures: 'moving profile pictures', private_uploads: 'private uploads', capture: 'the same capture settings on all your PCs', room_permissions: 'separate permissions for writing, voice, private messages and moderating' } as const
 
 function Older({ server }: { server: string }) {
   const { me } = useLive(server)
@@ -146,8 +146,8 @@ function RoomsTab({ server }: { server: string }) {
   const with_ = (list: { value: number; name: string }[], now: number, name: string) => (list.some((x) => x.value === now) ? list : [...list, { value: now, name }])
   return (
     <>
-      <h1>Rooms</h1>
-      <p className="lead">For everyone on this server. Who may use rooms, share a screen or invite people is set with each account, on the website.</p>
+      <h1>Limits</h1>
+      <p className="lead">For everyone on this server. What each account may do here is set on the website, under Users.</p>
       <div className="card list">
         {data.screen_share && <>
           {row('Largest shared screen', 'A larger one is made smaller before it\'s sent', 'share_size', <Select label="Largest shared screen" disabled={data.locked.includes('share_size')} value={s.share_size} options={data.sizes.map((v) => ({ value: v, name: SIZE_NAMES[v] ?? v }))} onChange={(share_size) => void put({ share_size })} />)}

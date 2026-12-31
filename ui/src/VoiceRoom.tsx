@@ -78,6 +78,7 @@ export function VoiceRoom({ server, room: id }: { server: string; room: number }
   useEffect(() => { if (page.at === 'voice' && page.chat) setChat(true) }, [page])
   const room = live.rooms.find((r) => r.id === id)
   const people = live.voice[id] ?? []
+  const joins = can(live.me, 'use_voice')
   const here = v.server === server && v.room === id && v.state !== 'off'
   if (!room) return <main className="page"><Empty icon="speaker" title="That room is gone" /></main>
   const nameOf = (user: number) => live.people.find((p) => p.id === user)?.name ?? 'Someone'
@@ -125,7 +126,7 @@ export function VoiceRoom({ server, room: id }: { server: string; room: number }
             return (
               <div key={p.user} {...on(p.user)} className={cx('tile', here && v.speaking.includes(p.user) && 'speaking', p.sharing && 'sharing')}>
                 <Avatar server={server} who={faceOf(p.user)} size={people.length > 4 ? 84 : 112} />
-                {p.sharing && <IconButton icon="eye" size={22} className="watch-button" label={me ? 'View your stream' : `Watch ${nameOf(p.user)}'s stream`} onClick={() => goWatch(server, id, p.user)} />}
+                {p.sharing && joins && <IconButton icon="eye" size={22} className="watch-button" label={me ? 'View your stream' : `Watch ${nameOf(p.user)}'s stream`} onClick={() => goWatch(server, id, p.user)} />}
                 {p.sharing && <b className="live">LIVE</b>}
                 {me && v.sharing && <p className="yours" title={v.sharing.encoder && `Encoded by ${v.sharing.encoder}`}>{v.sharing.state === 'live' ? [`${v.sharing.height}p`, v.sharing.kbps && `${(v.sharing.kbps / 1000).toFixed(1)} Mbps`].filter(Boolean).join(', ') : 'Starting to share…'}</p>}
                 <span className="tag">{nameOf(p.user)}{p.muted && <Icon name="micOff" size={16} />}{here && v.apart.includes(p.user) && <span title="Your PC and theirs can't connect directly, so you don't hear each other."><Icon name="warn" size={16} /></span>}</span>
@@ -133,8 +134,8 @@ export function VoiceRoom({ server, room: id }: { server: string; room: number }
             )
           })}
         </div>
-      ) : <Empty icon="speaker" title={here ? 'Joining…' : 'Nobody is here'}>{!here && 'Join, and your friends see you\'re in.'}</Empty>}
-      {here ? <Controls server={server} /> : <div className="controls"><Button look="main" icon="speaker" onClick={() => void join(server, id)}>Join voice</Button></div>}
+      ) : <Empty icon="speaker" title={here ? 'Joining…' : 'Nobody is here'}>{!here && joins && 'Join, and your friends see you\'re in.'}</Empty>}
+      {here ? <Controls server={server} /> : <div className="controls">{joins ? <Button look="main" icon="speaker" onClick={() => void join(server, id)}>Join voice</Button> : <p>You can't join voice here.</p>}</div>}
       {menu}
       {editing && <RoomDialog server={server} room={room} kind="voice" onClose={() => setEditing(false)} />}
     </main>

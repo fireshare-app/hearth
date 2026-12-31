@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react'
 import { listen, type Picked } from './bridge'
 import { addTo, canWrite, isBlocked, largest, personIn } from './private'
-import { addFiles, can, get, go, liveOf, note, noteAt } from './store'
+import { addFiles, can, cantWrite, get, go, liveOf, note, noteAt } from './store'
 import { cx } from './ui'
 
 type Point = [number, number]
@@ -26,7 +26,7 @@ function placeAt([x, y]: Point): Place | null {
   const id = row ? Number(row.dataset.room) : !library && 'room' in page ? page.room : null
   const room = live.rooms.find((r) => r.id === id)
   const words = room ? `Add to your message in ${room.kind === 'text' ? '#' : ''}${room.name}` : 'Upload to the library'
-  const no = !can(live.me, 'upload') ? 'You can\'t upload here. Ask an administrator for permission.' : room && live.me.restriction ? 'You can\'t post in rooms right now.' : null
+  const no = !can(live.me, 'upload') ? 'You can\'t upload here. Ask an administrator for permission.' : room && live.me.restriction ? 'You can\'t post in rooms right now.' : room && cantWrite(live.me) ? 'You can\'t write in rooms here.' : null
   const small = row?.querySelector('.item') ?? library
   return {
     room: room?.id ?? null, words, no, big: !small,
