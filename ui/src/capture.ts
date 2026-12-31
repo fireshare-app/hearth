@@ -24,7 +24,7 @@ export type CapSettings = {
   rules: Record<string, Begin>; added: { name: string; program: string }[]; keys: Keys
   clip_same: boolean; clip_height: number; clip_fps: number; clip_mbps: number; clip_codec: Codec; clip_replays: boolean
   clip_custom: boolean; clip_constant: boolean; clip_level: number; clip_processor: boolean; clip_speed: 'fast' | 'medium' | 'slow'; clip_sound: number
-  upload_to: string | null; up_clips: boolean; up_sessions: boolean; private: boolean; playing: 'wait' | 'slow' | 'carry_on'; delete_sent: boolean
+  upload_to: string | null; up_clips: boolean; up_sessions: boolean; game_folders: boolean; private: boolean; playing: 'wait' | 'slow' | 'carry_on'; delete_sent: boolean
   folders: Record<string, FolderRule>
 }
 /** About how many Mbps a constant quality takes. Only known afterwards: the core has the same. */

@@ -30,7 +30,7 @@ export type Message = {
 
 export type Uploader = { username: string; name: string; display_name: string | null; avatar_url: string | null } | null
 export type Tag = { id: number; name: string; color?: string | null }
-export type Game = { id?: number; steamgriddb_id: number; name: string; icon_url?: string | null; logo_url?: string | null; hero_url?: string | null; /** On a profile: how many are theirs. */ video_count?: number; image_count?: number }
+export type Game = { /** Not there for one the server doesn't have yet. */ id?: number; steamgriddb_id: number; name: string; release_date?: string | null; icon_url?: string | null; logo_url?: string | null; hero_url?: string | null; /** On a profile: how many are theirs. */ video_count?: number; image_count?: number }
 export type Video = {
   video_id: string; extension: string; created_at: string; recorded_at: string | null; updated_at: string; available: boolean
   game_id?: number | null; game_name?: string | null; tags: Tag[]; uploader: Uploader; view_count: number; can_edit?: boolean; can_delete?: boolean
