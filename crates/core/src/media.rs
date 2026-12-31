@@ -225,11 +225,29 @@ pub(crate) async fn local(path: &std::path::Path, range: Option<&str>) -> Result
     file.seek(std::io::SeekFrom::Start(from)).await.map_err(gone)?;
     let mut body = Vec::with_capacity((to - from + 1) as usize);
     file.take(to - from + 1).read_to_end(&mut body).await.map_err(gone)?;
-    let mut headers = safe("video/mp4");
+    stretch("video/mp4", from, size, body)
+}
+
+/// A part of something that is on this PC.
+fn stretch(kind: &'static str, from: u64, size: u64, body: Vec<u8>) -> Result<Media> {
+    let mut headers = safe(kind);
     // The file may have become shorter since: the answer says what is really in it.
     let said = format!("bytes {from}-{}/{size}", from + (body.len() as u64).max(1) - 1);
     headers.insert(header::CONTENT_RANGE, HeaderValue::from_str(&said).map_err(|_| Error::new("range", ""))?);
     Ok(Media { status: 206, headers, body, keep: None })
+}
+
+/// A file of a private message, which is encrypted on this PC. `read` opens a part of it.
+pub(crate) fn opened(kind: &str, size: u64, range: Option<&str>, read: impl FnOnce(u64, u64) -> Result<Vec<u8>>) -> Result<Media> {
+    let kind = allowed(kind).ok_or_else(|| Error::new("type", "That isn't a picture or a video."))?;
+    if range.is_none() && kind.starts_with("image/") {
+        if size > MOST_PICTURE as u64 {
+            return Err(Error::new("type", "That picture is too large to show."));
+        }
+        return Ok(Media { status: 200, headers: safe(kind), body: read(0, size)?, keep: None });
+    }
+    let (from, to) = part_of(range.unwrap_or("bytes=0-")).filter(|(from, _)| *from < size).ok_or_else(|| Error::new("range", "That part can't be asked for."))?;
+    stretch(kind, from, size, read(from, to.saturating_add(1).min(size))?)
 }
 
 /// Media kept in a bucket: once, to another place, without the token.

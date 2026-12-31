@@ -171,6 +171,31 @@ impl Api {
         self.call(Method::from_bytes(method.as_bytes()).unwrap_or_default(), path, Some(token), &[], body).await
     }
 
+    /// One part of an encrypted file for a private message, from `offset` on. `count` hears how
+    /// much went.
+    pub async fn put_part(&self, token: &str, file: &str, offset: u64, part: Vec<u8>, count: impl Fn(u64) + Send + 'static) -> Result<Value> {
+        let length = part.len();
+        let pieces = futures_util::stream::iter((0..length).step_by(64 * 1024).map(move |at| {
+            let piece = part[at..length.min(at + 64 * 1024)].to_vec();
+            count(piece.len() as u64);
+            Ok::<_, std::io::Error>(piece)
+        }));
+        let request = self.request(Method::PUT, &format!("/api/private/files/{file}/data"), Some(token))?.query(&[("offset", offset)])
+            .header(http::header::CONTENT_LENGTH, length).body(reqwest::Body::wrap_stream(pieces)).timeout(Duration::from_secs(1800));
+        answer(request.send().await.map_err(net::failed)?).await
+    }
+
+    /// The next part of one, and how large all of it is. The part comes as it comes.
+    pub async fn get_part(&self, token: &str, file: &str, offset: u64) -> Result<(Response, Option<u64>)> {
+        let request = self.request(Method::GET, &format!("/api/private/files/{file}/data"), Some(token))?.query(&[("offset", offset)]).timeout(Duration::from_secs(1800));
+        let response = request.send().await.map_err(net::failed)?;
+        if !response.status().is_success() {
+            return Err(answer(response).await.err().unwrap_or_else(|| Error::new("server", "The server had a problem.")));
+        }
+        let size = response.headers().get("x-file-size").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
+        Ok((response, size))
+    }
+
     /// Leave to send a screen into a room: which way it goes, and the token for sending it over
     /// the server, which stays here.
     pub async fn share(&self, token: &str, room: u64) -> Result<Value> {

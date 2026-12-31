@@ -44,7 +44,8 @@ pub fn is_stamp(name: &str) -> bool {
 
 /// A place for a file that isn't there yet.
 pub fn free(folder: &Path, name: &str, extension: &str) -> PathBuf {
-    let place = |n: u32| folder.join(if n < 2 { format!("{name}.{extension}") } else { format!("{name} ({n}).{extension}") });
+    let end = if extension.is_empty() { String::new() } else { format!(".{extension}") };
+    let place = |n: u32| folder.join(if n < 2 { format!("{name}{end}") } else { format!("{name} ({n}){end}") });
     (1..).map(place).find(|p| !p.exists()).unwrap_or_else(|| place(1))
 }
 

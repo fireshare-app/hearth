@@ -5,6 +5,7 @@
 //! Whom to trust is decided here, and by nothing the server says. The first PC of someone's that
 //! is seen is taken as theirs, and each one that such a PC signed for. Any other waits for the
 //! person at this PC to decide, and until then gets nothing that is written here.
+use super::files::{self, Lock};
 use super::keys;
 use crate::{Error, Result};
 use base64::Engine;
@@ -15,7 +16,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use vodozemac::Curve25519PublicKey;
 use vodozemac::olm::{Account, AccountPickle, OlmMessage, Session, SessionConfig, SessionPickle};
 
@@ -82,12 +83,49 @@ struct Inside {
     is: String,
     #[serde(default)]
     text: String,
+    /// It is about this file, and then `text` is for an app from before there were any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file: Option<InFile>,
     #[serde(default)]
     pad: String,
 }
 
+/// A file, as a message has it: all that the server isn't told.
+#[derive(Clone, Serialize, Deserialize)]
+struct InFile { name: String, size: u64, lock: Lock }
+
+/// A file that was sent or came, and how far it is.
+pub struct Parcel {
+    pub n: i64,
+    pub uid: String,
+    pub with: u64,
+    /// Sent from this PC.
+    pub own: bool,
+    /// One's own: "new" before it is encrypted, "ready", and "up" once the server has all of it.
+    /// Another's: "ask" where someone has to say that they want it, "wanted", "here", "bad" when it
+    /// didn't arrive as it was sent, "gone", and "none" for one that never was for this PC.
+    /// Either: "removed".
+    pub is: String,
+    /// The encrypted file on this PC.
+    pub place: PathBuf,
+    /// The server's name for it, or nothing.
+    pub up: String,
+    pub name: String,
+    pub size: u64,
+    pub kind: Option<String>,
+    pub lock: Option<Lock>,
+}
+
+/// What is left to see to once a message with a file is deleted.
+pub struct Dropped { pub n: i64, pub own: bool, pub up: String, pub place: PathBuf }
+
 #[derive(Debug, Clone, Deserialize)]
-pub struct Mail { pub n: u64, pub id: String, pub user: u64, pub device: u64, pub kind: u64, pub body: String }
+pub struct Mail {
+    pub n: u64, pub id: String, pub user: u64, pub device: u64, pub kind: u64, pub body: String,
+    /// The server's name for the file that goes with it.
+    #[serde(default)]
+    pub file: Option<String>,
+}
 
 /// What a copy of a message turned out to be.
 #[derive(Debug)]
@@ -103,6 +141,8 @@ pub enum Got {
 pub struct Vault {
     db: Connection,
     cipher: XChaCha20Poly1305,
+    /// What the encrypted files beside this one begin with.
+    beside: PathBuf,
     pub me: u64,
     account: Account,
 }
@@ -115,8 +155,33 @@ fn broken<E: std::fmt::Display>(e: E) -> Error {
     Error::new("private", format!("Your private messages on this PC could not be read or saved: {e}"))
 }
 
-fn is_uid(id: &str) -> bool {
+pub fn is_uid(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+/// What an app shows that knows no files.
+fn without_files(name: &str, size: u64) -> String {
+    let size = match size { 0..1024 => format!("{size} bytes"), 1024..1_048_576 => format!("{} KB", size / 1024), _ => format!("{} MB", size / 1_048_576) };
+    format!("Sent a file: {name} ({size}). Update Hearth to get files.")
+}
+
+fn part_of(place: &Path) -> PathBuf {
+    place.with_extension("part")
+}
+
+impl Parcel {
+    /// Where it is until all of it is here.
+    pub fn part(&self) -> PathBuf {
+        part_of(&self.place)
+    }
+}
+
+impl Dropped {
+    pub fn clear(&self) {
+        for place in [&self.place, &part_of(&self.place)] {
+            let _ = std::fs::remove_file(place);
+        }
+    }
 }
 
 impl Vault {
@@ -139,10 +204,12 @@ impl Vault {
                 mine INTEGER NOT NULL, at INTEGER NOT NULL, state TEXT NOT NULL, sealed BLOB NOT NULL, UNIQUE (pc, uid));
             CREATE INDEX IF NOT EXISTS message_user ON message (user, n);
             CREATE TABLE IF NOT EXISTS copy (uid TEXT NOT NULL, pc INTEGER NOT NULL, own INTEGER NOT NULL, state TEXT NOT NULL, PRIMARY KEY (uid, pc));
-            CREATE TABLE IF NOT EXISTS seen (pc TEXT NOT NULL, uid TEXT NOT NULL, PRIMARY KEY (pc, uid));")
+            CREATE TABLE IF NOT EXISTS seen (pc TEXT NOT NULL, uid TEXT NOT NULL, PRIMARY KEY (pc, uid));
+            CREATE TABLE IF NOT EXISTS file (n INTEGER PRIMARY KEY, name TEXT NOT NULL, state TEXT NOT NULL, up TEXT NOT NULL DEFAULT '', why TEXT);
+            CREATE TABLE IF NOT EXISTS let_go (up TEXT PRIMARY KEY);")
             .map_err(broken)?;
         let cipher = XChaCha20Poly1305::new(&Key::from(*key));
-        let mut vault = Vault { db, cipher, me, account: Account::new() };
+        let mut vault = Vault { db, cipher, beside: file.with_extension(""), me, account: Account::new() };
         match vault.kept::<AccountPickle>("account")? {
             Some(pickle) => vault.account = Account::from_pickle(pickle),
             None => vault.save_account()?,
@@ -406,9 +473,10 @@ impl Vault {
     }
 
     /// A message for one PC, as the server is to pass it on. None before there is a session.
-    fn lock(&mut self, pc: &Pc, with: u64, id: &str, at: i64, is: &str, text: &str) -> Result<Option<Value>> {
+    #[allow(clippy::too_many_arguments)]
+    fn lock(&mut self, pc: &Pc, with: u64, id: &str, at: i64, is: &str, text: &str, file: Option<&InFile>) -> Result<Option<Value>> {
         let Some((n, mut session)) = self.sessions(&pc.curve)?.into_iter().next() else { return Ok(None) };
-        let mut inside = Inside { user: self.me, from: self.ed(), to: pc.ed.clone(), with, id: id.into(), at, is: is.into(), text: text.into(), pad: String::new() };
+        let mut inside = Inside { user: self.me, from: self.ed(), to: pc.ed.clone(), with, id: id.into(), at, is: is.into(), text: text.into(), file: file.cloned(), pad: String::new() };
         let long = serde_json::to_vec(&inside).map_err(broken)?.len();
         inside.pad = " ".repeat(long.next_multiple_of(STEP) - long);
         let (kind, body) = session.encrypt(serde_json::to_vec(&inside).map_err(broken)?).map_err(broken)?.to_parts();
@@ -421,10 +489,12 @@ impl Vault {
         self.whole(|v| {
             let (with, at, sealed): (i64, i64, Vec<u8>) = v.db.query_row("SELECT user, at, sealed FROM message WHERE uid = ? AND pc = ''", [id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(broken)?;
-            let text: Value = v.unseal_json("message", &sealed)?;
+            let body: Value = v.unseal_json("message", &sealed)?;
+            let file: Option<InFile> = serde_json::from_value(body["file"].clone()).ok();
+            let text = file.as_ref().map_or_else(|| body["text"].as_str().unwrap_or_default().to_string(), |f| without_files(&f.name, f.size));
             let mut out = Vec::new();
             for pc in targets {
-                if let Some(copy) = v.lock(pc, with as u64, id, at, "text", text["text"].as_str().unwrap_or_default())? {
+                if let Some(copy) = v.lock(pc, with as u64, id, at, "text", &text, file.as_ref())? {
                     v.db.execute("INSERT INTO copy VALUES (?1, ?2, ?3, 'waiting') ON CONFLICT (uid, pc) DO NOTHING", params![id, pc.id as i64, pc.user == v.me]).map_err(broken)?;
                     out.push(copy);
                 }
@@ -435,7 +505,7 @@ impl Vault {
 
     /// Nothing to read: it has the other end take up the session it comes over.
     pub fn again(&mut self, pc: &Pc, id: &str) -> Result<Option<Value>> {
-        self.whole(|v| v.lock(pc, pc.user, id, now(), "again", ""))
+        self.whole(|v| v.lock(pc, pc.user, id, now(), "again", "", None))
     }
 
     // -- receiving ----------------------------------------------------------------------------------
@@ -470,9 +540,15 @@ impl Vault {
             if (mine && (!pc.trust.is_good() || inside.with == v.me)) || (!mine && inside.with != v.me) {
                 return Ok(Some(Got::Nothing));
             }
-            let text: String = inside.text.chars().filter(|c| *c == '\n' || !c.is_control()).take(8000).collect();
+            let body = match &inside.file {
+                Some(f) if f.lock.is_good(f.size) => json!({"is": "text", "text": "", "file": InFile { name: files::shown(&f.name), ..f.clone() }}),
+                _ => json!({"is": "text", "text": inside.text.chars().filter(|c| *c == '\n' || !c.is_control()).take(8000).collect::<String>()}),
+            };
             let with = if mine { inside.with } else { m.user };
-            let n = v.put(with, &m.id, &pc.ed, mine, inside.at.clamp(0, now()), if mine { "sent" } else { "" }, &json!({"is": "text", "text": text}))?;
+            let n = v.put(with, &m.id, &pc.ed, mine, inside.at.clamp(0, now()), if mine { "sent" } else { "" }, &body)?;
+            if body["file"].is_object() {
+                v.db.execute("INSERT INTO file (n, name, state) VALUES (?, ?, 'none')", params![n, new_name()]).map_err(broken)?;
+            }
             Ok(Some(Got::Message { with, n, mine }))
         })?;
         if let Some(got) = opened {
@@ -508,6 +584,166 @@ impl Vault {
         self.save_account()?;
         self.put_session(None, &pc.curve, &begun.session)?;
         Ok(Some(begun.plaintext))
+    }
+
+    // -- files --------------------------------------------------------------------------------------
+
+    fn place(&self, name: &str) -> PathBuf {
+        let mut place = self.beside.clone().into_os_string();
+        place.push(format!("-{name}.file"));
+        place.into()
+    }
+
+    /// A file that is going to be sent, before it is encrypted.
+    pub fn write_file(&mut self, with: u64, name: &str, size: u64) -> Result<(String, i64)> {
+        let id = format!("{:032x}", rand::random::<u128>());
+        let n = self.whole(|v| {
+            let n = v.put(with, &id, "", true, now(), "sending", &json!({"is": "text", "text": "", "file": {"name": files::shown(name), "size": size}}))?;
+            v.db.execute("INSERT INTO file (n, name, state) VALUES (?, ?, 'new')", params![n, new_name()]).map_err(broken)?;
+            Ok(n)
+        })?;
+        Ok((id, n))
+    }
+
+    pub fn file(&self, n: i64) -> Result<Option<Parcel>> {
+        type Row = (String, i64, String, Vec<u8>, String, String, String);
+        let row: Option<Row> = self.db.query_row("SELECT m.uid, m.user, m.pc, m.sealed, f.name, f.state, f.up FROM file f JOIN message m ON m.n = f.n WHERE f.n = ?", [n],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))).optional().map_err(broken)?;
+        let Some((uid, with, pc, sealed, name, is, up)) = row else { return Ok(None) };
+        let about = self.unseal_json::<Value>("message", &sealed)?["file"].take();
+        Ok(Some(Parcel {
+            n, uid, with: with as u64, own: pc.is_empty(), is, place: self.place(&name), up, name: about["name"].as_str().unwrap_or("file").into(), size: about["size"].as_u64().unwrap_or(0),
+            kind: about["kind"].as_str().map(String::from), lock: serde_json::from_value(about["lock"].clone()).ok(),
+        }))
+    }
+
+    /// The file of one of this PC's own messages, if it is about one.
+    pub fn file_of(&self, id: &str) -> Result<Option<i64>> {
+        self.db.query_row("SELECT f.n FROM file f JOIN message m ON m.n = f.n WHERE m.uid = ? AND m.pc = ''", [id], |r| r.get(0)).optional().map_err(broken)
+    }
+
+    /// Keeps more about a file, in its message.
+    fn add_to_file(&self, n: i64, what: &[(&str, Value)]) -> Result<()> {
+        let sealed: Vec<u8> = self.db.query_row("SELECT sealed FROM message WHERE n = ?", [n], |r| r.get(0)).map_err(broken)?;
+        let mut body: Value = self.unseal_json("message", &sealed)?;
+        for (k, v) in what {
+            body["file"][k] = v.clone();
+        }
+        self.db.execute("UPDATE message SET sealed = ? WHERE n = ?", params![self.seal_json("message", &body)?, n]).map(|_| ()).map_err(broken)
+    }
+
+    pub fn file_locked(&mut self, n: i64, lock: &Lock, kind: Option<&str>) -> Result<()> {
+        self.whole(|v| {
+            v.add_to_file(n, &[("lock", json!(lock)), ("kind", json!(kind))])?;
+            v.file_is(n, "ready", None)
+        })
+    }
+
+    pub fn file_is(&self, n: i64, state: &str, why: Option<&str>) -> Result<()> {
+        self.db.execute("UPDATE file SET state = ?, why = ? WHERE n = ?", params![state, why, n]).map(|_| ()).map_err(broken)
+    }
+
+    /// What the server calls it, or nothing when it has to be sent there anew.
+    pub fn file_up(&self, n: i64, up: &str) -> Result<()> {
+        self.db.execute("UPDATE file SET up = ?, state = 'ready' WHERE n = ?", params![up, n]).map(|_| ()).map_err(broken)
+    }
+
+    /// All of it is on this PC, and the server needn't keep it.
+    pub fn file_here(&mut self, n: i64, kind: Option<&str>) -> Result<()> {
+        self.whole(|v| {
+            v.add_to_file(n, &[("kind", json!(kind))])?;
+            v.db.execute("INSERT OR IGNORE INTO let_go SELECT up FROM file WHERE n = ? AND up != ''", [n]).map_err(broken)?;
+            v.file_is(n, "here", None)
+        })
+    }
+
+    /// A message that names a file on the server was opened, now or before. What to download, if
+    /// anything: it isn't by itself when a PC nobody vouched for sent it, or someone who is blocked.
+    pub fn came(&mut self, m: &Mail, blocked: bool) -> Result<Option<i64>> {
+        let Some(up) = m.file.as_deref().filter(|u| is_uid(u)) else { return Ok(None) };
+        let pc = self.pcs(m.user)?.into_iter().filter(|p| p.id == m.device).min_by_key(|p| (p.gone, std::cmp::Reverse(p.at)));
+        let found: Option<(i64, String)> = match &pc {
+            Some(pc) => self.db.query_row("SELECT f.n, f.state FROM file f JOIN message m ON m.n = f.n WHERE m.uid = ? AND m.pc = ?", [&m.id, &pc.ed], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(broken)?,
+            None => None,
+        };
+        match found {
+            Some((n, state)) if state != "here" && state != "removed" => {
+                // It may come a second time, sent again after it was gone. What is here of it is still good.
+                let auto = m.user == self.me || (!blocked && pc.is_some_and(|p| p.trust.is_good()));
+                self.db.execute("UPDATE file SET up = ?, state = ?, why = NULL WHERE n = ?", params![up, if auto { "wanted" } else { "ask" }, n]).map_err(broken)?;
+                Ok(auto.then_some(n))
+            }
+            // Nobody here has any use for it.
+            _ => self.db.execute("INSERT OR IGNORE INTO let_go VALUES (?)", [up]).map(|_| None).map_err(broken),
+        }
+    }
+
+    /// What still has to be downloaded.
+    pub fn wanted(&self) -> Result<Vec<i64>> {
+        let mut q = self.db.prepare("SELECT n FROM file WHERE state = 'wanted' ORDER BY n").map_err(broken)?;
+        q.query_map([], |r| r.get(0)).and_then(Iterator::collect).map_err(broken)
+    }
+
+    /// Files the server hasn't been told yet that this PC is done with.
+    pub fn let_go(&self) -> Result<Vec<String>> {
+        let mut q = self.db.prepare("SELECT up FROM let_go").map_err(broken)?;
+        q.query_map([], |r| r.get(0)).and_then(Iterator::collect).map_err(broken)
+    }
+
+    pub fn told(&self, up: &str) -> Result<()> {
+        self.db.execute("DELETE FROM let_go WHERE up = ?", [up]).map(|_| ()).map_err(broken)
+    }
+
+    /// The files of these messages are to go, on this PC and, where nobody else waits, on the server.
+    fn drop_files(&self, which: &str, by: impl rusqlite::Params) -> Result<Vec<Dropped>> {
+        let mut q = self.db.prepare(&format!("SELECT f.n, m.pc = '', f.up, f.name, f.state FROM file f JOIN message m ON m.n = f.n WHERE {which}")).map_err(broken)?;
+        type Row = (i64, bool, String, String, String);
+        let rows: Vec<Row> = q.query_map(by, |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).and_then(Iterator::collect).map_err(broken)?;
+        rows.into_iter().map(|(n, own, up, name, state)| {
+            if !own && !up.is_empty() && ["ask", "wanted", "bad"].contains(&state.as_str()) {
+                self.db.execute("INSERT OR IGNORE INTO let_go VALUES (?)", [&up]).map_err(broken)?;
+            }
+            Ok(Dropped { n, own, up, place: self.place(&name) })
+        }).collect()
+    }
+
+    /// The file alone, and not that there was one.
+    pub fn remove_file(&mut self, n: i64) -> Result<Vec<Dropped>> {
+        self.whole(|v| {
+            let gone = v.drop_files("f.n = ? AND m.state != 'sending'", [n])?;
+            if !gone.is_empty() {
+                v.file_is(n, "removed", None)?;
+            }
+            Ok(gone)
+        })
+    }
+
+    /// One of this PC's own that is still on its way: it never was.
+    pub fn take_back(&mut self, n: i64) -> Result<Vec<Dropped>> {
+        self.whole(|v| {
+            let gone = v.drop_files("f.n = ? AND m.pc = '' AND m.state = 'sending'", [n])?;
+            if !gone.is_empty() {
+                v.db.execute("DELETE FROM copy WHERE uid = (SELECT uid FROM message WHERE n = ?)", [n]).map_err(broken)?;
+                v.db.execute("DELETE FROM file WHERE n = ?", [n]).map_err(broken)?;
+                v.db.execute("DELETE FROM message WHERE n = ?", [n]).map_err(broken)?;
+            }
+            Ok(gone)
+        })
+    }
+
+    /// Clears away files no message is about any more, as when the app ended at a bad moment.
+    pub fn tidy(&self) -> Result<()> {
+        let mut q = self.db.prepare("SELECT name FROM file WHERE state != 'removed'").map_err(broken)?;
+        let known: BTreeSet<PathBuf> = q.query_map([], |r| r.get::<_, String>(0)).and_then(Iterator::collect::<std::result::Result<Vec<_>, _>>).map_err(broken)?
+            .iter().flat_map(|n| [self.place(n), part_of(&self.place(n))]).collect();
+        let (Some(folder), Some(begins)) = (self.beside.parent(), self.beside.file_name().map(|n| format!("{}-", n.to_string_lossy()))) else { return Ok(()) };
+        for f in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let ours = f.path().extension().is_some_and(|e| e == "file" || e == "part");
+            if ours && f.file_name().to_string_lossy().starts_with(&begins) && !known.contains(&f.path()) {
+                let _ = std::fs::remove_file(f.path());
+            }
+        }
+        Ok(())
     }
 
     // -- conversations ------------------------------------------------------------------------------
@@ -591,6 +827,11 @@ impl Vault {
         let trust: BTreeMap<String, Trust> = self.pcs(with)?.into_iter().map(|p| (p.ed, p.trust)).collect();
         let messages = rows.into_iter().rev().map(|(n, uid, pc, mine, at, state, sealed)| {
             let mut m: Value = self.unseal_json("message", &sealed)?;
+            if m["file"].is_object() {
+                let (is, why): (String, Option<String>) = self.db.query_row("SELECT state, why FROM file WHERE n = ?", [n], |r| Ok((r.get(0)?, r.get(1)?))).map_err(broken)?;
+                // Its key stays here.
+                m["file"] = json!({"name": m["file"]["name"], "size": m["file"]["size"], "kind": m["file"]["kind"], "is": is, "why": why});
+            }
             for (k, v) in [("n", json!(n)), ("id", json!(uid)), ("mine", json!(mine)), ("here", json!(pc.is_empty())), ("at", json!(at)), ("state", json!(state)),
                            // Written on a PC that nobody vouched for.
                            ("doubt", json!(!mine && trust.get(&pc).is_some_and(|t| !t.is_good())))] {
@@ -603,7 +844,11 @@ impl Vault {
 
     pub fn text(&self, n: i64) -> Result<String> {
         let sealed: Vec<u8> = self.db.query_row("SELECT sealed FROM message WHERE n = ?", [n], |r| r.get(0)).map_err(broken)?;
-        Ok(self.unseal_json::<Value>("message", &sealed)?["text"].as_str().unwrap_or_default().into())
+        let body: Value = self.unseal_json("message", &sealed)?;
+        Ok(match body["file"]["name"].as_str() {
+            Some(name) => format!("Sent a file: {name}"),
+            None => body["text"].as_str().unwrap_or_default().into(),
+        })
     }
 
     /// Everyone there is a conversation with, the latest first.
@@ -662,16 +907,30 @@ impl Vault {
 
     /// The conversation goes from this PC. Whose PCs are trusted stays: a stranger's isn't taken
     /// for the first one because of it.
-    pub fn delete(&mut self, with: u64) -> Result<()> {
+    pub fn delete(&mut self, with: u64) -> Result<Vec<Dropped>> {
         self.whole(|v| {
+            let gone = v.drop_files("m.user = ?", [with as i64])?;
+            v.db.execute("DELETE FROM file WHERE n IN (SELECT n FROM message WHERE user = ?)", [with as i64]).map_err(broken)?;
             v.db.execute("DELETE FROM copy WHERE uid IN (SELECT uid FROM message WHERE user = ? AND pc = '')", [with as i64]).map_err(broken)?;
-            v.db.execute("DELETE FROM message WHERE user = ?", [with as i64]).map(|_| ()).map_err(broken)
+            v.db.execute("DELETE FROM message WHERE user = ?", [with as i64]).map_err(broken)?;
+            Ok(gone)
         })
     }
 
-    pub fn delete_one(&mut self, id: &str) -> Result<()> {
-        self.db.execute("DELETE FROM message WHERE uid = ? AND pc = '' AND state IN ('failed', 'expired')", [id]).map(|_| ()).map_err(broken)
+    pub fn delete_one(&mut self, id: &str) -> Result<Vec<Dropped>> {
+        const ONE: &str = "m.uid = ? AND m.pc = '' AND m.state IN ('failed', 'expired')";
+        self.whole(|v| {
+            let gone = v.drop_files(ONE, [id])?;
+            v.db.execute(&format!("DELETE FROM file WHERE n IN (SELECT n FROM message m WHERE {ONE})"), [id]).map_err(broken)?;
+            v.db.execute(&format!("DELETE FROM message AS m WHERE {ONE}"), [id]).map_err(broken)?;
+            Ok(gone)
+        })
     }
+}
+
+/// What a file is called on this PC, which says nothing of it.
+fn new_name() -> String {
+    format!("{:032x}", rand::random::<u128>())
 }
 
 #[cfg(test)]
@@ -727,7 +986,7 @@ mod tests {
                 }
             }
             v.copies(&id, &targets).unwrap().into_iter().enumerate().map(|(n, c)| (c["device"].as_u64().unwrap(), Mail {
-                n: n as u64, id: id.clone(), user: v.me, device: from, kind: c["kind"].as_u64().unwrap(), body: c["body"].as_str().unwrap().into(),
+                n: n as u64, id: id.clone(), user: v.me, device: from, kind: c["kind"].as_u64().unwrap(), body: c["body"].as_str().unwrap().into(), file: None,
             })).collect()
         }
     }
@@ -861,6 +1120,87 @@ mod tests {
         assert!(ana.verified(1, None, &code).is_err());
         ana.set_trust(1, &laptop.ed(), Trust::LeftOut).unwrap();
         assert_eq!((ana.targets(1).unwrap().len(), ana.trust(1).unwrap()), (1, "verified"));
+    }
+
+    #[test]
+    fn a_file() {
+        let (home, mut server) = (Home::new(), Server::default());
+        let (mut sam, mut ana) = (home.vault("sam.db", 1), home.vault("ana.db", 2));
+        server.register(10, &mut sam);
+        server.register(20, &mut ana);
+        server.sync(&mut sam);
+        server.sync(&mut ana);
+        let send = |server: &mut Server, sam: &mut Vault, id: &str| {
+            let targets = sam.targets(2).unwrap();
+            if !sam.has_session(&targets[0]).unwrap() {
+                sam.begin(&targets[0], &server.keys.get_mut(&20).unwrap().remove(0)).unwrap();
+            }
+            let copy = sam.copies(id, &targets).unwrap().remove(0);
+            Mail { n: 1, id: id.into(), user: 1, device: 10, kind: copy["kind"].as_u64().unwrap(), body: copy["body"].as_str().unwrap().into(), file: Some("a".repeat(32)) }
+        };
+        let plain = home.0.join("holiday.mp4");
+        std::fs::write(&plain, [9; 5000]).unwrap();
+        let (id, n) = sam.write_file(2, "holi\u{202e}day.mp4", 5000).unwrap();
+        let p = sam.file(n).unwrap().unwrap();
+        assert_eq!((p.is.as_str(), p.own, p.name.as_str(), p.size, p.lock.is_none(), sam.file_of(&id).unwrap()), ("new", true, "holiday.mp4", 5000, true, Some(n)));
+        let lock = files::lock(&plain, 5000, 1 << 20, &p.place, &Default::default()).unwrap();
+        sam.file_locked(n, &lock, Some("video/mp4")).unwrap();
+        sam.file_up(n, &"a".repeat(32)).unwrap();
+
+        // It arrives with its key, which no list of messages has in it.
+        let mail = send(&mut server, &mut sam, &id);
+        assert_eq!((got(&mut ana, &mail), ana.came(&mail, false).unwrap()), ("message", Some(1)));
+        let all = ana.messages(1, None).unwrap();
+        assert_eq!(all["messages"][0]["file"], json!({"name": "holiday.mp4", "size": 5000, "kind": null, "is": "wanted", "why": null}));
+        assert!(!all.to_string().contains(&serde_json::to_value(&lock).unwrap()["key"].as_str().unwrap().to_string()));
+        let q = ana.file(1).unwrap().unwrap();
+        assert_eq!((ana.wanted().unwrap(), q.own, q.lock == Some(lock.clone()), ana.text(1).unwrap().as_str()), (vec![1], false, true, "Sent a file: holiday.mp4"));
+        std::fs::copy(&p.place, &q.place).unwrap();
+        ana.file_here(1, Some("video/mp4")).unwrap();
+        assert_eq!((ana.wanted().unwrap(), ana.let_go().unwrap()), (vec![], vec!["a".repeat(32)]));
+        ana.told(&"a".repeat(32)).unwrap();
+        // Come again, it isn't downloaded again, but the server hears that it can go.
+        let again = Mail { file: Some("b".repeat(32)), ..mail.clone() };
+        assert_eq!((got(&mut ana, &again), ana.came(&again, false).unwrap(), ana.let_go().unwrap()), ("nothing", None, vec!["b".repeat(32)]));
+        ana.told(&"b".repeat(32)).unwrap();
+
+        // From someone who is blocked it waits for a click. A made up name leads nowhere.
+        let (id, _) = sam.write_file(2, "x", 5000).unwrap();
+        let n = sam.file_of(&id).unwrap().unwrap();
+        sam.file_locked(n, &lock, None).unwrap();
+        let mail = send(&mut server, &mut sam, &id);
+        assert_eq!(got(&mut ana, &mail), "message");
+        assert_eq!(ana.came(&Mail { file: Some("../device".into()), ..mail.clone() }, false).unwrap(), None);
+        assert_eq!(ana.messages(1, None).unwrap()["messages"][1]["file"]["is"], "none");
+        assert_eq!(ana.came(&mail, true).unwrap(), None);
+        assert_eq!(ana.messages(1, None).unwrap()["messages"][1]["file"]["is"], "ask");
+        assert!(ana.let_go().unwrap().is_empty());
+
+        // What nobody knows is cleared away, and with the conversation goes all of it.
+        let stray = home.0.join("ana-0.file");
+        std::fs::write(&stray, "").unwrap();
+        ana.tidy().unwrap();
+        assert!(!stray.exists() && q.place.exists() && p.place.exists());
+        let gone = ana.delete(1).unwrap();
+        gone.iter().for_each(Dropped::clear);
+        assert_eq!((gone.len(), q.place.exists(), ana.let_go().unwrap()), (2, false, vec!["a".repeat(32)]));
+        // One that is on its way can be taken back, and then never was.
+        assert_eq!(sam.take_back(n).unwrap().len(), 1);
+        assert!(sam.file(n).unwrap().is_none() && sam.outbox().unwrap().len() == 1);
+    }
+
+    #[test]
+    fn an_app_that_knows_no_files() {
+        #[derive(Deserialize)]
+        struct Old { is: String, text: String }
+        let new = Inside { user: 1, from: "a".into(), to: "b".into(), with: 2, id: "c".into(), at: 1, is: "text".into(), text: without_files("a.mp4", 12_600_000), pad: String::new(),
+                           file: Some(InFile { name: "a.mp4".into(), size: 1, lock: serde_json::from_value(json!({"key": "", "nonce": "", "hash": "", "sealed": 1})).unwrap() }) };
+        let old: Old = serde_json::from_slice(&serde_json::to_vec(&new).unwrap()).unwrap();
+        assert_eq!((old.is.as_str(), old.text.as_str()), ("text", "Sent a file: a.mp4 (12 MB). Update Hearth to get files."));
+        // And what an app from then writes is read here.
+        let text = serde_json::to_string(&Inside { file: None, ..new }).unwrap();
+        assert!(!text.contains("file\":"));
+        assert!(serde_json::from_str::<Inside>(&text).unwrap().file.is_none());
     }
 
     #[test]

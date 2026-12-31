@@ -1,5 +1,7 @@
 //! Private messages between whole apps, through a running Fireshare that has them on. Skipped
 //! without one: the same variables as for `server`. The account in them is an administrator's.
+//! With FIRESHARE_TEST_FILES, the server's folder for files of private messages, it also looks at
+//! what is kept there, and spoils some of it.
 use fireshare_core::Result;
 use fireshare_core::address::Address;
 use fireshare_core::api::{Api, SignIn};
@@ -111,9 +113,12 @@ impl Drop for Pc {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn two_people_and_their_pcs() {
-    let (Ok(address), Ok(login)) = (std::env::var("FIRESHARE_TEST_SERVER"), std::env::var("FIRESHARE_TEST_LOGIN")) else { return eprintln!("skipped: no server") };
+/// Two new accounts, their names and their numbers.
+async fn two_people() -> Option<(String, [String; 2], [u64; 2])> {
+    let (Ok(address), Ok(login)) = (std::env::var("FIRESHARE_TEST_SERVER"), std::env::var("FIRESHARE_TEST_LOGIN")) else {
+        eprintln!("skipped: no server");
+        return None;
+    };
     let (name, password) = login.split_once(':').unwrap();
     let api = Api::new(Address::parse(&address).unwrap()).unwrap();
     let SignIn::Done { token, .. } = api.sign_in(name, password, "test").await.unwrap() else { panic!() };
@@ -124,7 +129,183 @@ async fn two_people_and_their_pcs() {
         let SignIn::Done { me, .. } = api.accept(made["code"].as_str().unwrap(), n, "a long password 1", "", "test").await.unwrap() else { panic!() };
         ids.push(me["id"].as_u64().unwrap());
     }
-    let (sam_id, ana_id) = (ids[0], ids[1]);
+    Some((address, names, [ids[0], ids[1]]))
+}
+
+/// The way to a server over which no connection gets further than `most` bytes, for bad lines.
+async fn bad_line(address: &str, most: u64) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let to = address.trim_start_matches("http://").trim_end_matches('/').to_string();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let here = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok((mut near, _)) = listener.accept().await {
+            let Ok(mut far) = tokio::net::TcpStream::connect(&to).await else { continue };
+            tokio::spawn(async move {
+                let ((nr, mut nw), (fr, mut fw)) = (near.split(), far.split());
+                let (mut up, mut down) = (nr.take(most), fr.take(most));
+                tokio::select! { _ = tokio::io::copy(&mut up, &mut fw) => {}, _ = tokio::io::copy(&mut down, &mut nw) => {} }
+                let _ = nw.shutdown().await;
+            });
+        }
+    });
+    here
+}
+
+impl Pc {
+    fn file(&self, name: &str, bytes: &[u8]) -> PathBuf {
+        let path = self.data.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    async fn send_file(&self, user: u64, path: PathBuf) -> Result<Value> {
+        let chosen = self.app.as_ref().unwrap().add_files([path]);
+        self.on("private_file_send", json!({"user": user, "file": chosen[0]["file"]})).await
+    }
+
+    /// Waits until the last message with someone is this file, this far.
+    async fn last_file(&self, user: u64, name: &str, state: &str, is: &str) -> Value {
+        for _ in 0..600 {
+            if let Some(m) = self.messages(user).await.last() && m["file"]["name"] == name && m["state"] == state && m["file"]["is"] == is {
+                return m.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("no {name:?} that is {state:?} and {is:?}: {:?}", self.messages(user).await.last())
+    }
+
+    /// The file as it is once it is saved.
+    async fn saved(&self, m: &Value) -> Vec<u8> {
+        let app = self.app.as_ref().unwrap();
+        app.save_in(self.data.join("downloads"));
+        let id = self.on("private_file_save", json!({"n": m["n"]})).await.unwrap().as_u64().unwrap();
+        for _ in 0..100 {
+            if let Ok(path) = app.saved(id) {
+                return std::fs::read(path).unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("not saved")
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_both_ways() {
+    let Some((address, names, [sam_id, ana_id])) = two_people().await else { return };
+    let kept = std::env::var("FIRESHARE_TEST_FILES").ok().map(PathBuf::from);
+    let on_server = || kept.iter().flat_map(|k| std::fs::read_dir(k).into_iter().flatten().flatten()).map(|f| f.path()).collect::<Vec<_>>();
+    // Sam's connection drops after every few MB.
+    let sam = Pc::new(&bad_line(&address, 5 << 20).await, &names[0], "a long password 1").await;
+    let mut ana = Pc::new(&address, &names[1], "a long password 1").await;
+    let small = sam.file("notes.txt", b"what nobody else may read");
+    if sam.state().await["files"].is_null() {
+        // A server from before there were files, which still passes on messages.
+        assert_eq!(sam.send_file(ana_id, small).await.unwrap_err().code, "private_no_files");
+        sam.send(ana_id, "hi").await;
+        ana.last(sam_id, "hi", "").await;
+        return;
+    }
+
+    // A large one that takes several parts and connections, and shows as the video it is.
+    let mut video = b"\0\0\0\x20ftypisom".to_vec();
+    video.extend((0..18_000_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8));
+    sam.send_file(ana_id, sam.file("holiday.mp4", &video)).await.unwrap();
+    let m = ana.last_file(sam_id, "holiday.mp4", "", "here").await;
+    assert_eq!((&m["file"]["kind"], &m["file"]["size"], &m["text"]), (&json!("video/mp4"), &json!(video.len()), &json!("")));
+    assert!(m["file"]["lock"].is_null());
+    assert!(ana.saved(&m).await == video);
+    let place = format!("/private/{}/{}", ana.server, m["n"]);
+    let part = ana.app.as_ref().unwrap().media(&place, Some("bytes=70000-200000")).await.unwrap();
+    assert!((part.status, part.body.as_slice()) == (206, &video[70_000..=200_000]));
+    sam.last_file(ana_id, "holiday.mp4", "delivered", "up").await;
+    assert!(on_server().is_empty(), "{:?}", on_server());
+
+    // The other way, with nobody there to take it. What waits on the server says nothing.
+    ana.away();
+    sam.send_file(ana_id, small).await.unwrap();
+    sam.last_file(ana_id, "notes.txt", "sent", "up").await;
+    if kept.is_some() {
+        let waits = on_server();
+        assert_eq!(waits.len(), 1);
+        assert!(!std::fs::read(&waits[0]).unwrap().windows(6).any(|w| w == b"nobody"));
+    }
+    ana.back().await;
+    let m = ana.last_file(sam_id, "notes.txt", "", "here").await;
+    assert_eq!((&m["file"]["kind"], ana.saved(&m).await.as_slice()), (&json!(null), &b"what nobody else may read"[..]));
+    // It is no picture or video, and so isn't shown at all.
+    assert!(ana.app.as_ref().unwrap().media(&format!("/private/{}/{}", ana.server, m["n"]), None).await.is_err());
+    sam.last_file(ana_id, "notes.txt", "delivered", "up").await;
+    ana.send_file(sam_id, ana.file("back.txt", b"thanks")).await.unwrap();
+    let m = sam.last_file(ana_id, "back.txt", "", "here").await;
+    assert_eq!(sam.saved(&m).await, b"thanks");
+    assert!(on_server().is_empty());
+
+    // On the PCs it isn't in the open either.
+    for f in std::fs::read_dir(ana.data.join("private")).unwrap().flatten() {
+        let all = std::fs::read(f.path()).unwrap();
+        assert!(!all.windows(6).any(|w| w == b"nobody") && !all.windows(9).any(|w| w == b"notes.txt"), "{:?}", f.path());
+    }
+
+    // What the server won't take isn't sent, and what was stopped never was.
+    let before = sam.messages(ana_id).await.len();
+    assert_eq!(sam.send_file(ana_id, sam.file("empty", b"")).await.unwrap_err().code, "file");
+    let large = std::fs::File::create(sam.data.join("large.mp4")).unwrap();
+    large.set_len(sam.state().await["files"]["max"].as_u64().unwrap() + 1).unwrap();
+    assert_eq!(sam.send_file(ana_id, sam.data.join("large.mp4")).await.unwrap_err().code, "private_large");
+    sam.send_file(ana_id, sam.file("stopped.mp4", &video)).await.unwrap();
+    let m = sam.last_file(ana_id, "stopped.mp4", "sending", "ready").await;
+    sam.on("private_file_stop", json!({"n": m["n"]})).await.unwrap();
+    assert_eq!(sam.messages(ana_id).await.len(), before);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(on_server().is_empty());
+
+    if kept.is_some() {
+        // Someone changed it where it waited: it is refused, and says so.
+        ana.away();
+        sam.send_file(ana_id, sam.file("changed.txt", b"as it was")).await.unwrap();
+        sam.last_file(ana_id, "changed.txt", "sent", "up").await;
+        let mut bytes = std::fs::read(&on_server()[0]).unwrap();
+        bytes[3] ^= 1;
+        std::fs::write(&on_server()[0], bytes).unwrap();
+        ana.back().await;
+        let m = ana.last_file(sam_id, "changed.txt", "", "bad").await;
+        assert!(ana.on("private_file_save", json!({"n": m["n"]})).await.is_err());
+        sam.last_file(ana_id, "changed.txt", "sent", "up").await;
+        ana.on("private_file_remove", json!({"n": m["n"]})).await.unwrap();
+        sam.last_file(ana_id, "changed.txt", "delivered", "up").await;
+        assert!(on_server().is_empty());
+    }
+
+    // From a PC nobody vouched for it isn't downloaded before someone asks for it.
+    let laptop = Pc::new(&address, &names[0], "a long password 1").await;
+    laptop.send_file(ana_id, laptop.file("from the laptop.txt", b"really me")).await.unwrap();
+    let m = ana.last_file(sam_id, "from the laptop.txt", "", "ask").await;
+    assert_eq!(m["doubt"], true);
+    laptop.last_file(ana_id, "from the laptop.txt", "sent", "up").await;
+    ana.on("private_file_get", json!({"n": m["n"]})).await.unwrap();
+    ana.last_file(sam_id, "from the laptop.txt", "", "here").await;
+    laptop.last_file(ana_id, "from the laptop.txt", "delivered", "up").await;
+
+    // Blocked: nothing arrives, and whoever sends it isn't told.
+    ana.on("private_block", json!({"user": sam_id, "on": true})).await.unwrap();
+    let before = ana.messages(sam_id).await.len();
+    sam.send_file(ana_id, sam.file("hello.txt", b"hello?")).await.unwrap();
+    sam.last_file(ana_id, "hello.txt", "sent", "up").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(ana.messages(sam_id).await.len(), before);
+    assert!(on_server().is_empty());
+
+    // With the conversation go the files.
+    let left = |pc: &Pc| std::fs::read_dir(pc.data.join("private")).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e != "db")).count();
+    assert!(left(&ana) > 0);
+    ana.on("private_delete", json!({"user": sam_id})).await.unwrap();
+    assert_eq!(left(&ana), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_people_and_their_pcs() {
+    let Some((address, names, [sam_id, ana_id])) = two_people().await else { return };
     let pc = |i: usize| Pc::new(&address, &names[i], "a long password 1");
     let (sam, mut ana) = (pc(0).await, pc(1).await);
 

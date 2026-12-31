@@ -53,10 +53,13 @@ async fn call(app: AppHandle, core: State<'_, Core>, what: String, args: Value) 
 
 /// The files the person picks. The interface gets their names, and a number to name them by.
 #[tauri::command]
-async fn pick_files(app: AppHandle, core: State<'_, Core>) -> Result<Value, Error> {
+async fn pick_files(app: AppHandle, core: State<'_, Core>, any: bool) -> Result<Value, Error> {
     let (tx, rx) = std::sync::mpsc::channel();
     let kinds: Vec<&str> = fireshare_core::upload::VIDEOS.into_iter().chain(fireshare_core::upload::IMAGES).collect();
-    app.dialog().file().add_filter("Videos and images", &kinds).pick_files(move |files| {
+    let dialog = app.dialog().file();
+    // A private message takes any kind of file.
+    let dialog = if any { dialog } else { dialog.add_filter("Videos and images", &kinds) };
+    dialog.pick_files(move |files| {
         let _ = tx.send(files);
     });
     let picked = tauri::async_runtime::spawn_blocking(move || rx.recv().ok().flatten()).await.ok().flatten().unwrap_or_default();
