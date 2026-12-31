@@ -73,7 +73,7 @@ There is no central Hearth account, and the app is free. Your friends join with 
 - @ mentions, with a notification when someone mentions you
 - Link previews, with videos from YouTube, Vimeo and others playing right in the chat
 - Drop in a clip or image from your PC, or pick one from the library, and it plays right in the chat
-- Files sent to a room can stay out of the website's library
+- Files sent to a room stay out of the website's library, unless you choose otherwise
 - Moderation with timeouts, bans and blocked words, shared with the rest of Fireshare
 
 <p align="center">

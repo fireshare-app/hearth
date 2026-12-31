@@ -556,6 +556,8 @@ export function addFiles(server: string, files: Picked[], room: number | null = 
   // What is said in a room is for everyone there, and so is what is shown with it. Elsewhere the server's own setting holds.
   const { me } = liveOf(state, server)
   const shown = room !== null && has(me, 'private_uploads') && mayPublish(me) ? { private: false } : {}
+  // It was meant for the room, so the website's library doesn't get it too unless that is asked for.
+  const kept = room !== null && has(me, 'chat_only') ? { chat_only: true } : {}
   if (good.length < files.length) {
     const why = 'Hearth takes MP4, MOV, WebM, JPG, PNG, WebP, GIF and AVIF files. The others were left out.'
     if (room === null) note(why, true)
@@ -564,7 +566,7 @@ export function addFiles(server: string, files: Picked[], room: number | null = 
   if (!good.length) return
   const added: Sending[] = good.map((f) => ({
     key: ++sendKey, id: null, server, file: f.file, name: f.name, size: f.size, kind: f.kind, postTo: room, inRoom: room !== null, sent: 0, began: 0, state: 'draft',
-    details: { title: f.title ?? f.name.replace(/\.[^.]+$/, ''), tag_ids: [], ...shown },
+    details: { title: f.title ?? f.name.replace(/\.[^.]+$/, ''), tag_ids: [], ...shown, ...kept },
   }))
   set({ sending: [...state.sending, ...added], ...(room === null && { page: { at: 'upload' }, from: null }) })
 }
