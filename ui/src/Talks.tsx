@@ -2,14 +2,15 @@
 // keeps it private.
 import { Fragment, type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import './talks.css'
-import { failure } from './bridge'
+import { failure, host, type Picked } from './bridge'
 import { Icon } from './icons'
-import { act, canWrite, type Chat, codeWith, keyOf, loadBefore, loadChat, markRead, type Post, send, type Talk, usePrivate, waitingPCs, write, type Written } from './private'
+import { MailFile } from './MailFile'
+import { act, addTo, canWrite, type Chat, codeWith, fits, keyOf, loadBefore, loadChat, markRead, pastedTo, type Post, send, takeOff, type Talk, usePrivate, waitingPCs, write, type Written } from './private'
 import { Foot } from './Sidebar'
 import { complain, open, openInbox, useLive, useStore } from './store'
 import { Words } from './TextRoom'
 import type { Person } from './types'
-import { Avatar, Button, clock, Confirm, ContextMenu, cx, day, Empty, IconButton, Loading, Modal, nameColorOf } from './ui'
+import { Avatar, Button, bytes, clock, Confirm, ContextMenu, cx, day, Empty, IconButton, Loading, Modal, nameColorOf } from './ui'
 
 type Who = { id: number; name: string; username: string | null; avatar_url: string | null; there?: Person }
 /** As they are on the server now, or as they were when they were still there. */
@@ -132,7 +133,7 @@ function Conversation({ server, user, post }: { server: string; user: number; po
         {!who.there ? <div className="composer held">They're no longer on this server.</div>
           : blocked ? <div className="composer held"><span>You blocked {who.name}.</span><Button look="quiet" onClick={() => void act('block', server, { user, on: false })}>Unblock</Button></div>
             : !able ? <div className="composer held">{who.name} needs a newer version of Hearth before you can write to them.</div>
-              : <Writer server={server} user={user} name={who.name} most={post.max_text} pcs={trust === 'new' ? about?.pcs ?? null : null} />}
+              : <Writer server={server} user={user} name={who.name} most={post.max_text} largest={post.files?.max ?? 0} pcs={trust === 'new' ? about?.pcs ?? null : null} />}
       </main>
       {details && <Details server={server} post={post} who={who} talk={talk} chat={chat} blocked={blocked} onCompare={(ed) => setComparing({ ed })} />}
       {comparing && <Compare server={server} user={user} name={who.name} ed={comparing.ed} onClose={() => setComparing(null)} />}
@@ -153,11 +154,14 @@ function Mails({ server, user, post, chat, who, me, able, onCompare }: { server:
       older.current = null
     } else if (atEnd.current) b.scrollTop = b.scrollHeight
   }, [chat])
+  const some = chat.list.length > 0
   useEffect(() => {
     const o = new ResizeObserver(() => { if (atEnd.current && box.current) box.current.scrollTop = box.current.scrollHeight })
     o.observe(box.current!)
+    // A picture has its height only once it is there.
+    if (box.current!.firstElementChild) o.observe(box.current!.firstElementChild)
     return () => o.disconnect()
-  }, [])
+  }, [some])
   useEffect(() => {
     const seen = () => { if (atEnd.current && document.hasFocus() && unread) markRead(server, user) }
     seen()
@@ -196,7 +200,7 @@ function Mails({ server, user, post, chat, who, me, able, onCompare }: { server:
                     {!follows && <span className="face"><Avatar server={server} who={by ?? {}} size={40} /></span>}
                     <div className="said">
                       {!follows && <p className="by"><b style={{ color: nameColorOf(by?.username ?? by?.name) }}>{by?.name ?? 'You'}</b> <time>{clock(new Date(m.at).toISOString())}</time></p>}
-                      {m.is === 'broken' ? <p className="broken">A message couldn't be opened here. Ask {who.name} to send it again.</p> : <p className="text selectable"><Words text={m.text ?? ''} /></p>}
+                      {m.is === 'broken' ? <p className="broken">A message couldn't be opened here. Ask {who.name} to send it again.</p> : m.file ? <MailFile server={server} user={user} m={m} name={who.name} /> : <p className="text selectable"><Words text={m.text ?? ''} /></p>}
                       {m.doubt && !follows && <p className="became bad"><Icon name="warn" size={14} />From the new PC that nobody approved. It may not be {who.name}.</p>}
                       {m.mine && m.here && (m.n === lastMine || ['failed', 'expired'].includes(m.state)) && <Became server={server} user={user} m={m} who={who} days={post.keep_days} />}
                     </div>
@@ -221,9 +225,10 @@ function Mails({ server, user, post, chat, who, me, able, onCompare }: { server:
 
 /** What became of something written here. */
 function Became({ server, user, m, who, days }: { server: string; user: number; m: Written; who: Who; days: number }) {
-  const again = (name: string) => <><button type="button" onClick={() => void act('retry', server, { user, id: m.id })}>{name}</button><button type="button" onClick={() => void act('drop', server, { user, id: m.id })}>Delete</button></>
+  // A file that was never made ready isn't known here any more, and has to be chosen again.
+  const again = (name: string) => <>{!['new', 'removed'].includes(m.file?.is ?? '') && <button type="button" onClick={() => void act('retry', server, { user, id: m.id })}>{name}</button>}<button type="button" onClick={() => void act('drop', server, { user, id: m.id })}>Delete</button></>
   switch (m.state) {
-    case 'sending': return <p className="became" role="status"><Icon name="clock" size={14} />Sending</p>
+    case 'sending': return m.file ? null : <p className="became" role="status"><Icon name="clock" size={14} />Sending</p>
     case 'sent': return <p className="became" role="status"><Icon name={who.there?.online ? 'check' : 'clock'} size={14} />{who.there?.online ? 'Sent' : `Waiting for ${who.name}. The server keeps it until ${new Date(m.at + days * 864e5).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}.`}</p>
     case 'delivered': return <p className="became" role="status"><Icon name="check" size={14} />Delivered</p>
     case 'failed': return <p className="became bad" role="status"><Icon name="warn" size={14} />{m.why ?? 'Not sent.'} {again('Try again')}</p>
@@ -240,25 +245,57 @@ function First({ who, server, days, able, onCompare }: { who: Who; server: strin
       <ul className="points">
         <li><Icon name="lock" size={20} /><span><b>Nobody else can read it</b><small>It's locked on your PC and opened on theirs. Whoever runs this server can see that you two talk, not what you say.</small></span></li>
         <li><Icon name="clock" size={20} /><span><b>{who.name} doesn't have to be online</b><small>A locked copy waits on the server for up to {plural(days, 'day')}, and is deleted once {who.name} has it.</small></span></li>
-        <li><Icon name="screen" size={20} /><span><b>It's kept on your PCs only</b><small>If you sign in on a new PC, older messages aren't there.</small></span></li>
+        <li><Icon name="screen" size={20} /><span><b>It's kept on your PCs only</b><small>If you sign in on a new PC, older messages and files aren't there.</small></span></li>
       </ul>
       {able && <Button look="quiet" icon="shield" onClick={onCompare}>Compare codes</Button>}
     </div>
   )
 }
 
-function Writer({ server, user, name, most, pcs }: { server: string; user: number; name: string; most: number; pcs: number | null }) {
+const NONE: Picked[] = []
+
+function Writer({ server, user, name, most, largest, pcs }: { server: string; user: number; name: string; most: number; largest: number; pcs: number | null }) {
   const text = usePrivate((s) => s.drafts[keyOf(server, user)] ?? '')
+  const files = usePrivate((s) => s.files[keyOf(server, user)] ?? NONE)
   const box = useRef<HTMLTextAreaElement>(null)
-  useEffect(() => box.current?.focus(), [])
-  const say = () => { if (text.trim()) void send(server, user) }
+  useEffect(() => box.current?.focus(), [files.length])
+  useEffect(() => {
+    const paste = (e: ClipboardEvent) => {
+      const file = e.clipboardData?.files[0]
+      // Cells of a spreadsheet, say, come as words and also as a picture of them: the words are meant.
+      if (!file || e.clipboardData?.getData('text/plain') || document.querySelector('dialog[open]')) return
+      if (e.target !== box.current && (e.target as Element).closest?.('input, textarea')) return
+      e.preventDefault()
+      void pastedTo(server, user, file)
+    }
+    window.addEventListener('paste', paste)
+    return () => window.removeEventListener('paste', paste)
+  }, [server, user])
+  const empty = !text.trim() && !files.some((f) => fits(server, f))
+  const say = () => { if (!empty) void send(server, user) }
+  const choose = () => void host.pickFiles(true).then((f) => addTo(server, user, f), complain)
   return (
     <div className="composer">
+      {files.length > 0 && (
+        <ul className="with">
+          {files.map((f) => {
+            const good = fits(server, f)
+            return (
+              <li key={f.file}>
+                <div className={cx('file', !good && 'bad')}><Icon name={good ? f.kind ?? 'file' : 'warn'} size={24} />
+                  <span><b title={f.name}>{f.name}</b><small>{good ? bytes(f.size) : !f.size ? 'This file is empty.' : !largest ? 'This server takes no files in private messages any more.' : `Too large, at ${bytes(f.size)}. This server takes up to ${Math.floor(largest / 1048576)} MB in a private message.`}</small></span></div>
+                <IconButton icon="close" label={`Take off ${f.name}`} onClick={() => takeOff(server, user, f.file)} />
+              </li>
+            )
+          })}
+        </ul>
+      )}
       {pcs !== null && <p className="goes-to"><Icon name="lock" size={14} />{pcs ? `Goes to the ${pcs === 1 ? 'PC' : `${pcs} PCs`} of ${name}'s you already know` : `Decide about ${name}'s new PC before you write`}</p>}
       <div className="write">
+        {largest > 0 && <IconButton icon="plus" label="Add a file" onClick={choose} />}
         <textarea ref={box} rows={1} aria-label={`Message ${name}`} placeholder={`Message ${name}`} maxLength={most} value={text} onChange={(e) => write(server, user, e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); say() } }} />
-        <IconButton icon="send" label="Send" className="go" disabled={!text.trim() || pcs === 0} onClick={say} />
+        <IconButton icon="send" label="Send" className="go" disabled={empty || pcs === 0} onClick={say} />
       </div>
     </div>
   )

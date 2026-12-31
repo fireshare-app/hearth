@@ -70,23 +70,28 @@ function OwnCode({ server, pc, newer, onClose }: { server: string; pc: OwnPC; ne
   )
 }
 
-type Settings = { settings: { private_waiting_mb: number; private_keep_days: number }; private_waiting_now: number; locked: string[] }
+/** The two about files aren't there on a server that knows of none. */
+type Settings = { settings: { private_waiting_mb: number; private_keep_days: number; private_upload_mb?: number; private_daily_mb?: number }; private_waiting_now: number; locked: string[] }
 const WAITING = [{ value: 100, name: '100 MB' }, { value: 250, name: '250 MB' }, { value: 500, name: '500 MB' }, { value: 1000, name: '1 GB' }, { value: 5000, name: '5 GB' }]
+const LARGEST = [{ value: 0, name: 'No files' }, { value: 25, name: '25 MB' }, { value: 50, name: '50 MB' }, { value: 100, name: '100 MB' }, { value: 250, name: '250 MB' }, { value: 500, name: '500 MB' }, { value: 1000, name: '1 GB' }]
+const DAILY = [{ value: 250, name: '250 MB' }, { value: 500, name: '500 MB' }, { value: 1000, name: '1 GB' }, { value: 2500, name: '2.5 GB' }, { value: 5000, name: '5 GB' }, { value: 10000, name: '10 GB' }]
 const DAYS = [{ value: 3, name: '3 days' }, { value: 7, name: '7 days' }, { value: 14, name: '14 days' }, { value: 30, name: '30 days' }]
 
 function Limits({ server }: { server: string }) {
   const { data, setData } = useLoad(() => ask<Settings>(server, '/api/hearth/settings'), [server])
   if (!data) return null
-  const put = (body: Partial<Settings['settings']>) => ask<Settings>(server, '/api/hearth/settings', { method: 'PUT', body }).then((d) => { setData(d); note('Saved.') }, complain)
+  const put = (body: Partial<Settings['settings']>) => ask<Settings>(server, '/api/hearth/settings', { method: 'PUT', body }).then((d) => { setData(d); note('Saved.'); void act('about', server) }, complain)
   const row = (title: string, hint: string, key: string, control: ReactNode) => <div className="row line-item"><span><b>{title}</b><small>{data.locked.includes(key) ? 'Set in the server\'s own configuration' : hint}</small></span>{control}</div>
   const with_ = (list: { value: number; name: string }[], now: number, name: string) => (list.some((x) => x.value === now) ? list : [...list, { value: now, name }])
-  const { private_waiting_mb: mb, private_keep_days: days } = data.settings
+  const { private_waiting_mb: mb, private_keep_days: days, private_upload_mb: largest, private_daily_mb: daily } = data.settings
   return (
     <>
       <h3>For everyone on this server</h3>
-      <p className="lead">Only administrators see this. Private messages are deleted from the server once they're delivered. These limits are for what is still waiting.</p>
+      <p className="lead">Only administrators see this. Private messages and their files are deleted from the server once they're delivered.</p>
       <div className="card list">
+        {largest !== undefined && row('Largest file', 'Choose no files to allow text only', 'private_upload_mb', <Select label="Largest file" value={largest} options={with_(LARGEST, largest, `${largest} MB`)} disabled={data.locked.includes('private_upload_mb')} onChange={(private_upload_mb) => void put({ private_upload_mb })} />)}
         {row('Waiting for each person', 'What someone sent that hasn\'t been picked up yet', 'private_waiting_mb', <Select label="Waiting for each person" value={mb} options={with_(WAITING, mb, `${mb} MB`)} disabled={data.locked.includes('private_waiting_mb')} onChange={(private_waiting_mb) => void put({ private_waiting_mb })} />)}
+        {daily !== undefined && row('Sent by each person in a day', 'Limits how much of the server\'s bandwidth one person can use', 'private_daily_mb', <Select label="Sent by each person in a day" value={daily} options={with_(DAILY, daily, `${daily} MB`)} disabled={data.locked.includes('private_daily_mb')} onChange={(private_daily_mb) => void put({ private_daily_mb })} />)}
         {row('Keep what isn\'t picked up', 'Deleted after that, and the sender is told', 'private_keep_days', <Select label="Keep what isn't picked up" value={days} options={with_(DAYS, days, `${days} days`)} disabled={data.locked.includes('private_keep_days')} onChange={(private_keep_days) => void put({ private_keep_days })} />)}
       </div>
       <p className="aside"><Icon name="info" size={16} /><span>Waiting now: {data.private_waiting_now ? bytes(data.private_waiting_now) : 'nothing'}. You can't see what it is.</span></p>

@@ -83,7 +83,8 @@ There is no central Hearth account, and the app is free. Your friends join with 
 ### Private messages
 
 - End-to-end encrypted messages and files that only you and the person you're writing to can read
-- The server holds each message in encrypted form until the other person's app has it, then deletes it
+- Files of any kind, up to 100 MB by default. Pictures and videos show in the conversation
+- The server holds each message and file in encrypted form until the other person's app has it, then deletes it
 - Works when you aren't online at the same time, and doesn't show either of you the other's IP address
 - One inbox for all your servers, with the history kept on your own PC
 
@@ -305,7 +306,7 @@ A direct connection spares the server's upload and uses the sharer's instead, bu
 - **Few outside connections, and none carry your messages, clips or account.** The app gets updates and its capture components from GitHub. For direct connections it asks a STUN server, Cloudflare's unless the server's owner picks another, for your public address. As with any connection, those services see your IP address. A link that someone posts gets a preview from the site it leads to, so that site sees it too. You can turn that off under **App settings**, **Link previews**.
 - **Encrypted connections.** The app requires HTTPS for every server outside your own network. Voice and shared screens are always encrypted on the way.
 - **IP addresses stay private through the server.** With voice and shared screens on the [`server` route](#how-it-works), other members can't see your IP address through them. Only the server's owner can. Link previews are the exception: someone who runs a website and posts a link to it can see which addresses asked for its preview.
-- **Private messages are for two people.** They are encrypted on your PC and decrypted on the other person's, and the server never has the key. Its owner can still see who writes to whom and when, but not what. The history stays on your PC, so it can't be recovered if you lose it.
+- **Private messages are for two people.** They are encrypted on your PC and decrypted on the other person's, and the server never has the key. Its owner can still see who writes to whom and when, and about how large a file is, but not what is in it or what it's called. The history stays on your PC, encrypted, files included, so it can't be recovered if you lose it. Nobody checks the files for you: open only what you expect from people you trust.
 - **The owner can read room messages.** They are stored on the server without end-to-end encryption, so join servers run by people you trust. On Fireshare Cloud, our staff could read them too, but only in the cases in the [Privacy Policy](https://fireshare.net/privacy#staff-access).
 - **Servers are treated as untrusted.** A server can't start a share, open your microphone or see your sign-in for another server.
 - **Checked downloads.** Every OBS and FFmpeg file is checked against a hash built into the app, and updates must be signed with the project's key.

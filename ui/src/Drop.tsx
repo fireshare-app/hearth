@@ -1,19 +1,22 @@
 // Files dragged over the window from outside: where letting go would put them, and that.
 import { useEffect, useState } from 'react'
 import { listen, type Picked } from './bridge'
+import { addTo, canWrite, isBlocked, largest, personIn } from './private'
 import { addFiles, can, cantWrite, get, go, liveOf, note, noteAt } from './store'
 import { cx } from './ui'
 
 type Point = [number, number]
 type Box = { left: number; top: number; width: number; height: number }
-/** A room to post in, or null for the upload page. `no` is why it can't be. */
-type Place = { room: number | null; words: string; no: string | null; box: Box; big: boolean }
+/** A room to post in, or null for the upload page, or else someone to send it to. `no` is why it can't be. */
+type Place = { room: number | null; to?: { server: string; user: number }; words: string; no: string | null; box: Box; big: boolean }
 
 const boxOf = (e: Element): Box => { const { left, top, width, height } = e.getBoundingClientRect(); return { left, top, width, height } }
 
 /** Windows counts in the screen's own pixels, and a page in its own. */
 function placeAt([x, y]: Point): Place | null {
-  const { server, page, adding } = get()
+  const { server, page, adding, inbox } = get()
+  // What is meant for one person must not end up in a room.
+  if (inbox && !adding) return inTalk(inbox)
   const live = liveOf(get(), server)
   const side = document.querySelector('.sidebar')?.getBoundingClientRect()
   if (!server || adding || !live.me || !side) return null
@@ -31,9 +34,18 @@ function placeAt([x, y]: Point): Place | null {
   }
 }
 
+function inTalk({ server, user }: { server?: string; user?: number }): Place | null {
+  const chat = document.querySelector('.page.chat')
+  const person = server !== undefined && user !== undefined && canWrite(server, user) && personIn(server, user)
+  if (!chat || !person || isBlocked(server!, user!)) return null
+  const no = largest(server!) ? null : 'You can\'t send files in private messages on this server.'
+  return { room: null, to: { server: server!, user: user! }, words: `Add to your private message to ${person.name}`, no, box: boxOf(chat), big: true }
+}
+
 function drop(files: Picked[], at: Point) {
   const { server, page } = get()
   const place = placeAt(at)
+  if (place?.to) return addTo(place.to.server, place.to.user, files)
   if (!server || !place) return
   if (place.no) return place.room === null ? note(place.no, true) : noteAt(server, place.room, place.no)
   const room = liveOf(get(), server).rooms.find((r) => r.id === place.room)
