@@ -11,9 +11,9 @@ use std::time::Duration;
 
 const PATH: &str = "/api/app/capture";
 /// The format of sessions isn't among them: that is up to each PC's graphics card.
-const PORTABLE: [&str; 29] = [
+const PORTABLE: [&str; 30] = [
     "start", "height", "fps", "mbps", "replay_on", "replay", "rules", "clip_same", "clip_height", "clip_fps", "clip_mbps", "clip_codec", "clip_replays",
-    "up_clips", "up_sessions", "private", "playing", "delete_sent", "exclusive", "folders",
+    "up_clips", "up_sessions", "game_folders", "private", "playing", "delete_sent", "exclusive", "folders",
     "custom", "rate", "most", "level", "clip_custom", "clip_constant", "clip_level", "clip_speed", "clip_sound",
 ];
 

@@ -128,10 +128,11 @@ fn is_private(s: &Settings, item: &Item) -> bool {
 
 /// What the server calls that game, which it is told of if it hadn't heard of it. Ids mean
 /// nothing from one server to the next, so it's asked by name each time.
-async fn find_game(api: &Api, token: &str, name: &str) -> Result<Option<u64>> {
+async fn find_game(api: &Api, token: &str, name: &str) -> Result<Option<(u64, String)>> {
+    let known = |game: &Value| game["id"].as_u64().map(|id| (id, game["name"].as_str().unwrap_or(name).to_string()));
     let games = api.ask(token, "GET", "/api/games", &[], None).await?;
     if let Some(game) = same_name(&games, name) {
-        return Ok(game["id"].as_u64());
+        return Ok(known(game));
     }
     // One that has nothing in it that this account may see isn't on that list.
     let found = match api.ask(token, "GET", "/api/steamgrid/search", &[("query".into(), name.into())], None).await {
@@ -143,7 +144,13 @@ async fn find_game(api: &Api, token: &str, name: &str) -> Result<Option<u64>> {
     let id = if game["id"].is_null() { &game["steamgriddb_id"] } else { &game["id"] };
     let body = json!({"name": game["name"], "steamgriddb_id": id, "release_date": game["release_date"]});
     let made = api.ask(token, "POST", "/api/games", &[], Some(&body)).await?;
-    Ok(made["id"].as_u64())
+    Ok(known(&made))
+}
+
+/// The folder on the server: the one named for these, or else their game's. None is the server's own.
+fn wanted_folder(s: &Settings, item: &Item, game: Option<&str>) -> Option<String> {
+    let named = s.folders.get(&item.folder).and_then(|f| f.remote.clone());
+    named.or_else(|| game.filter(|_| s.game_folders).map(str::to_string))
 }
 
 /// Whether the server can hear of new games, which it does from SteamGridDB. An older one
@@ -174,9 +181,9 @@ fn title_of(item: &Item) -> String {
 
 async fn details(api: &Api, token: &str, s: &Settings, item: &Item, asked: bool, to_home: bool) -> Result<Details> {
     let folder = s.folders.get(&item.folder);
-    let game_id = match wanted_game(s, item) {
+    let game = match wanted_game(s, item) {
         Some(name) => match find_game(api, token, &name).await? {
-            Some(id) => Some(id),
+            Some(game) => Some(game),
             // Another server may well not have it, and there it's no reason to hold it back.
             None if asked || !to_home => None,
             // Nor is there anything to wait for on one that can't look games up.
@@ -193,7 +200,7 @@ async fn details(api: &Api, token: &str, s: &Settings, item: &Item, asked: bool,
         }
     }
     Ok(Details {
-        title: Some(title_of(item)), folder: folder.and_then(|f| f.remote.clone()), game_id, private: Some(private),
+        title: Some(title_of(item)), folder: wanted_folder(s, item, game.as_ref().map(|g| g.1.as_str())), game_id: game.map(|g| g.0), private: Some(private),
         tag_ids: find_tags(api, token, folder.map_or(&[], |f| &f.tags)).await?, chat_only: false,
     })
 }
@@ -711,6 +718,17 @@ mod tests {
         // One from before there was a choice.
         let old: Send = serde_json::from_value(json!({"server": "home", "asked": true})).unwrap();
         assert_eq!(old.private, None);
+    }
+
+    #[test]
+    fn which_folder() {
+        let mut s = Settings::default();
+        let clip = item(Kind::Clip, "Game");
+        assert_eq!((wanted_folder(&s, &clip, Some("Its real name")).as_deref(), wanted_folder(&s, &clip, None)), (Some("Its real name"), None));
+        s.folders.insert("Game".into(), Folder { remote: Some("raids".into()), ..Default::default() });
+        assert_eq!(wanted_folder(&s, &clip, Some("Its real name")).as_deref(), Some("raids"));
+        s.game_folders = false;
+        assert_eq!((wanted_folder(&s, &clip, None).as_deref(), wanted_folder(&s, &item(Kind::Clip, "Other"), Some("Other"))), (Some("raids"), None));
     }
 
     #[test]
