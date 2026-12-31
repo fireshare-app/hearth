@@ -4,6 +4,7 @@ import type { Chime } from '../voice/messages'
 import { call, failure, host, media } from './bridge'
 import { Info, useFacts, when } from './CapturePages'
 import { amount, type Begin, type CapPage, type CapSettings, clipMbps, type Codec, type FolderRule, type Keys, lately, openCapture, type Rate, saveCapture, sessionMbps, type Track, useCapture } from './capture'
+import { GameSelect } from './GamePicker'
 import { Icon } from './icons'
 import { isOn } from './sounds'
 import { ask, complain, note, saveSettings, useStore } from './store'
@@ -229,11 +230,12 @@ export function UploadsPage({ s, home }: { s: CapSettings; home: Server }) {
           const about = stuck && rule.game === null ? `${holds}. No game has this name, so its uploads wait.` : wants && games ? `${holds}. ${covers === false ? `Not on ${home.name}, so uploads go without a game.` : `Not on ${home.name} yet. It's looked up with the first upload.`}` : holds
           const value = rule.game === null ? (folder === 'Desktop' ? '' : matched ?? '?') : rule.game
           const open = more === folder
-          const list = [...(value === '?' ? [{ value: '?', name: stuck ? 'Pick a game' : here[0]?.game ?? folder }] : []), ...(value && value !== '?' && !names.includes(value) ? [{ value, name: value }] : []), ...names.map((n) => ({ value: n, name: n })), { value: '', name: 'No game' }]
+          // It goes by its name, as it may be another server's that has it.
+          const game = value && value !== '?' ? games?.find((g) => g.name === value) ?? { steamgriddb_id: 0, name: value } : null
           return (
             <div key={folder} className="under">
               <div className={cx('cap-row cap-folder w210', stuck && rule.game === null && 'warm')}><span className={stuck && rule.game === null ? 'warm' : 'dim'}><Icon name="folder" size={20} /></span><div className="grow"><b>{folder}</b><small>{about}</small></div>
-                <Select label={`Game for the folder ${folder}`} value={value} onChange={(v) => { if (v !== '?') put(folder, { game: v }) }} options={list} />
+                <GameSelect server={home.id} label={`Game for the folder ${folder}`} games={games} value={game} none="No game" empty={value === '?' ? (stuck ? 'Pick a game' : here[0]?.game ?? folder) : undefined} onChange={(g) => put(folder, { game: g?.name ?? '' })} />
                 <IconButton icon="sliders" label={`More for the folder ${folder}`} title="More for this folder" aria-expanded={open} onClick={() => setMore(open ? null : folder)} /></div>
               {open && <MoreOf rule={rule} home={home} servers={servers} onChange={(change) => put(folder, change)} />}
             </div>

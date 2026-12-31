@@ -77,6 +77,13 @@ meter::-webkit-meter-optimum-value { background: var(--green); border-radius: 8p
   .select option::checkmark { content: ''; order: 1; flex: none; width: 11px; height: 6px; margin: -4px 2px 0 auto; border: solid var(--link); border-width: 0 0 2px 2px; rotate: -45deg; }
   .select option:not(:checked)::checkmark { visibility: hidden; }
 }
+/* One of the server's games, or of all there are: typed in, with what matches under it. */
+.game-select input { padding-right: 34px; text-overflow: ellipsis; } .game-select input:not(:focus) { cursor: pointer; } .game-select svg { transition: rotate .12s; } .game-select input[aria-expanded=true] + svg { rotate: 180deg; }
+.game-list { position: fixed; inset: auto; margin: 0; padding: 5px; border: 1px solid var(--edge); border-radius: 11px; background: var(--side); color: var(--soft); box-shadow: 0 12px 40px rgba(0, 0, 0, .55); overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(194, 224, 255, .22) transparent; font-size: 14px; }
+.game-list h3 { padding: 9px 10px 5px; font-size: 12px; font-weight: 600; color: var(--dim); }
+.game-list [role=option] { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 6px 10px; border-radius: 7px; cursor: pointer; } .game-list [aria-selected=true] { background: var(--over); color: var(--text); } .game-list .picked { color: var(--text); font-weight: 600; }
+.game-list img, .game-list svg { flex: none; width: 22px; object-fit: contain; border-radius: 4px; } .game-list svg { color: var(--dim); } .game-list span { flex: 1; min-width: 0; overflow-wrap: anywhere; } .game-list small { flex: none; font-weight: 400; color: var(--dim); }
+.game-list p { padding: 8px 10px; font-size: 12.5px; color: var(--dim); }
 .field .select { display: block; }
 .field > label { display: block; margin-bottom: 6px; font-size: 12.5px; font-weight: 600; color: var(--soft); }
 .hint { margin-top: 6px; font-size: 12.5px; color: var(--dim); }

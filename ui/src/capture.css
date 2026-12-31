@@ -25,6 +25,7 @@
 .cap .icon-button { color: inherit; }
 .cap input[type=text] { width: 100%; height: 38px; padding: 0 13px; border: 1px solid var(--edge); border-radius: 10px; background: var(--raised); color: var(--text); font: inherit; }
 .cap .select { flex: none; display: block; } .cap .select select > button { line-height: 36px; } .cap .select svg { transform: none; }
+.cap .game-select input { padding-right: 34px; text-overflow: ellipsis; }
 .cap small { font-size: 12.5px; }
 .cap .select select { width: 100%; height: 38px; padding: 0 34px 0 13px; line-height: 36px; border: 1px solid var(--edge); border-radius: 10px; background: var(--raised); color: var(--text); font: inherit; }
 .cap .w190 .select { width: 190px; } .cap .w210 .select { width: 210px; } .cap .w180 .select { width: 180px; } .cap .long .select { width: 224px; }
