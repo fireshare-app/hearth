@@ -234,7 +234,7 @@ Fireshare is now running at `http://localhost:8080`, and anyone on your own netw
 2. Set `DOMAIN` to your address, such as `DOMAIN=clips.example.com`, so shared links work.
 3. Forward ports `7882` (UDP) and `7881` (TCP) in your router to the computer running Fireshare.
 
-**Already running Fireshare?** Add the two ports and `ENABLE_HEARTH=true` to your compose file, and run `docker compose up -d` again. Existing accounts need the **Use rooms** permission, and **Share their screen** to share.
+**Already running Fireshare?** Add the two ports and `ENABLE_HEARTH=true` to your compose file, and run `docker compose up -d` again. Existing accounts also need a level under **Hearth**, such as **Member**, in **Settings → Users** on the website.
 
 [Fireshare's Hearth guide](https://github.com/fireshare-app/fireshare/blob/main/docs/Hearth.md) covers limits, permissions, proxies and what to do when voice doesn't connect. [Fireshare's README](https://github.com/fireshare-app/fireshare#installation) covers everything else about the server.
 

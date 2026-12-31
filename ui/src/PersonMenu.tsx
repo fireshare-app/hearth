@@ -2,7 +2,7 @@
 import { type MouseEvent, type ReactNode, useState } from 'react'
 import { Icon } from './icons'
 import { canWrite } from './private'
-import { ask, complain, go, openInbox, tell, useLive } from './store'
+import { ask, can, complain, go, openInbox, tell, useLive } from './store'
 import type { InVoice } from './types'
 import { ContextMenu, cx } from './ui'
 import { goWatch, popOutScreen, setVolume, useVoice, volumeOf } from './voice'
@@ -45,7 +45,7 @@ function PersonMenu({ server, room, person, at, onClose }: { server: string; roo
           {volume > 1 && <small>Louder than they come in</small>}
         </label>
       )}
-      {person.sharing && item('eye', me ? 'View your stream' : 'Watch their screen', () => goWatch(server, room, person.user))}
+      {person.sharing && can(live.me, 'use_voice') && item('eye', me ? 'View your stream' : 'Watch their screen', () => goWatch(server, room, person.user))}
       {person.sharing && here && v.state === 'on' && item('popout', me ? 'Your stream in its own window' : 'Their screen in its own window', () => void popOutScreen(person.user))}
       {who && item('user', 'Profile', () => go({ at: 'profile', username: who.username }))}
       {!me && who && canWrite(server, who.id) && item('lock', 'Private message', () => openInbox(server, who.id))}

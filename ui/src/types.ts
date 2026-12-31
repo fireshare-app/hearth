@@ -6,7 +6,7 @@ export type Me = {
   /** How they chose to be shown. An older server doesn't say. */
   status?: Status
   /** What the server can do that older ones can't. */
-  features?: ('chat_only' | 'known_files' | 'reactions' | 'pins' | 'mentions' | 'private_uploads' | 'animated_pictures' | 'capture' | 'rooms' | 'voice' | 'private')[]
+  features?: ('chat_only' | 'known_files' | 'reactions' | 'pins' | 'mentions' | 'private_uploads' | 'animated_pictures' | 'capture' | 'room_permissions' | 'rooms' | 'voice' | 'private')[]
   /** Whether it has a key for SteamGridDB. An older server doesn't say. */
   steamgriddb?: boolean
   permissions: string[]; may_invite_with: string[]; must_change_password: boolean

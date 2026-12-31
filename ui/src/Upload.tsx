@@ -3,7 +3,7 @@ import { host } from './bridge'
 import { GamePicker, useGames } from './GamePicker'
 import { Icon } from './icons'
 import { TagPicker } from './Library'
-import { addFiles, ask, can, changeSending, complain, dropUpload, has, mayPublish, type Sending, sortedInto, startUpload, useLive, useStore } from './store'
+import { addFiles, ask, can, cantWrite, changeSending, complain, dropUpload, has, mayPublish, type Sending, sortedInto, startUpload, useLive, useStore } from './store'
 import type { Tag } from './types'
 import { bytes, Button, Check, cx, Empty, Field, IconButton, Select, TextField, useLoad } from './ui'
 
@@ -97,7 +97,7 @@ export function Fields({ server, s }: { server: string; s: Sending }) {
 
 function About({ server, s }: { server: string; s: Sending }) {
   const live = useLive(server)
-  const rooms = live.rooms.filter((r) => r.kind === 'text' || r.id === s.postTo)
+  const rooms = live.rooms.filter((r) => (r.kind === 'text' && !cantWrite(live.me)) || r.id === s.postTo)
   // In a room it is for everyone there, unless its privacy was chosen already.
   const post = (on: boolean) => changeSending(s.key, { postTo: on ? rooms[0].id : null, ...(on && s.details.private === undefined && has(live.me, 'private_uploads') && mayPublish(live.me) && { details: { ...s.details, private: false } }) })
   const fixed = s.state !== 'draft' && s.state !== 'failed'
