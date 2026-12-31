@@ -1,9 +1,10 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { failure, host, media, thumb } from './bridge'
 import { copyLink, download, downloadHint, useCardMenu } from './Downloads'
+import { GamePicker, sameGame, useGames } from './GamePicker'
 import { Icon } from './icons'
 import { Picture, picturesOf } from './Picture'
-import { ask, attach, back, can, complain, go, note, set, useLive, useStore } from './store'
+import { addGame, ask, attach, back, can, complain, go, note, set, useLive, useStore } from './store'
 import type { Game, Image, Tag, Uploader, Video } from './types'
 import { Avatar, Button, Confirm, ContextMenu, cx, day, duration, Empty, Field, IconButton, Loading, pathOf, Select, Tabs, TextField, useLoad, useStretch } from './ui'
 import { Words } from './TextRoom'
@@ -97,8 +98,6 @@ function Browse<T>({ title, all, error, reload, about, render, icon }: { title: 
 export const aboutVideo = (v: Video): Common => ({ title: v.info.title ?? '', game: v.game_name ?? null, tags: v.tags ?? [], at: v.recorded_at ?? v.created_at ?? '', views: v.view_count, who: v.uploader?.name })
 export const aboutImage = (i: Image): Common => ({ title: i.info.title ?? '', game: i.game?.name ?? null, tags: i.tags ?? [], at: i.created_at ?? '', views: i.view_count, who: i.uploader?.name })
 
-export const useGames = (server: string) => useLoad(() => ask<Game[]>(server, '/api/games'), [server], `${server}/games`)
-
 export function Videos({ server }: { server: string }) {
   const { data, error, reload } = useLoad(() => ask<{ videos: Video[] }>(server, '/api/videos', { query: { sort: 'updated_at desc' } }).then((r) => r.videos.filter((v) => v.available)), [server], `${server}/videos`)
   const games = useGames(server).data
@@ -142,15 +141,11 @@ export function TagPicker({ server, tags, onChange, mayMake }: { server: string;
   )
 }
 
-export function GamePicker({ games, value, onChange, disabled, hint }: { hint?: string; games: Game[] | null; value: number | null; onChange: (id: number | null) => void; disabled?: boolean }) {
-  return (
-    <Field label="Game" hint={hint}>
-      {(id) => <Select id={id} disabled={disabled} value={value ?? 0} onChange={(v) => onChange(v || null)} options={[{ value: 0, name: 'None' }, ...(games ?? []).filter((g) => g.id).map((g) => ({ value: g.id!, name: g.name }))]} />}
-    </Field>
-  )
-}
+type Item = { kind: 'video' | 'image'; id: string; title: string; description: string; hidden: boolean; tags: Tag[]; game: Game | null; uploader: Uploader }
 
-type Item = { kind: 'video' | 'image'; id: string; title: string; description: string; hidden: boolean; tags: Tag[]; game: number | null; uploader: Uploader }
+/** How a server says which game something is of: a picture's says more than that. */
+type OfGame = Game | { game: Game } | null
+const gameIn = (g: OfGame) => (g && 'game' in g ? g.game : g)
 
 /** The details beside a video or picture, which whoever may change them can. */
 function Details({ server, item, mayEdit, mayDelete, onSaved }: { server: string; item: Item; mayEdit: boolean; mayDelete: boolean; onSaved: () => void }) {
@@ -166,13 +161,13 @@ function Details({ server, item, mayEdit, mayDelete, onSaved }: { server: string
   const mayTag = can(me, 'manage_tags')
   const mayGame = can(me, 'manage_games') || (item.kind === 'video' && mayEdit)
   const list = item.kind === 'video' ? 'videos' : 'images'
-  const changed = title !== item.title || about !== item.description || hidden !== item.hidden || game !== item.game || tags.map((t) => t.id).join() !== item.tags.map((t) => t.id).join()
+  const changed = title !== item.title || about !== item.description || hidden !== item.hidden || !sameGame(game, item.game) || tags.map((t) => t.id).join() !== item.tags.map((t) => t.id).join()
 
   const save = async () => {
     setBusy(true)
     try {
       if (mayEdit) await ask(server, `/api/${item.kind}/details/${item.id}`, { method: 'PUT', body: { title: title.trim(), description: about, private: hidden } })
-      if (game !== item.game) await ask(server, `/api/${list}/${item.id}/game`, game ? { method: 'POST', body: { game_id: game } } : { method: 'DELETE' })
+      if (!sameGame(game, item.game)) await ask(server, `/api/${list}/${item.id}/game`, game ? { method: 'POST', body: { game_id: await addGame(server, game) } } : { method: 'DELETE' })
       for (const t of tags) if (!item.tags.some((x) => x.id === t.id)) await ask(server, `/api/${list}/${item.id}/tags`, { method: 'POST', body: { tag_id: t.id } })
       for (const t of item.tags) if (!tags.some((x) => x.id === t.id)) await ask(server, `/api/${list}/${item.id}/tags/${t.id}`, { method: 'DELETE' })
       note('Saved.')
@@ -183,7 +178,7 @@ function Details({ server, item, mayEdit, mayDelete, onSaved }: { server: string
       <div className="scroll stack">
         <TextField label="Title" value={title} disabled={!mayEdit} maxLength={200} onChange={(e) => setTitle(e.target.value)} />
         <Field label="Description">{(id) => <textarea id={id} rows={3} disabled={!mayEdit} placeholder={mayEdit ? 'What happened here?' : ''} value={about} onChange={(e) => setAbout(e.target.value)} />}</Field>
-        <GamePicker games={games} value={game} onChange={setGame} disabled={!mayGame} hint={mayGame ? undefined : 'You don\'t have permission to change this.'} />
+        <GamePicker server={server} games={games} value={game} onChange={setGame} disabled={!mayGame} hint={mayGame ? undefined : 'You don\'t have permission to change this.'} />
         <div className="field"><label>Tags</label>
           {mayTag ? <TagPicker server={server} tags={tags} onChange={setTags} mayMake /> : <div className="tags">{tags.map((t) => <span key={t.id} className="tag-chip" style={{ background: t.color ?? undefined }}>{t.name}</span>)}{!tags.length && <span className="hint">None</span>}</div>}
         </div>
@@ -397,8 +392,8 @@ export function VideoDetails({ server, id }: { server: string; id: string }) {
   const origin = useStore((s) => s.servers.find((x) => x.id === server)?.origin)
   const { data: v, error, reload } = useLoad(async () => {
     const [video, tags] = await Promise.all([ask<Video>(server, `/api/video/details/${id}`), ask<Tag[]>(server, `/api/videos/${id}/tags`).catch(() => null)])
-    const game = await ask<{ id?: number; game_id?: number; name?: string; game?: Game } | null>(server, `/api/videos/${id}/game`).catch(() => null)
-    return { ...video, tags: tags ?? video.tags ?? [], game_id: game?.game?.id ?? game?.game_id ?? game?.id ?? null }
+    const game = await ask<OfGame>(server, `/api/videos/${id}/game`).catch(() => null)
+    return { ...video, tags: tags ?? video.tags ?? [], game: gameIn(game) }
   }, [server, id])
   const [turn, setTurn] = useState(0)
   const area = useRef<HTMLDivElement>(null)
@@ -420,7 +415,7 @@ export function VideoDetails({ server, id }: { server: string; id: string }) {
         </div>
       </main>
       <VideoSide server={server} id={id}><Details key={`${id}/${turn}`} server={server} mayEdit={!!v.can_edit} mayDelete={mineOr(me, v.uploader, 'delete_any', 'delete_own')} onSaved={() => { reload(); setTimeout(() => setTurn((t) => t + 1), 600) }}
-        item={{ kind: 'video', id, title: v.info.title ?? '', description: v.info.description ?? '', hidden: v.info.private, tags: v.tags, game: v.game_id, uploader: v.uploader }} /></VideoSide>
+        item={{ kind: 'video', id, title: v.info.title ?? '', description: v.info.description ?? '', hidden: v.info.private, tags: v.tags, game: v.game, uploader: v.uploader }} /></VideoSide>
     </>
   )
 }
@@ -430,8 +425,8 @@ export function ImageDetails({ server, id }: { server: string; id: string }) {
   const { data: i, error, reload } = useLoad(async () => {
     // The list has the game and the tags with each; the picture's own answer may not.
     const image = await ask<Image>(server, `/api/image/details/${id}`)
-    const game = await ask<{ id?: number; game_id?: number; game?: Game } | null>(server, `/api/images/${id}/game`).catch(() => null)
-    return { ...image, tags: image.tags ?? [], gameId: game?.game?.id ?? game?.game_id ?? game?.id ?? null }
+    const game = await ask<OfGame>(server, `/api/images/${id}/game`).catch(() => null)
+    return { ...image, tags: image.tags ?? [], game: gameIn(game) }
   }, [server, id])
   const [turn, setTurn] = useState(0)
   const area = useRef<HTMLDivElement>(null)
@@ -444,7 +439,7 @@ export function ImageDetails({ server, id }: { server: string; id: string }) {
         <div ref={area} className={cx('scroll', 'picture-page')} onDoubleClick={() => void document.exitFullscreen().catch(() => {})}><Picture ways={picturesOf(i).map((w) => media(server, w))} alt={i.info.title} /></div>
       </main>
       <aside className="details" hidden={theater}><h2>Details</h2><Details key={`${id}/${turn}`} server={server} mayEdit={mineOr(me, i.uploader, 'edit_any', 'edit_own')} mayDelete={mineOr(me, i.uploader, 'delete_any', 'delete_own')} onSaved={() => { reload(); setTimeout(() => setTurn((t) => t + 1), 600) }}
-        item={{ kind: 'image', id, title: i.info.title ?? '', description: i.info.description ?? '', hidden: i.info.private, tags: i.tags, game: i.gameId, uploader: i.uploader }} /></aside>
+        item={{ kind: 'image', id, title: i.info.title ?? '', description: i.info.description ?? '', hidden: i.info.private, tags: i.tags, game: i.game, uploader: i.uploader }} /></aside>
     </>
   )
 }

@@ -1,7 +1,8 @@
 // The server's games, and what there is of each.
 import { useState } from 'react'
+import { useGames } from './GamePicker'
 import { Icon } from './icons'
-import { aboutImage, aboutVideo, ImageGrid, narrow, type Sort, SORTS, useGames, VideoGrid } from './Library'
+import { aboutImage, aboutVideo, ImageGrid, narrow, type Sort, SORTS, VideoGrid } from './Library'
 import { GameArt } from './MediaCard'
 import { ask, back, go, useLive } from './store'
 import type { Game, Image, Video } from './types'

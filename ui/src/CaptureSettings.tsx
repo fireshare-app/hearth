@@ -4,6 +4,7 @@ import type { Chime } from '../voice/messages'
 import { call, failure, host, media } from './bridge'
 import { Info, useFacts, when } from './CapturePages'
 import { amount, type Begin, type CapPage, type CapSettings, clipMbps, type Codec, type FolderRule, type Keys, lately, openCapture, type Rate, saveCapture, sessionMbps, type Track, useCapture } from './capture'
+import { GameSelect } from './GamePicker'
 import { Icon } from './icons'
 import { isOn } from './sounds'
 import { ask, complain, note, saveSettings, useStore } from './store'
@@ -212,6 +213,7 @@ export function UploadsPage({ s, home }: { s: CapSettings; home: Server }) {
         <Row title="Upload to" hint="You can pick another for a single game below, or as you save a clip" className="w210"><Select label="Upload to" value={s.upload_to ?? home.id} onChange={(id) => save({ upload_to: id === home.id ? null : id })} options={[{ value: home.id, name: `Home, ${home.name}` }, ...others.map((x) => ({ value: x.id, name: x.name }))]} /></Row>
         <Switch title="Upload clips automatically" hint="As soon as one is saved" on={s.up_clips} onChange={(up_clips) => save({ up_clips })} />
         <Switch title="Upload full sessions automatically" hint={`Big files: at your quality, an hour is about ${amount(sessionMbps(s) * 3600 / 8 * 1e6)}`} on={s.up_sessions} onChange={(up_sessions) => save({ up_sessions })} />
+        <Switch title="Auto-sort into game folders" hint="Each game gets its own folder on the server. A Fireshare folder you name below comes first." on={s.game_folders} onChange={(game_folders) => save({ game_folders })} />
         <Row title="Who can see them" hint="You can pick another for each clip, and change it later" className="w210"><Select label="Who can see them" value={s.private ? 1 : 0} onChange={(v) => save({ private: v === 1 })} options={choose([0, 'Public'], [1, 'Private'])} /></Row>
         <Row title="While you play" hint="So uploads don't slow your game's connection" className="w210"><Select label="Uploads while you play" value={s.playing} onChange={(playing) => save({ playing })} options={choose<CapSettings['playing']>(['wait', 'Wait until you tab out'], ['slow', 'Slow down'], ['carry_on', 'Carry on'])} /></Row>
       </div>
@@ -229,13 +231,14 @@ export function UploadsPage({ s, home }: { s: CapSettings; home: Server }) {
           const about = stuck && rule.game === null ? `${holds}. No game has this name, so its uploads wait.` : wants && games ? `${holds}. ${covers === false ? `Not on ${home.name}, so uploads go without a game.` : `Not on ${home.name} yet. It's looked up with the first upload.`}` : holds
           const value = rule.game === null ? (folder === 'Desktop' ? '' : matched ?? '?') : rule.game
           const open = more === folder
-          const list = [...(value === '?' ? [{ value: '?', name: stuck ? 'Pick a game' : here[0]?.game ?? folder }] : []), ...(value && value !== '?' && !names.includes(value) ? [{ value, name: value }] : []), ...names.map((n) => ({ value: n, name: n })), { value: '', name: 'No game' }]
+          // It goes by its name, as it may be another server's that has it.
+          const game = value && value !== '?' ? games?.find((g) => g.name === value) ?? { steamgriddb_id: 0, name: value } : null
           return (
             <div key={folder} className="under">
               <div className={cx('cap-row cap-folder w210', stuck && rule.game === null && 'warm')}><span className={stuck && rule.game === null ? 'warm' : 'dim'}><Icon name="folder" size={20} /></span><div className="grow"><b>{folder}</b><small>{about}</small></div>
-                <Select label={`Game for the folder ${folder}`} value={value} onChange={(v) => { if (v !== '?') put(folder, { game: v }) }} options={list} />
+                <GameSelect server={home.id} label={`Game for the folder ${folder}`} games={games} value={game} none="No game" empty={value === '?' ? (stuck ? 'Pick a game' : here[0]?.game ?? folder) : undefined} onChange={(g) => put(folder, { game: g?.name ?? '' })} />
                 <IconButton icon="sliders" label={`More for the folder ${folder}`} title="More for this folder" aria-expanded={open} onClick={() => setMore(open ? null : folder)} /></div>
-              {open && <MoreOf rule={rule} home={home} servers={servers} onChange={(change) => put(folder, change)} />}
+              {open && <MoreOf rule={rule} sorted={s.game_folders && value !== ''} home={home} servers={servers} onChange={(change) => put(folder, change)} />}
             </div>
           )
         })}
@@ -245,7 +248,7 @@ export function UploadsPage({ s, home }: { s: CapSettings; home: Server }) {
 }
 
 const asSet = (v: boolean | null) => (v === null ? 'set' : v ? 'yes' : 'no')
-function MoreOf({ rule, home, servers, onChange }: { rule: FolderRule; home: Server; servers: Server[]; onChange: (c: Partial<FolderRule>) => void }) {
+function MoreOf({ rule, sorted, home, servers, onChange }: { rule: FolderRule; sorted: boolean; home: Server; servers: Server[]; onChange: (c: Partial<FolderRule>) => void }) {
   const [adding, setAdding] = useState(false)
   const [remote, setRemote] = useState(rule.remote ?? '')
   const at = rule.to && servers.some((x) => x.id === rule.to) ? rule.to : home.id
@@ -256,7 +259,7 @@ function MoreOf({ rule, home, servers, onChange }: { rule: FolderRule; home: Ser
     <div className="cap-more">
       {three('Clips', 'clips')}{three('Full sessions', 'sessions')}
       <label className="cap-field">Upload to<Select value={rule.to ?? ''} onChange={(v) => onChange({ to: v || null })} options={[{ value: '', name: 'As set above' }, ...servers.map((x) => ({ value: x.id, name: x.name }))]} /></label>
-      <label className="cap-field">Fireshare folder<input type="text" className="mono" maxLength={200} placeholder="The server's own" value={remote} onChange={(e) => setRemote(e.target.value)} onBlur={() => { if (remote.trim() !== (rule.remote ?? '')) onChange({ remote: remote.trim() || null }) }} /></label>
+      <label className="cap-field">Fireshare folder<input type="text" className="mono" maxLength={200} placeholder={sorted ? 'Named after the game' : 'The server\'s own'} value={remote} onChange={(e) => setRemote(e.target.value)} onBlur={() => { if (remote.trim() !== (rule.remote ?? '')) onChange({ remote: remote.trim() || null }) }} /></label>
       <div className="cap-field">Tags<div className="cap-tags">
         {rule.tags.map((t) => <span key={t}>{t}<button type="button" aria-label={`Take off ${t}`} onClick={() => onChange({ tags: rule.tags.filter((x) => x !== t) })}><Icon name="close" size={12} /></button></span>)}
         {adding ? <Select label="Tag to add" value="" onChange={(t) => { setAdding(false); if (t) onChange({ tags: [...rule.tags, t] }) }} options={[{ value: '', name: left.length ? 'Which tag?' : 'No other tags there' }, ...left.map((t) => ({ value: t.name, name: t.name }))]} /> : <button type="button" className="add" onClick={() => setAdding(true)}>Add a tag</button>}

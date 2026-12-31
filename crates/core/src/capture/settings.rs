@@ -101,6 +101,8 @@ pub struct Settings {
     pub upload_to: Option<String>,
     pub up_clips: bool,
     pub up_sessions: bool,
+    /// Put them in a folder of the game's name on the server, where none was named for them.
+    pub game_folders: bool,
     /// Only for the one who uploads, rather than on the public feed.
     pub private: bool,
     pub playing: WhilePlaying,
@@ -180,7 +182,7 @@ impl Default for Settings {
             voice_track: Track::Mix, make_room: true, reserve: 20, limit: 150, note: true, screen: None, rules: BTreeMap::new(), added: vec![], keys: Keys::default(),
             clip_same: false, clip_height: 1080, clip_fps: 60, clip_mbps: 12, clip_codec: Codec::H264, clip_replays: true,
             clip_custom: false, clip_constant: false, clip_level: 23, clip_processor: false, clip_speed: Speed::Medium, clip_sound: 192,
-            upload_to: None, up_clips: true, up_sessions: false, private: false, playing: WhilePlaying::Wait, delete_sent: false, folders: BTreeMap::new(),
+            upload_to: None, up_clips: true, up_sessions: false, game_folders: true, private: false, playing: WhilePlaying::Wait, delete_sent: false, folders: BTreeMap::new(),
         }
     }
 }

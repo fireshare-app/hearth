@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { host } from './bridge'
+import { GamePicker, useGames } from './GamePicker'
 import { Icon } from './icons'
-import { GamePicker, TagPicker, useGames } from './Library'
-import { addFiles, ask, can, changeSending, complain, dropUpload, has, mayPublish, type Sending, startUpload, useLive, useStore } from './store'
+import { TagPicker } from './Library'
+import { addFiles, ask, can, changeSending, complain, dropUpload, has, mayPublish, type Sending, sortedInto, startUpload, useLive, useStore } from './store'
 import type { Tag } from './types'
 import { bytes, Button, Check, cx, Empty, Field, IconButton, Select, TextField, useLoad } from './ui'
 
@@ -70,12 +71,14 @@ export function Fields({ server, s }: { server: string; s: Sending }) {
   const { data: folders } = useLoad(() => ask<{ folders: string[]; default_folder: string | null }>(server, s.kind === 'image' ? '/api/upload/image/folders' : '/api/upload-folders'), [server, s.kind])
   const [tags, setTags] = useState<Tag[]>([])
   const fixed = s.state !== 'draft' && s.state !== 'failed'
+  const sorted = sortedInto(s)
   const put = (c: Partial<Sending['details']>) => changeSending(s.key, { details: { ...s.details, ...c } })
   return (
     <>
       <TextField label="Title" value={s.details.title ?? ''} maxLength={200} onChange={(e) => put({ title: e.target.value })} />
-      <GamePicker games={games} value={s.details.game_id ?? null} disabled={fixed} onChange={(id) => put({ game_id: id ?? undefined })} />
-      {!!folders?.folders.length && <Field label="Folder">{(id) => <Select id={id} disabled={fixed} value={s.details.folder ?? folders.default_folder ?? folders.folders[0]} onChange={(folder) => put({ folder })} options={folders.folders.map((f) => ({ value: f, name: f }))} />}</Field>}
+      <GamePicker server={server} games={games} value={s.game ?? null} disabled={fixed} onChange={(game) => changeSending(s.key, { game })} />
+      {s.game && <Check on={s.sorted !== false} disabled={fixed} onChange={(sorted) => changeSending(s.key, { sorted })} title="Auto-sort into game folder" />}
+      {sorted ? <TextField label="Folder" disabled value={sorted.name} /> : !!folders?.folders.length && <Field label="Folder">{(id) => <Select id={id} disabled={fixed} value={s.details.folder ?? folders.default_folder ?? folders.folders[0]} onChange={(folder) => put({ folder })} options={folders.folders.map((f) => ({ value: f, name: f }))} />}</Field>}
       {can(me, 'manage_tags') && <div className="field"><label>Tags</label><TagPicker server={server} tags={tags} mayMake onChange={(t) => { setTags(t); put({ tag_ids: t.map((x) => x.id) }) }} /></div>}
       {has(me, 'private_uploads') && (
         <Field label="Who can see it" hint={seenBy(s.details.private)}>

@@ -5,7 +5,7 @@ import type { Chime } from '../voice/messages'
 import type { CapPage } from './capture'
 import { forgetKept } from './kept'
 import { mentions } from './mentions'
-import type { Attached, InVoice, Me, Message, Person, Room, Route, Server } from './types'
+import type { Attached, Game, InVoice, Me, Message, Person, Room, Route, Server } from './types'
 
 /** `message`: one to bring into view there. */
 export type Page =
@@ -47,6 +47,10 @@ export type Live = {
 export type Sending = {
   key: number; id: number | null; server: string; file: number; name: string; size: number; kind: 'video' | 'image' | null
   details: { title?: string; folder?: string; game_id?: number; tag_ids: number[]; chat_only?: boolean; private?: boolean }
+  /** The one picked for it. It's added to the server first if it isn't there. */
+  game?: Game | null
+  /** Whether it goes in a folder of that game's name, and not in the one in `details`. It does unless that was turned off. */
+  sorted?: boolean
   postTo: number | null
   /** One of this PC's clips, by its number. */
   recording?: number
@@ -573,6 +577,14 @@ export async function addRecording(server: string, room: number, id: number, tit
 }
 export const changeSending = (key: number, c: Partial<Sending>) => set({ sending: state.sending.map((s) => (s.key === key ? { ...s, ...c } : s)) })
 
+/** The game's number on the server, which gets it and its pictures from SteamGridDB if it's new there. */
+export async function addGame(server: string, { id, steamgriddb_id, name, release_date }: Game): Promise<number> {
+  return id ?? (await ask<{ id: number }>(server, '/api/games', { method: 'POST', body: { steamgriddb_id, name, release_date } })).id
+}
+
+/** The game whose folder it goes in, if it does. */
+export const sortedInto = (s: Sending) => (s.sorted === false ? null : s.game ?? null)
+
 export async function startUpload(key: number) {
   const s = state.sending.find((x) => x.key === key)
   if (!s) return
@@ -585,8 +597,13 @@ export async function startUpload(key: number) {
   }
   const before = s.postTo ? await mineOf(s).catch(() => null) : null
   try {
+    const game = s.game && { ...s.game, id: await addGame(s.server, s.game) }
+    // It can be taken off while the server gets the game.
+    if (!state.sending.some((x) => x.key === key)) return
+    changeSending(key, { game })
+    const details = { ...s.details, game_id: game?.id, folder: sortedInto(s)?.name ?? s.details.folder }
     if (before) known.set(key, before)
-    changeSending(key, { id: await call<number>('upload', { server: s.server, file: s.file, details: s.details }) })
+    changeSending(key, { id: await call<number>('upload', { server: s.server, file: s.file, details }) })
   } catch (e) {
     changeSending(key, { state: 'failed', error: failure(e).text })
   }
