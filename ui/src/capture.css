@@ -50,6 +50,7 @@
 label.cap-row { cursor: pointer; }
 .cap .grow { flex: 1; }
 .cap .grow > b, .cap .grow > small { display: block; }
+.cap .cap-safe { display: block; margin-top: 8px; } .cap .cap-safe b { color: var(--text); font-weight: 600; }
 .cap .cap-row.slide input[type=range] { width: 200px; } .cap .cap-row.slide > b { width: 70px; text-align: right; font-variant-numeric: tabular-nums; }
 .cap-info { display: flex; gap: 9px; font-size: 13px; color: var(--dim); } .cap-info span { flex: 1; } .cap-info.warm { color: #ffb86b; }
 .cap .plain-button { flex: none; padding: 9px 15px; border: 1px solid var(--edge); border-radius: 10px; color: var(--text); text-align: center; font-weight: 600; white-space: nowrap; }
