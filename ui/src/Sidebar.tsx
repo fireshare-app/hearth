@@ -40,7 +40,7 @@ export function Rail() {
         const unread = !!l && l.rooms.some((r) => isUnread(l, r.id))
         const named = l ? mentionsIn(l) : 0
         return (
-          <button key={s.id} type="button" title={s.name + (s.id === home ? ', your home server' : '') + (l?.unfit ? ', needs an update' : '')} aria-label={s.name + (s.id === home ? ', your home server' : '') + (named ? `, mentions you ${named === 1 ? 'once' : `${named} times`}` : unread ? ', unread messages' : '') + (l?.unfit ? ', needs an update' : '')} aria-current={s.id === now} onClick={() => open(s.id)} className={cx((!s.signed_in || l?.unfit) && 'out')}>
+          <button key={s.id} type="button" title={s.name + (s.id === home ? ', your home server' : '') + (s.waiting ? ', waiting for approval' : '') + (l?.unfit ? ', needs an update' : '')} aria-label={s.name + (s.id === home ? ', your home server' : '') + (named ? `, mentions you ${named === 1 ? 'once' : `${named} times`}` : unread ? ', unread messages' : '') + (s.waiting ? ', waiting for approval' : '') + (l?.unfit ? ', needs an update' : '')} aria-current={s.id === now} onClick={() => open(s.id)} className={cx((!s.signed_in || l?.unfit) && 'out')}>
             <ServerIcon name={s.name} picture={s.picture} />{s.id === home && <span className="home"><Icon name="home" size={14} /></span>}{s.id !== now && (named ? <em>{named > 99 ? '99+' : named}</em> : unread && <i />)}
           </button>
         )

@@ -1,4 +1,6 @@
-export type Server = { id: string; name: string; picture?: string | null; username: string; shown: string; origin: string; encrypted: boolean; signed_in: boolean }
+export type Server = { id: string; name: string; picture?: string | null; username: string; shown: string; origin: string; encrypted: boolean; signed_in: boolean
+  /** An account was asked for there, and its administrator hasn't answered. */
+  waiting?: boolean }
 
 export type Status = 'online' | 'away' | 'invisible'
 export type Me = {

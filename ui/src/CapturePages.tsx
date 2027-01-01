@@ -138,7 +138,7 @@ function ServerChoice({ server, on, now, onPick }: { server: Server; on: boolean
     <button type="button" className="cap-choice cap-server" aria-pressed={on} disabled={!server.signed_in} onClick={onPick}>
       <ServerIcon name={server.name} picture={server.picture} />
       <span className="grow"><b>{server.name}</b><small>{server.shown}{now && ', your home server now'}</small>
-        {!server.signed_in && <Fact good={false}>You're signed out there.</Fact>}
+        {!server.signed_in && <Fact good={false}>{server.waiting ? 'Your account there waits for approval.' : 'You\'re signed out there.'}</Fact>}
         {covers !== null && (covers ? <Fact good>Has game covers, from SteamGridDB</Fact> : <Fact good={false}>No game covers. SteamGridDB isn't set up there.</Fact>)}
         {may !== null && (may ? <Fact good>You can upload there</Fact> : <Fact good={false}>You can't upload there. Ask an administrator.</Fact>)}
       </span>

@@ -269,6 +269,8 @@ It has the library, chat, voice and watching shared screens. Sharing your own sc
 2. Add your first rooms with the **+** beside **Rooms** and **Voice**.
 3. Make a link under **Invite people** and send it to your friends. They open it, pick a username and password, and they're in.
 
+On your server's website you can also let people create an account without an invite, right away or after you approve it: **Settings → Access → New accounts**. They type your server's address into Hearth and choose **New account**.
+
 ## How it works
 
 ```
