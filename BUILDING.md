@@ -89,6 +89,7 @@ The second looks at what is in the image, and whether the app starts and keeps r
 ```sh
 cargo test --workspace
 npm --prefix ui run check
+npm --prefix ui test
 ```
 
 `crates/core/tests/hostile.rs` plays a server that attacks the app. `crates/core/tests/server.rs` runs against a real

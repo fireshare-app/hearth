@@ -5,6 +5,7 @@ import { media } from './bridge'
 import { amount, long, useCapture } from './capture'
 import { Icon } from './icons'
 import { changeSending, dropUpload, mayPublish, type Sending, startUpload, useLive, useStore } from './store'
+import { Words } from './TextRoom'
 import { Avatar, Button, bytes, clock, cx, IconButton, Modal, nameColorOf, SlidingTitle } from './ui'
 import { Fields, progress } from './Upload'
 
@@ -62,7 +63,7 @@ function Clip({ s, id }: { s: Sending; id: number }) {
       {me && <Avatar server={s.server} who={me} size={40} />}
       <div className="said">
       {me && <p className="by"><b style={{ color: nameColorOf(me.username) }}>{me.name}</b> <time>{clock(at)}</time></p>}
-      {s.text && <p className="text selectable">{s.text}</p>}
+      {s.text && <p className="text selectable"><Words text={s.text} server={s.server} /></p>}
       <div className="coming-card slides"><span className="shot"><img src={media('local', `/${id}/picture`)} alt="" />{r && <b>{long(r.seconds)}</b>}</span>
         <div><SlidingTitle>{s.details.title || s.name}</SlidingTitle>{r && <small>{r.game}</small>}
           <div className="far"><span className={cx(s.error && 'error')}><em>{s.error ?? (s.state === 'done' ? 'Uploaded. It\'s posted once the server has added it.' : `Uploading ${amount(s.size)}`)}</em>{s.state === 'going' && <em>{pct}</em>}</span>{s.state !== 'done' && !s.error && <progress max={s.size} value={s.sent} aria-label="Upload" />}</div></div></div>
@@ -77,7 +78,7 @@ function Going({ s }: { s: Sending }) {
   return (
     <li>
       <Icon name={s.kind ?? 'video'} size={22} />
-      <span>{s.text && <p className="text selectable">{s.text}</p>}<b>{s.details.title || s.name}</b><small className={cx(bad && 'error')}>{progress(s)}</small>{s.state === 'going' && <progress max={s.size} value={s.sent} aria-label="Uploaded" />}</span>
+      <span>{s.text && <p className="text selectable"><Words text={s.text} server={s.server} /></p>}<b>{s.details.title || s.name}</b><small className={cx(bad && 'error')}>{progress(s)}</small>{s.state === 'going' && <progress max={s.size} value={s.sent} aria-label="Uploaded" />}</span>
       {s.state === 'going' && <em>{Math.floor((s.sent / s.size) * 100)}%</em>}
       {s.state === 'failed' && <Button className="small" onClick={() => void startUpload(s.key)}>Try again</Button>}
       {(bad || s.state !== 'done') && <IconButton icon="close" size={16} label={bad ? 'Take off the list' : 'Don\'t upload'} onClick={() => dropUpload(s.key)} />}

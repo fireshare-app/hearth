@@ -1,8 +1,9 @@
-import { Fragment, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { failure, host } from './bridge'
 import { captured } from './capture'
 import { Icon } from './icons'
 import { Said } from './LinkCards'
+import { type Mark, read, spaced } from './marks'
 import { ClipPicker, MediaCard } from './MediaCard'
 import { asked, fitting, mentions, split, spoken } from './mentions'
 import { MessageMenu, type MenuAt } from './MessageMenu'
@@ -16,24 +17,30 @@ import type { Attached, Message, Person } from './types'
 import { Avatar, Button, clock, Confirm, cx, Empty, IconButton, Loading, Modal, nameColorOf, Select } from './ui'
 import { goWatch } from './voice'
 
-export const LINK = /https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]'}]/g
-
 const NOBODY: Person[] = []
 
-/** Text with its links made so. What a link shows is where it goes, always. With a server, also
- *  who of its people is mentioned. */
-export function Words({ text, server }: { text: string; server?: string }) {
+/** What a message says, with its formatting. What a link shows is where it goes, always. With a
+ *  server, also who of its people is mentioned. */
+export function Marked({ marks, server }: { marks: Mark[]; server?: string }) {
   const people = useStore((s) => (server ? liveOf(s, server).people : NOBODY))
   const me = useStore((s) => (server ? liveOf(s, server).me?.id : undefined))
-  const plain = (words: string, at: number) => split(words, people).map((x, i) => (typeof x === 'string' ? x
-    : <button key={`${at}/${i}`} type="button" className={cx('mention', x.id === me && 'of-me')} title={`@${x.username}`} onClick={() => go({ at: 'profile', username: x.username })}>@{x.name}</button>))
-  const out: ReactNode[] = []
-  let from = 0
-  for (const m of text.matchAll(LINK)) {
-    out.push(...plain(text.slice(from, m.index), from), <button key={m.index} type="button" className="as-link" onClick={() => host.openLink(m[0])}>{m[0]}</button>)
-    from = m.index + m[0].length
+  const show = (m: Mark, key: number): ReactNode => {
+    switch (m.is) {
+      case 'bold': return <strong key={key}>{m.in.map(show)}</strong>
+      case 'italic': return <em key={key}>{m.in.map(show)}</em>
+      case 'struck': return <s key={key}>{m.in.map(show)}</s>
+      case 'link': return <button key={key} type="button" className="as-link" onClick={() => host.openLink(m.text)}>{m.text}</button>
+      case 'code': return <code key={key}>{m.text}</code>
+      case 'block': return <code key={key} className="block">{m.text}</code>
+      case 'text': return <Fragment key={key}>{split(m.text, people, m.before).map((x, i) => (typeof x === 'string' ? x
+        : <button key={i} type="button" className={cx('mention', x.id === me && 'of-me')} title={`@${x.username}`} onClick={() => go({ at: 'profile', username: x.username })}>@{x.name}</button>))}</Fragment>
+    }
   }
-  return <>{out}{plain(text.slice(from), from)}</>
+  return <>{marks.map(show)}</>
+}
+
+export function Words({ text, server }: { text: string; server?: string }) {
+  return <Marked marks={useMemo(() => read(text), [text])} server={server} />
 }
 
 function People({ server }: { server: string }) {
@@ -91,7 +98,7 @@ function Answers({ server, to, people, onShow }: { server: string; to: Message |
     <button type="button" className="answers" title="Show the message" disabled={!onShow} onClick={onShow}>
       <Avatar server={server} who={to} size={18} />
       <b style={{ color: nameColorOf(to.username ?? to.name) }}>{to.name}</b>
-      {to.text ? <span>{spoken(to.text.slice(0, 200), people)}</span> : <em>{to.media?.type === 'image' ? 'An image' : 'A clip'}</em>}
+      {to.text ? <span>{spoken(to.text, people).slice(0, 200)}</span> : <em>{to.media?.type === 'image' ? 'An image' : 'A clip'}</em>}
       {to.text && to.media && <Icon name={to.media.type} size={14} />}
     </button>
   )
@@ -185,7 +192,7 @@ export function MessageList({ server, room, onReply, onShow, small, shown }: { s
               {m.deleted ? <p className="gone">A message was deleted</p> : (
                 <article data-id={m.id} className={cx('message', follows && 'follows', !!m.reply_to && 'answering', !mine && mentions(m.text, live.me?.username) && 'names-me', (menu?.id === m.id || picking?.id === m.id) && 'open')}
                   onContextMenu={(e) => {
-                    if ((e.target as Element).closest('input, .context-menu, dialog')) return
+                    if ((e.target as Element).closest('input, textarea, .context-menu, dialog')) return
                     e.preventDefault()
                     const on = e.target as Element
                     setMenu({ id: m.id, x: e.clientX, y: e.clientY, key: Date.now(), media: mediaOf(on.closest('.media') ?? e.currentTarget.querySelector('.media')),
@@ -196,9 +203,15 @@ export function MessageList({ server, room, onReply, onShow, small, shown }: { s
                     {m.reply_to && <Answers server={server} to={find(m.reply_to)} people={live.people} onShow={onShow && (() => onShow(m.reply_to!))} />}
                     {!follows && !small && <p className="by"><b style={{ color: nameColorOf(m.username ?? m.name) }}>{m.name}</b> <time>{clock(m.at)}</time></p>}
                     {editing?.id === m.id ? (
-                      <form onSubmit={(e) => { e.preventDefault(); void tell(server, { type: 'edit', id: m.id, text: editing.text }); setEditing(null) }}>
-                        <input autoFocus aria-label="Edit message" maxLength={2000} value={editing.text} onChange={(e) => setEditing({ id: m.id, text: e.target.value })} onKeyDown={(e) => { if (e.key === 'Escape') setEditing(null) }} />
-                      </form>
+                      <textarea className="editing" autoFocus rows={1} aria-label="Edit message" maxLength={2000} value={editing.text} onChange={(e) => setEditing({ id: m.id, text: e.target.value })}
+                        onFocus={(e) => e.currentTarget.setSelectionRange(editing.text.length, editing.text.length)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') setEditing(null)
+                          if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
+                          e.preventDefault()
+                          void tell(server, { type: 'edit', id: m.id, text: spaced(editing.text, 2000) })
+                          setEditing(null)
+                        }} />
                     ) : null}
                     {editing?.id === m.id ? m.media && <MediaCard server={server} media={m.media} by={m.username} />
                       : <Said server={server} m={m} before={small && !follows && <><b title={clock(m.at)} style={{ color: nameColorOf(m.username ?? m.name) }}>{m.name}</b> </>} />}

@@ -4,6 +4,7 @@ import { call, failure, type Failure, host, listen, type Picked, thumb } from '.
 import type { Chime } from '../voice/messages'
 import type { CapPage } from './capture'
 import { forgetKept } from './kept'
+import { spaced } from './marks'
 import { mentions } from './mentions'
 import type { Attached, Game, InVoice, Me, Message, Person, Room, Route, Server, Uploader } from './types'
 
@@ -534,7 +535,7 @@ const waitsIn = (server: string, room: number) => (s: Sending) => s.state === 'a
  *  picture: the words go with the first, and the others follow in messages of their own. */
 export async function sendWritten(server: string, room: number, reply_to?: number) {
   const { text, media } = writingIn(state, server, room)
-  const words = text.trim()
+  const words = spaced(text.trim(), 2000)
   const files = state.sending.some(waitsIn(server, room))
   if (!words && !media.length && !files) return
   write(server, room, () => EMPTY)
