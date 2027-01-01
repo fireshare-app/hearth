@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from 'react'
 import { call, failure, type Failure, host, listen, type Picked } from './bridge'
 import { plain, read, spaced } from './marks'
+import { noticesOf, tells } from './notices'
 import { complain, get, liveOf, note } from './store'
 import type { Person } from './types'
 import { chime, voice } from './voice'
@@ -169,10 +170,10 @@ export function lastTalk(posts: Record<string, Post>): [string?, number?] {
 type News = { server: string; is: string; n?: number; part?: number; user?: number; users?: number[]; mine?: boolean; quiet?: boolean; text?: string; error?: Failure; gone?: boolean }
 
 function say(server: string, user: number, text: string) {
-  if (document.hasFocus() && isOpen(server, user)) return
+  const { settings } = get()
+  if ((document.hasFocus() && isOpen(server, user)) || !tells(noticesOf(settings.notices, server), true)) return
   chime('message')
   if (document.hasFocus()) return
-  const { settings } = get()
   const name = personIn(server, user)?.name ?? state.posts[server]?.people.find((p) => p.user === user)?.name ?? 'Someone'
   // Others can see it on the screen that is shared.
   if (voice().sharing && settings.private_hide !== false) return host.notify('New private message', 'Hidden, because others can see your screen', server, user)

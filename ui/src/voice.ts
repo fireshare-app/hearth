@@ -5,6 +5,7 @@ import { type Chime, type Device, type Ended, type FromVoice, type Hold, QUIETES
 import { call, failure, host, listen, MAC, type OutWindow, VOICE } from './bridge'
 import type { InVoice, Message, Route } from './types'
 import { mentions, spoken } from './mentions'
+import { noticesOf, tells } from './notices'
 import { fileOf, isOn, keepFile, loudOf, MOST } from './sounds'
 import { ask, complain, get, liveOf, note, open, saveSettings, tell } from './store'
 import { shareByPage, startPageShare } from './pageShare'
@@ -480,7 +481,9 @@ function roomsNews({ server, is, message: m }: News) {
     const { me } = liveOf(s, server)
     const seen = document.hasFocus() && s.server === server && !s.adding && !s.inbox && !s.prefs && !s.capture && 'room' in s.page && s.page.room === room
     if (seen || user === me?.id) return
-    const named = mentions(m.message.text, me?.username) && s.settings.mention_notes !== false
+    const forMe = mentions(m.message.text, me?.username)
+    if (!tells(noticesOf(s.settings.notices, server), forMe)) return
+    const named = forMe && s.settings.mention_notes !== false
     if (!named && Date.now() - last < 1000) return
     last = Date.now()
     if (named) return sayMention(server, m.message)

@@ -192,8 +192,11 @@ kbd { font: 600 11px 'Cascadia Mono', Consolas, monospace; }
 .rail button:hover .server-icon { background: linear-gradient(135deg, #a800cf, #db2a35); }
 .rail .server-icon.server-icon.picture, .server-icon.picture { background: #10243a; }
 .rail .out { opacity: .5; }
+.rail .hushed:not([aria-current=true], :hover) .server-icon { opacity: .45; }
+.rail .bell { position: absolute; left: -6px; bottom: -6px; display: grid; place-items: center; width: 21px; height: 21px; border-radius: 50%; background: var(--deep); color: var(--soft); }
 .rail i { position: absolute; right: -3px; bottom: -2px; width: 14px; height: 14px; border-radius: 50%; background: var(--red); border: 3px solid var(--deep); }
 .rail em { position: absolute; right: -5px; bottom: -5px; min-width: 20px; padding: 0 5px; border: 2px solid var(--deep); border-radius: 11px; background: var(--red); color: #fff; font: 700 11px/16px 'Inter Variable'; text-align: center; font-variant-numeric: tabular-nums; }
+.rail i.quiet, .rail em.quiet { background: #4a637d; }
 .rail .add { display: grid; place-items: center; width: 46px; height: 46px; border: 1px dashed #2d4a6a; border-radius: 12px; color: var(--link); }
 .rail .add:hover { background: var(--panel); }
 /* Stays at the bottom, also over a list of servers that is too long for the window. */
@@ -579,6 +582,7 @@ p.text em { font-style: italic; }
 .emojis { display: grid; grid-template-columns: repeat(8, 1fr); height: 232px; overflow-y: auto; align-content: start; } .emojis button { justify-content: center; padding: 8px 0; } .emojis p { grid-column: 1 / -1; padding: 14px 10px; color: var(--dim); }
 .pins { display: flex; flex-direction: column; gap: 12px; } .pins article { display: flex; gap: 12px; padding: 13px; border: 1px solid var(--line); border-radius: 11px; } .pins .said > .row { margin-top: 9px; }
 .context-menu .volume { display: block; margin-bottom: 5px; padding: 2px 10px 11px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.context-menu.server-menu { width: 262px; } .server-menu span { flex: 1; } .server-menu small { display: block; font-weight: 400; } .server-menu h3 { padding: 5px 10px 4px; color: var(--dim); font-size: 12.5px; font-weight: 600; } .server-menu [role=group] svg { color: var(--link); }
 .context-menu .statuses { margin-bottom: 5px; padding-bottom: 5px; border-bottom: 1px solid var(--line); } .statuses span { flex: 1; } .statuses small { display: block; font-weight: 400; } .statuses svg { color: var(--link); }
 .status { flex: none; width: 11px; height: 11px; margin: 0 3px; border-radius: 50%; background: var(--green); }
 .volume small { display: block; margin-top: 4px; font-size: 12px; }

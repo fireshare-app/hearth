@@ -6,6 +6,7 @@ import type { CapPage } from './capture'
 import { forgetKept } from './kept'
 import { spaced } from './marks'
 import { mentions } from './mentions'
+import { type Kept, withNotices } from './notices'
 import type { Attached, Game, InVoice, Me, Message, Person, Room, Route, Server, Uploader } from './types'
 
 /** `message`: one to bring into view there. */
@@ -98,6 +99,8 @@ export type Settings = {
   private_text?: boolean; private_hide?: boolean
   /** Whether being mentioned in a room is said. On until turned off. */
   mention_notes?: boolean
+  /** Which servers are muted, and what each notifies about. */
+  notices?: Kept
 }
 
 export type State = {
@@ -339,6 +342,7 @@ export async function leaveServer(id: string) {
     sending: state.sending.filter((s) => s.server !== id || s.state !== 'added'),
     writing: Object.fromEntries(Object.entries(state.writing).filter(([at]) => !at.startsWith(`${id}/`))),
   })
+  if (state.settings.notices?.[id]) void saveSettings({ notices: withNotices(state.settings.notices, id, { muted: false, about: 'all' }) })
   if (!told) note('The server couldn\'t be told. Remove this device in its account settings when it\'s back.', true)
 }
 
