@@ -70,7 +70,7 @@ There is no central Hearth account, and the app is free. Your friends join with 
 ### Text rooms
 
 - Replies, reactions, pinned messages and editing
-- Bold, italic, strikethrough and code, written as in Markdown
+- Bold, italic, strikethrough, quotes and code, written as in Markdown or picked for the words you select
 - @ mentions, with a notification when someone mentions you
 - Link previews, with videos from YouTube, Vimeo and others playing right in the chat
 - Drop in a clip or image from your PC, or pick one from the library, and it plays right in the chat
