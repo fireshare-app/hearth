@@ -1,16 +1,17 @@
-// Getting into a server: an invite or an address, then a new account or one that is there.
+// Getting into a server: an invite or an address, then a new account or one that is there. Where
+// an administrator has to approve a new one, the wait for that.
 import { type FormEvent, useState } from 'react'
 import { call, failure, host } from './bridge'
 import { Icon } from './icons'
 import logo from './logo.png'
-import { joined, open, openPrefs, set, useStore } from './store'
+import { checkWait, complain, joined, leaveServer, open, openPrefs, set, useStore, waitFor } from './store'
 import type { Server } from './types'
 import { Button, Check, ServerIcon, Tabs, TextField } from './ui'
 import { NAME, nameError, SHOWN, shownError } from './names'
 
 type Found = {
   kind: 'invite' | 'server'; origin: string; shown: string; encrypted: boolean; from: string | null; known: string | null
-  info: { name: string; picture?: string | null; hearth: 'on' | 'unset'; voice: boolean; account_requests: boolean }
+  info: { name: string; picture?: string | null; hearth: 'on' | 'unset'; voice: boolean; signup: 'off' | 'approval' | 'open' | '' }
 }
 
 /** The server an opened invite says it is from. Only for showing: the core reads the link itself. */
@@ -31,12 +32,14 @@ export function Welcome({ text: first, again }: { text: string; again?: Server }
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [old, setOld] = useState(false)
-  const any = useStore((s) => s.servers.some((x) => x.signed_in))
+  const any = useStore((s) => s.servers.some((x) => x.signed_in || x.waiting))
 
-  if (again) {
-    return <Account text={again.origin} again={again.username} found={{ kind: 'server', origin: again.origin, shown: again.shown, encrypted: again.encrypted, from: null, known: null, info: { name: again.name, picture: again.picture, hearth: 'on', voice: true, account_requests: false } }} />
+  if (again?.waiting) return <Waiting server={again} />
+  if (again && !found) {
+    return <Account text={again.origin} again={again} found={{ kind: 'server', origin: again.origin, shown: again.shown, encrypted: again.encrypted, from: null, known: null, info: { name: again.name, picture: again.picture, hearth: 'on', voice: true, signup: '' } }}
+      askAgain={async () => { try { setFound(await call<Found>('look', { text: again.origin })) } catch (e) { complain(e) } }} />
   }
-  if (found) return <Account text={text} found={found} back={() => setFound(null)} />
+  if (found) return <Account key="found" text={text} found={found} start={again && 'new'} back={() => setFound(null)} />
 
   const look = async (e?: FormEvent) => {
     e?.preventDefault()
@@ -78,7 +81,7 @@ export function Welcome({ text: first, again }: { text: string; again?: Server }
       <form className="welcome" onSubmit={look}>
         <img src={logo} alt="" width={56} />
         <h1>Connect to a server</h1>
-        <p className="lead">Paste the invite a friend sent you, or type your own server's address.</p>
+        <p className="lead">Paste the invite a friend sent you, or type a server's address.</p>
         <TextField label="Invite link or server address" autoFocus value={text} error={error} spellCheck={false} autoComplete="off" placeholder="clips.example.com"
           onChange={(e) => { setText(e.target.value); setError(null); setOld(false) }} />
         <Button look="main" type="submit" busy={busy} disabled={!text.trim()}>Continue</Button>
@@ -92,9 +95,13 @@ export function Welcome({ text: first, again }: { text: string; again?: Server }
 
 type Answer = { server?: Server; needs_code?: boolean; step?: string }
 
-function Account({ text, found, again, back }: { text: string; found: Found; again?: string; back?: () => void }) {
-  const [way, setWay] = useState<'new' | 'have'>(found.kind === 'invite' ? 'new' : 'have')
-  const [username, setUsername] = useState(again ?? '')
+function Account({ text, found, again, back, start, askAgain }: { text: string; found: Found; again?: Server; back?: () => void; start?: 'new'; askAgain?: () => Promise<void> }) {
+  // Whether an administrator approves a new account first. Never one from an invite.
+  const asks = found.kind === 'server' && found.info.signup === 'approval'
+  const mayJoin = found.kind === 'invite' || asks || found.info.signup === 'open'
+  const [way, setWay] = useState<'new' | 'have'>(found.kind === 'invite' || (start && mayJoin) ? 'new' : 'have')
+  const no = useStore((s) => (again ? s.turnedDown[again.id] : undefined))
+  const [username, setUsername] = useState(again?.username ?? '')
   const [shown, setShown] = useState('')
   const [password, setPassword] = useState('')
   const [twice, setTwice] = useState('')
@@ -115,10 +122,12 @@ function Account({ text, found, again, back }: { text: string; found: Found; aga
     try {
       const common = { address: found.origin, plain_ok: plain }
       const answer = step ? await call<Answer>('sign_in_code', { ...common, step, code })
+        : way === 'new' && found.kind === 'server' ? await call<Answer>('sign_up', { ...common, username, display_name: shown.trim(), password })
         : way === 'new' ? await call<Answer>('join', { link: text.trim(), plain_ok: plain, username, display_name: shown.trim(), password })
           : await call<Answer>('sign_in', { ...common, username, password })
       if (answer.needs_code) return setStep(answer.step ?? null)
-      if (answer.server) await joined(answer.server)
+      if (answer.server?.waiting) waitFor(answer.server)
+      else if (answer.server) await joined(answer.server)
     } catch (e) {
       const f = failure(e)
       if (f.detail?.restart) setStep(null)
@@ -138,11 +147,13 @@ function Account({ text, found, again, back }: { text: string; found: Found; aga
           </div>
         </div>
         {found.from && <p className="lead">{found.from} invited you.</p>}
+        {way === 'new' && asks && <p className="lead">Someone who runs this server approves new accounts. You get in once they do.</p>}
+        {no !== undefined && <div className="card warn"><p>{no || 'Your account wasn\'t approved.'}</p>{askAgain && <Button onClick={() => void askAgain()}>Ask again</Button>}</div>}
         {step ? (
           <TextField label="Code from your authenticator app" autoFocus inputMode="numeric" autoComplete="one-time-code" maxLength={8} value={code} onChange={(e) => setCode(e.target.value)} />
         ) : (
           <>
-            {found.kind === 'invite' && <Tabs boxed value={way} onChange={(w) => { setWay(w); setError(null) }} options={[{ value: 'new', name: 'New account' }, { value: 'have', name: 'I have an account' }]} />}
+            {mayJoin && <Tabs boxed value={way} onChange={(w) => { setWay(w); setError(null) }} options={[{ value: 'new', name: 'New account' }, { value: 'have', name: 'I have an account' }]} />}
             <TextField label="Username" autoFocus={!again} autoComplete="off" spellCheck={false} value={username} error={at('username')} maxLength={way === 'new' ? NAME.most : undefined} onChange={(e) => setUsername(e.target.value)}
               hint={way === 'new' ? `${NAME.least} to ${NAME.most} letters, numbers, dots, dashes or underscores. You sign in with it.` : undefined} />
             {way === 'new' && <TextField label="Display name (optional)" autoComplete="off" value={shown} error={at('display_name')} maxLength={SHOWN.most} hint="What others see. You can change it later." onChange={(e) => setShown(e.target.value)} />}
@@ -158,11 +169,36 @@ function Account({ text, found, again, back }: { text: string; found: Found; aga
         )}
         {error && !error.field && <p className="error" role="alert">{error.text}</p>}
         <Button look="main" type="submit" busy={busy} disabled={(!found.encrypted && !plain) || (step ? !code.trim() : !username || !password)}>
-          {step ? 'Sign in' : way === 'new' ? 'Create account and join' : 'Sign in'}
+          {step ? 'Sign in' : way !== 'new' ? 'Sign in' : asks ? 'Ask to join' : 'Create account and join'}
         </Button>
         <p className="hint">Your account lives on this server. Its owner manages it, and nothing is sent to anyone else.</p>
         {(back || again) && <Button look="quiet" onClick={back ?? (() => set({ adding: { text: '' } }))}>{back ? 'Back' : 'Use another server'}</Button>}
       </form>
+    </main>
+  )
+}
+
+/** An account was asked for, and someone has to approve it. The app goes on asking by itself. */
+function Waiting({ server }: { server: Server }) {
+  const [busy, setBusy] = useState(false)
+  const [said, setSaid] = useState('')
+  return (
+    <main className="page middle">
+      <div className="welcome">
+        <div className="joining">
+          <ServerIcon name={server.name} picture={server.picture} size={56} />
+          <div>
+            <h1>Waiting for {server.name}</h1>
+            <p className={server.encrypted ? 'secure' : 'insecure'}><Icon name={server.encrypted ? 'lock' : 'unlocked'} size={14} />{server.shown}</p>
+          </div>
+        </div>
+        <p className="lead">You asked for an account called <b>{server.username}</b>. Someone who runs this server has to approve it.</p>
+        <p>You don't have to stay here. Hearth checks by itself and signs you in once you're approved, also after you close and open it again.</p>
+        <Button look="main" busy={busy} onClick={() => { setBusy(true); setSaid(''); void checkWait(server.id).then((text) => { setBusy(false); setSaid(text ?? '') }) }}>Check now</Button>
+        {said && <p role="status">{said}</p>}
+        <Button look="quiet" onClick={() => leaveServer(server.id).catch(complain)}>Stop waiting</Button>
+        <p className="hint">If you stop, your request stays with the server. You can still sign in later with the password you chose.</p>
+      </div>
     </main>
   )
 }

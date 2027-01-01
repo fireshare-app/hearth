@@ -16,6 +16,9 @@ pub struct Server {
     pub username: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<String>,
+    /// An account was asked for there, and its administrator hasn't answered.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiting: bool,
 }
 
 pub trait Secrets: Send + Sync {
@@ -83,12 +86,46 @@ impl Servers {
 
     /// Keep a sign-in. Signing in again to a server that is here takes the old one's place.
     pub fn add(&self, address: Address, name: &str, username: &str, token: &str) -> Result<Server> {
+        let server = self.put(address, name, username, token, false)?;
+        self.secrets.remove(&claim_of(&server.id));
+        Ok(server)
+    }
+
+    /// Keep what signs in to an account once it is approved.
+    pub fn wait(&self, address: Address, name: &str, username: &str, claim: &str) -> Result<Server> {
+        if self.list().iter().any(|s| s.address == address && self.token(&s.id).is_ok()) {
+            return Err(Error::new("conflict", "You're signed in to this server already."));
+        }
+        self.put(address, name, username, claim, true)
+    }
+
+    /// What was kept by `wait`, while it waits.
+    pub fn claim(&self, id: &str) -> Result<Option<String>> {
+        if !self.get(id)?.waiting {
+            return Ok(None);
+        }
+        self.secrets.get(&claim_of(id))
+    }
+
+    /// It was answered, and not with a sign-in. The server stays, to be signed in to.
+    pub fn stop_waiting(&self, id: &str) -> Result<Server> {
+        let mut list = self.list.lock().unwrap();
+        if let Some(s) = list.iter_mut().find(|s| s.id == id) {
+            s.waiting = false;
+            self.save(&list)?;
+        }
+        drop(list);
+        self.secrets.remove(&claim_of(id));
+        self.get(id)
+    }
+
+    fn put(&self, address: Address, name: &str, username: &str, secret: &str, waiting: bool) -> Result<Server> {
         let mut list = self.list.lock().unwrap();
         let old = list.iter().position(|s| s.address == address);
         let id = old.map_or_else(|| format!("{:016x}", rand::rng().random::<u64>()), |i| list[i].id.clone());
         let picture = old.and_then(|i| list[i].picture.clone());
-        let server = Server { id, address, name: clean(name), username: username.into(), picture };
-        self.secrets.set(&server.id, token)?;
+        let server = Server { id, address, name: clean(name), username: username.into(), picture, waiting };
+        self.secrets.set(&if waiting { claim_of(&server.id) } else { server.id.clone() }, secret)?;
         match old {
             Some(i) => list[i] = server.clone(),
             None => list.push(server.clone()),
@@ -126,12 +163,18 @@ impl Servers {
         let mut list = self.list.lock().unwrap();
         list.retain(|s| s.id != id);
         self.secrets.remove(id);
+        self.secrets.remove(&claim_of(id));
         self.save(&list)
     }
 
     fn save(&self, list: &[Server]) -> Result<()> {
         disk::write(&self.file, &serde_json::to_vec_pretty(list).unwrap_or_default()).map_err(|_| Error::new("store", "The list of servers could not be saved."))
     }
+}
+
+/// Kept apart from a token, so it is never taken for one.
+fn claim_of(id: &str) -> String {
+    format!("{id}-waiting")
 }
 
 fn clean(name: &str) -> String {
@@ -165,6 +208,37 @@ pub mod testing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wait_is_kept_and_ends() {
+        let folder = std::env::temp_dir().join(format!("fireshare-wait-{:x}", rand::rng().random::<u64>()));
+        let file = folder.join("servers.json");
+        let servers = Servers::open(&file, Box::new(testing::MemorySecrets::default()));
+        let at = || Address::parse("a.example").unwrap();
+        let a = servers.wait(at(), "A", "sam", "fsw_one").unwrap();
+        assert!(a.waiting && servers.list()[0].waiting);
+        assert_eq!(servers.claim(&a.id).unwrap().as_deref(), Some("fsw_one"));
+        // What waits is no sign-in.
+        assert_eq!(servers.token(&a.id).unwrap_err().code, "signed_out");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("waiting") && !text.contains("fsw_"), "{text}");
+        // Asked again, under another name.
+        let again = servers.wait(at(), "A", "sam2", "fsw_two").unwrap();
+        assert_eq!((again.id.as_str(), servers.list().len(), servers.claim(&a.id).unwrap().as_deref()), (a.id.as_str(), 1, Some("fsw_two")));
+        let done = servers.add(at(), "A", "sam2", "fsd_one").unwrap();
+        assert!(!done.waiting && servers.claim(&a.id).unwrap().is_none());
+        assert_eq!(servers.token(&a.id).unwrap(), "fsd_one");
+        // Someone signed in isn't signed out by asking.
+        assert_eq!(servers.wait(at(), "A", "else", "fsw_three").unwrap_err().code, "conflict");
+        servers.forget_token(&a.id);
+        servers.wait(at(), "A", "else", "fsw_three").unwrap();
+        assert!(!servers.stop_waiting(&a.id).unwrap().waiting);
+        assert!(servers.claim(&a.id).unwrap().is_none());
+        // A list from before there was any waiting.
+        std::fs::write(&file, r#"[{"id": "1", "address": "https://a.example", "name": "A", "username": "sam"}]"#).unwrap();
+        assert!(!Servers::open(&file, Box::new(testing::MemorySecrets::default())).list()[0].waiting);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn servers_are_kept_without_their_tokens() {

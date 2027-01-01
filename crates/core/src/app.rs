@@ -1,7 +1,7 @@
 //! What the interface can have done, by name, and what it is told of. The window
 //! (src-tauri) passes these on; tests and the development bridge do too.
 use crate::address::{self, Address};
-use crate::api::{Api, Info, SignIn};
+use crate::api::{Api, Info, SignIn, SignUp, Waited};
 use crate::capture::Capture;
 use crate::cards::Cards;
 use crate::direct::{Direct, Lately};
@@ -81,6 +81,8 @@ struct Login { address: String, #[serde(default)] plain_ok: bool, username: Stri
 struct Code { address: String, #[serde(default)] plain_ok: bool, step: String, code: String }
 #[derive(Deserialize)]
 struct Join { link: String, #[serde(default)] plain_ok: bool, username: String, password: String, #[serde(default)] display_name: String }
+#[derive(Deserialize)]
+struct New { address: String, #[serde(default)] plain_ok: bool, username: String, password: String, #[serde(default)] display_name: String }
 #[derive(Deserialize)]
 struct Ask { server: String, method: String, path: String, #[serde(default)] query: Vec<(String, String)>, body: Option<Value> }
 #[derive(Deserialize)]
@@ -166,6 +168,43 @@ impl App {
                 let api = self.stranger(&invite.server.origin(), a.plain_ok)?;
                 let done = api.accept(&invite.code, &a.username, &a.password, &a.display_name, &self.device).await?;
                 self.signed_in(api, done).await
+            }
+            "sign_up" => {
+                let a: New = args(a)?;
+                let api = self.stranger(&a.address, a.plain_ok)?;
+                match api.sign_up(&a.username, &a.password, &a.display_name, &self.device).await? {
+                    SignUp::Done(done) => self.signed_in(api, done).await,
+                    SignUp::Waiting { claim } => {
+                        let info = api.info().await.ok();
+                        let name = info.as_ref().map_or_else(|| api.address.shown(), |i| i.name.clone());
+                        let server = self.servers.wait(api.address.clone(), &name, &a.username, &claim)?;
+                        let server = self.servers.looks(&server.id, &name, info.and_then(|i| i.picture))?;
+                        Ok(json!({"server": self.about(&server)}))
+                    }
+                }
+            }
+            // Whether an administrator has answered, where an account was asked for.
+            "sign_up_check" => {
+                let a: OnServer = args(a)?;
+                let Some(claim) = self.servers.claim(&a.server)? else {
+                    // It was answered just now, to whoever asked before. Or its claim is gone from
+                    // the system's store.
+                    let server = self.about(&self.servers.stop_waiting(&a.server)?);
+                    return Ok(json!({"is": if server["signed_in"] == true { "in" } else { "password" }, "server": server}));
+                };
+                // Asked with a client of its own: the one kept for a server is for its sign-in.
+                let api = Api::new(self.servers.get(&a.server)?.address)?;
+                let (is, text) = match api.waited(&claim, &self.device).await? {
+                    Waited::Still => return Ok(json!({"is": "waiting"})),
+                    Waited::Done(done) => {
+                        let mut signed_in = self.signed_in(api, done).await?;
+                        signed_in["is"] = "in".into();
+                        return Ok(signed_in);
+                    }
+                    Waited::Password => ("password", None),
+                    Waited::Over(text) => ("over", Some(text)),
+                };
+                Ok(json!({"is": is, "text": text, "server": self.about(&self.servers.stop_waiting(&a.server)?)}))
             }
             "sign_out" => {
                 let a: OnServer = args(a)?;
@@ -343,7 +382,7 @@ impl App {
 
     fn about(&self, s: &Server) -> Value {
         json!({"id": s.id, "name": s.name, "picture": s.picture, "username": s.username, "shown": s.address.shown(), "origin": s.address.origin(),
-               "encrypted": s.address.is_encrypted(), "signed_in": self.servers.token(&s.id).is_ok()})
+               "encrypted": s.address.is_encrypted(), "signed_in": self.servers.token(&s.id).is_ok(), "waiting": s.waiting})
     }
 
     /// What is behind an invite or an address someone typed, before anything is sent there
@@ -368,7 +407,7 @@ impl App {
         Ok(json!({"kind": if invite.is_some() { "invite" } else { "server" }, "origin": server.origin(), "shown": server.shown(),
                   "encrypted": server.is_encrypted(), "info": info, "from": from.as_ref().and_then(|f| f["from"].as_str()),
                   "expires_at": from.as_ref().and_then(|f| f["expires_at"].as_str()),
-                  "known": known.filter(|k| self.servers.token(&k.id).is_ok()).map(|k| k.id)}))
+                  "known": known.filter(|k| k.waiting || self.servers.token(&k.id).is_ok()).map(|k| k.id)}))
     }
 
     /// A server about to be sent a password. Without HTTPS that takes a yes of its own.

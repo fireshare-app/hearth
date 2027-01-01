@@ -24,8 +24,10 @@ pub struct Info {
     /// "on", or "unset" where its owner hasn't turned rooms on. One that is "off" is an error.
     pub hearth: String,
     pub voice: bool,
+    /// Whether someone without an invite can create an account: "off", "approval" (an
+    /// administrator lets them in) or "open". Empty for a server from before it could.
     #[serde(default)]
-    pub account_requests: bool,
+    pub signup: String,
     #[serde(default)]
     pub picture: Option<String>,
 }
@@ -63,6 +65,23 @@ pub struct Api {
 pub enum SignIn {
     Done { token: String, me: Value },
     NeedsCode { step: String },
+}
+
+/// How creating an account went: signed in to it, or waiting for an administrator to approve it.
+/// The claim signs in once they have. It is for the store, like a token.
+pub enum SignUp {
+    Done(SignIn),
+    Waiting { claim: String },
+}
+
+/// What became of a wait.
+pub enum Waited {
+    Still,
+    Done(SignIn),
+    /// Approved, and to be signed in to with the password: it changed, or two-factor is on.
+    Password,
+    /// Turned down, or too long ago. In the server's words.
+    Over(String),
 }
 
 impl Api {
@@ -123,6 +142,9 @@ impl Api {
         if info.hearth == "off" {
             return Err(Error::new("hearth_off", "Hearth is turned off on this server. Its owner can turn it on."));
         }
+        if !["off", "approval", "open"].contains(&info.signup.as_str()) {
+            info.signup.clear();
+        }
         info.name = info.name.chars().filter(|c| !c.is_control()).take(80).collect();
         info.picture = info.picture.filter(|p| is_picture(p));
         Ok(info)
@@ -145,6 +167,29 @@ impl Api {
     pub async fn accept(&self, code: &str, username: &str, password: &str, name: &str, device: &str) -> Result<SignIn> {
         let body = json!({"code": code, "username": username, "password": password, "display_name": name, "device": device});
         signed_in(self.call(Method::POST, "/api/app/invite/accept", None, &[], Some(&body)).await?)
+    }
+
+    pub async fn sign_up(&self, username: &str, password: &str, name: &str, device: &str) -> Result<SignUp> {
+        let body = json!({"username": username, "password": password, "display_name": name, "device": device});
+        let v = self.call(Method::POST, "/api/app/signup", None, &[], Some(&body)).await?;
+        if v["waiting"] != true {
+            return Ok(SignUp::Done(signed_in(v)?));
+        }
+        let claim = v["claim"].as_str().filter(|c| secret(c, "fsw_")).ok_or_else(odd)?;
+        Ok(SignUp::Waiting { claim: claim.into() })
+    }
+
+    /// Whether an administrator has answered.
+    pub async fn waited(&self, claim: &str, device: &str) -> Result<Waited> {
+        match self.call(Method::POST, "/api/app/signup/check", None, &[], Some(&json!({"claim": claim, "device": device}))).await {
+            Ok(v) if v["waiting"] == true => Ok(Waited::Still),
+            Ok(v) if v["sign_in"] == true => Ok(Waited::Password),
+            Ok(v) => Ok(Waited::Done(signed_in(v)?)),
+            // Only when the server says so: a proxy has a 404 of its own, and so does a server
+            // with Hearth turned off for a while.
+            Err(e) if e.detail.as_ref().is_some_and(|d| d["over"] == true) => Ok(Waited::Over(e.text)),
+            Err(e) => Err(e),
+        }
     }
 
     pub async fn sign_out(&self, token: &str) -> Result<()> {
@@ -206,19 +251,27 @@ impl Api {
 /// The interface gets no answer that has a device's token or a share's in it.
 fn may_ask(method: &Method, path: &str) -> bool {
     // What is about private messages the core does itself (private).
-    let kept = ["/api/app/login", "/api/app/logout", "/api/app/invite/", "/api/private"];
+    let kept = ["/api/app/login", "/api/app/logout", "/api/app/invite/", "/api/app/signup", "/api/private"];
     // The same path in other clothes (a doubled slash, an escape) is not a path the app uses.
     path.starts_with("/api/") && !path.contains("//") && !path.contains('%')
         && !kept.iter().any(|k| path.starts_with(k))
         && !(method == Method::POST && path.starts_with("/api/rooms/") && path.trim_end_matches('/').ends_with("/share"))
 }
 
+fn odd() -> Error {
+    Error::new("server", "The server answered with something the app doesn't understand.")
+}
+
+fn secret(text: &str, prefix: &str) -> bool {
+    text.starts_with(prefix) && text.len() < 200 && text.bytes().all(|b| b.is_ascii_graphic())
+}
+
 fn signed_in(v: Value) -> Result<SignIn> {
-    let bad = || Error::new("server", "The server answered with something the app doesn't understand.");
+    let bad = odd;
     if v["mfa_required"] == true {
         return Ok(SignIn::NeedsCode { step: v["step"].as_str().ok_or_else(bad)?.into() });
     }
-    let token = v["token"].as_str().filter(|t| t.starts_with("fsd_") && t.len() < 200 && t.bytes().all(|b| b.is_ascii_graphic())).ok_or_else(bad)?;
+    let token = v["token"].as_str().filter(|t| secret(t, "fsd_")).ok_or_else(bad)?;
     if !v["me"]["username"].is_string() {
         return Err(bad());
     }
@@ -299,7 +352,7 @@ mod tests {
         for path in ["/api/videos", "/api/app/me", "/api/app/invites", "/api/app/sessions/3", "/api/rooms/2/voice", "/api/rooms/2/watch"] {
             assert!(may_ask(&Method::POST, path), "{path}");
         }
-        for path in ["/api/app/login", "/api/app/login/mfa", "/api/app/logout", "/api/app/invite/accept", "/api/rooms/2/share", "/api/rooms/2/share/", "/api/private", "/api/private/device",
+        for path in ["/api/app/login", "/api/app/login/mfa", "/api/app/logout", "/api/app/invite/accept", "/api/app/signup", "/api/app/signup/check", "/api/rooms/2/share", "/api/rooms/2/share/", "/api/private", "/api/private/device",
                      "/api//app/login", "/api/app/log%69n", "/login", "/_hearth/", "/_voice/rtc"] {
             assert!(!may_ask(&Method::POST, path), "{path}");
         }

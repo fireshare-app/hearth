@@ -112,6 +112,8 @@ export type State = {
   from: Page | null
   /** Adding a server, and the invite or address that was opened with. */
   adding: { text: string; again?: Server; key?: number } | null
+  /** The servers whose administrator didn't approve an account, and what the server said. */
+  turnedDown: Record<string, string>
   live: Record<string, Live>
   sending: Sending[]
   /** What is being written in each room, by `server/room`. */
@@ -127,7 +129,7 @@ export type State = {
 }
 
 let state: State = {
-  started: false, servers: [], server: null, page: { at: 'home' }, capture: null, prefs: null, inbox: null, from: null, adding: null, live: {}, sending: [], writing: {}, settings: {}, viewing: null, theater: false, note: null, fieldNote: null,
+  started: false, servers: [], server: null, page: { at: 'home' }, capture: null, prefs: null, inbox: null, from: null, adding: null, turnedDown: {}, live: {}, sending: [], writing: {}, settings: {}, viewing: null, theater: false, note: null, fieldNote: null,
 }
 const watchers = new Set<() => void>()
 
@@ -218,6 +220,7 @@ export async function start() {
   const [servers, settings] = await Promise.all([call<Server[]>('servers'), call<Settings>('settings')])
   set({ started: true, servers, settings, server: firstOf(servers, settings) })
   servers.filter((s) => s.signed_in).forEach((s) => void connect(s.id))
+  servers.filter((s) => s.waiting).forEach((s) => void checkWait(s.id))
 }
 
 /** What the app opens with: the home server, or the first on the list. Never game capture. */
@@ -281,9 +284,46 @@ export const back = () => set((s) => ({ page: s.from ?? above(s.page), from: nul
 
 export async function joined(server: Server) {
   forgetKept(server.id)
-  set({ servers: [...state.servers.filter((s) => s.id !== server.id), server] })
+  const { [server.id]: _, ...turnedDown } = state.turnedDown
+  set({ turnedDown, servers: [...state.servers.filter((s) => s.id !== server.id), server] })
   open(server.id)
   await connect(server.id)
+}
+
+type Answered = { is: 'waiting' } | { is: 'in' | 'password' | 'over'; server: Server; text?: string | null }
+const waits = new Map<string, ReturnType<typeof setTimeout>>()
+/** An account was asked for. The server is on the list from now on, and asked until someone answers. */
+export function waitFor(server: Server) {
+  const { [server.id]: _, ...turnedDown } = state.turnedDown
+  set({ turnedDown, servers: [...state.servers.filter((s) => s.id !== server.id), server] })
+  open(server.id)
+  askAgain(server.id)
+}
+function askAgain(id: string) {
+  clearTimeout(waits.get(id))
+  waits.set(id, setTimeout(() => void checkWait(id), 20000))
+}
+/** Whether an administrator has answered: then it's signed in to, wherever in the app someone is.
+ *  While nobody has, or the server can't be asked, it says so. */
+export async function checkWait(id: string): Promise<string | void> {
+  clearTimeout(waits.get(id))
+  const waiting = () => state.servers.some((s) => s.id === id && s.waiting)
+  if (!waiting()) return
+  let now: Answered
+  try { now = await call<Answered>('sign_up_check', { server: id }) } catch (e) { askAgain(id); return failure(e).text }
+  if (now.is === 'waiting') { askAgain(id); return 'Nobody has answered yet.' }
+  if (!waiting()) { // Someone took the server off the list meanwhile, and doesn't want to be in.
+    if (now.is === 'in') void call('sign_out', { server: now.server.id }).catch(() => {})
+    return
+  }
+  const { server, is, text } = now
+  set({ servers: state.servers.map((s) => (s.id === id ? server : s)), turnedDown: is === 'over' ? { ...state.turnedDown, [id]: text ?? '' } : state.turnedDown })
+  if (is === 'over') return note(`${server.name} didn't approve your account.`, true)
+  note(is === 'in' ? `You're in. ${server.name} approved your account.` : `${server.name} approved your account. Sign in to open it.`)
+  if (is === 'in') {
+    forgetKept(id)
+    await connect(id)
+  }
 }
 
 export async function leaveServer(id: string) {
