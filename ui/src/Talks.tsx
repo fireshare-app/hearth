@@ -3,6 +3,7 @@
 import { Fragment, type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import './talks.css'
 import { failure, host, type Picked } from './bridge'
+import { FormatBar } from './FormatBar'
 import { Icon } from './icons'
 import { MailFile } from './MailFile'
 import { act, addTo, canWrite, type Chat, codeWith, fits, keyOf, loadBefore, loadChat, markRead, pastedTo, type Post, send, takeOff, type Talk, usePrivate, waitingPCs, write, type Written } from './private'
@@ -295,6 +296,7 @@ function Writer({ server, user, name, most, largest, pcs }: { server: string; us
         {largest > 0 && <IconButton icon="plus" label="Add a file" onClick={choose} />}
         <textarea ref={box} rows={1} aria-label={`Message ${name}`} placeholder={`Message ${name}`} maxLength={most} value={text} onChange={(e) => write(server, user, e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); say() } }} />
+        <FormatBar box={box} />
         <IconButton icon="send" label="Send" className="go" disabled={empty || pcs === 0} onClick={say} />
       </div>
     </div>

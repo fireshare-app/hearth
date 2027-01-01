@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { failure, host } from './bridge'
 import { captured } from './capture'
+import { FormatBar } from './FormatBar'
 import { Icon } from './icons'
 import { Said } from './LinkCards'
 import { type Mark, read, spaced } from './marks'
@@ -12,12 +13,17 @@ import { PostFiles, Waiting } from './PostFiles'
 import { usePeopleMenu } from './Talks'
 import { EmojiPicker, Reactions, react } from './Reactions'
 import { RoomDialog } from './Sidebar'
-import { addFiles, addRecording, attach, can, cantWrite, closeFieldNote, complain, dropUpload, go, has, isUnread, liveOf, loadOlder, loadTalk, markRead, noteAt, pasted, sendWritten, showField, tell, useLive, useStore, write, writingIn } from './store'
+import { addFiles, addRecording, attach, can, cantWrite, closeFieldNote, complain, dropUpload, go, has, isUnread, liveOf, loadOlder, loadTalk, markRead, note, noteAt, pasted, sendWritten, showField, tell, useLive, useStore, write, writingIn } from './store'
 import type { Attached, Message, Person } from './types'
 import { Avatar, Button, clock, Confirm, cx, Empty, IconButton, Loading, Modal, nameColorOf, Select } from './ui'
 import { goWatch } from './voice'
 
 const NOBODY: Person[] = []
+
+function CodeBlock({ code }: { code: string }) {
+  const copy = () => navigator.clipboard.writeText(code).then(() => note('Code copied.'), () => note('The code couldn\'t be copied.', true))
+  return <code className="block">{code}<IconButton icon="copy" size={16} label="Copy code" onClick={copy} /></code>
+}
 
 /** What a message says, with its formatting. What a link shows is where it goes, always. With a
  *  server, also who of its people is mentioned. */
@@ -31,7 +37,8 @@ export function Marked({ marks, server }: { marks: Mark[]; server?: string }) {
       case 'struck': return <s key={key}>{m.in.map(show)}</s>
       case 'link': return <button key={key} type="button" className="as-link" onClick={() => host.openLink(m.text)}>{m.text}</button>
       case 'code': return <code key={key}>{m.text}</code>
-      case 'block': return <code key={key} className="block">{m.text}</code>
+      case 'block': return <CodeBlock key={key} code={m.text} />
+      case 'quote': return <span key={key} role="blockquote" className="quote">{m.in.map(show)}</span>
       case 'text': return <Fragment key={key}>{split(m.text, people, m.before).map((x, i) => (typeof x === 'string' ? x
         : <button key={i} type="button" className={cx('mention', x.id === me && 'of-me')} title={`@${x.username}`} onClick={() => go({ at: 'profile', username: x.username })}>@{x.name}</button>))}</Fragment>
     }
@@ -111,6 +118,7 @@ export function MessageList({ server, room, onReply, onShow, small, shown }: { s
   const atEnd = useRef(true)
   const top = useRef(0)
   const older = useRef<{ height: number } | null>(null)
+  const edit = useRef<HTMLTextAreaElement>(null)
   const [editing, setEditing] = useState<{ id: number; text: string } | null>(null)
   const [asking, setAsking] = useState<{ what: 'delete' | 'moderate'; m: Message } | null>(null)
   const [menu, setMenu] = useState<(MenuAt & { id: number }) | null>(null)
@@ -203,7 +211,7 @@ export function MessageList({ server, room, onReply, onShow, small, shown }: { s
                     {m.reply_to && <Answers server={server} to={find(m.reply_to)} people={live.people} onShow={onShow && (() => onShow(m.reply_to!))} />}
                     {!follows && !small && <p className="by"><b style={{ color: nameColorOf(m.username ?? m.name) }}>{m.name}</b> <time>{clock(m.at)}</time></p>}
                     {editing?.id === m.id ? (
-                      <textarea className="editing" autoFocus rows={1} aria-label="Edit message" maxLength={2000} value={editing.text} onChange={(e) => setEditing({ id: m.id, text: e.target.value })}
+                      <textarea ref={edit} className="editing" autoFocus rows={1} aria-label="Edit message" maxLength={2000} value={editing.text} onChange={(e) => setEditing({ id: m.id, text: e.target.value })}
                         onFocus={(e) => e.currentTarget.setSelectionRange(editing.text.length, editing.text.length)}
                         onKeyDown={(e) => {
                           if (e.key === 'Escape') setEditing(null)
@@ -236,6 +244,7 @@ export function MessageList({ server, room, onReply, onShow, small, shown }: { s
           )
         })}
       </div>
+      {editing && <FormatBar box={edit} />}
       {menu && about && (
         <MessageMenu key={menu.key} server={server} m={about} at={menu} onClose={() => setMenu((now) => (now === menu ? null : now))}
           onReact={reacts ? (emoji) => (emoji ? react(server, about, live.me!.id, emoji) : setPicking({ id: about.id, x: menu.x, y: menu.y })) : undefined}
@@ -372,6 +381,7 @@ export function Composer({ server, room, name, reply, onReplied }: { server: str
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() }
             if (e.key === 'Escape') onReplied?.()
           }} />
+        <FormatBar box={box} />
         <IconButton icon="send" label="Send" className="go" disabled={empty || live.status !== 'online'} onClick={send} />
       </div>
       {picking && <ClipPicker server={server} name={name} onUpload={can(live.me, 'upload') ? upload : undefined} onRecording={can(live.me, 'upload') ? (r) => { setPicking(false); void addRecording(server, room, r.id, r.title, !!captured().settings?.private) } : undefined} onClose={() => setPicking(false)} onPick={(m) => { attach(server, room, m); setPicking(false); box.current?.focus() }} />}
