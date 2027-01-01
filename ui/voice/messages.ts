@@ -66,7 +66,8 @@ export type FromVoice =
   | { is: 'signal'; to: number; data: Signal }
   /** Who can't be connected to directly, where there is no other way. */
   | { is: 'apart'; users: number[] }
-  | { is: 'devices'; mics: Device[]; speakers: Device[] }
+  /** `calls`: the speakers Windows has for calls, if they aren't its default. */
+  | { is: 'devices'; mics: Device[]; speakers: Device[]; calls?: string }
   /** How loud the microphone is, from 0 to 1, and whether that is sent. */
   | { is: 'level'; value: number; open: boolean }
   | { is: 'own_sound'; chime: Chime; wrong: 'bad' | 'long' | null }

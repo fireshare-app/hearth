@@ -1,13 +1,21 @@
-//! A small picture of what is recorded, once a second. OBS has the frame on the graphics card
-//! already: it is drawn once more in small there, and only that comes back.
+//! A small picture of what is recorded, once a second, and a larger one all the while for who has the
+//! preview open. OBS has the frame on the graphics card already: it is drawn once more in small there,
+//! and only that comes back.
 use crate::engine::P;
 use crate::obs::Obs;
+use crate::{say, sources};
 use base64::Engine;
+use fireshare_share::protocol::Event;
 use std::ptr::null_mut;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::time::{Duration, Instant};
 
 const WIDTH: u32 = 480;
+/// The preview's height, and how often it gets a picture. At 1080 each costs the processor twice as much, and the page is no larger.
+const LIVE: u32 = 720;
+const LIVE_EACH: Duration = Duration::from_nanos(1_000_000_000 / 30);
+/// How many frames one that was drawn is left to come back, so nothing waits for it.
+const BACK: u32 = 4;
 const BGRA: i32 = 5;
 const HALF_FLOATS: i32 = 9;
 /// Where 1 is 80 nits, and more is brighter than that.
@@ -48,7 +56,9 @@ impl Picture {
 
     /// As an address an <img> takes.
     pub fn jpeg(&self) -> Option<String> {
-        let tight: Vec<u8> = self.pixels.chunks(self.row).flat_map(|r| &r[..self.width as usize * 4]).copied().collect();
+        let across = self.width as usize * 4;
+        let mut tight = Vec::with_capacity(across * self.height as usize);
+        self.pixels.chunks(self.row).for_each(|r| tight.extend_from_slice(&r[..across]));
         let mut out = Vec::new();
         jpeg_encoder::Encoder::new(&mut out, 82).encode(&tight, self.width as u16, self.height as u16, jpeg_encoder::ColorType::Bgra).ok()?;
         Some(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(out)))
@@ -72,18 +82,44 @@ struct Inside {
     canvas: (u32, u32),
     size: (u32, u32),
     drawing: P,
-    waiting: P,
-    /// Frames until the one that was drawn has come back, so nothing waits for it.
-    left: u32,
+    /// Each with the frames until what was drawn has come back, and 0 for one that is free.
+    waiting: Vec<(P, u32)>,
+    each: Duration,
     next: Instant,
-    to: Sender<Picture>,
+    /// Full when nobody took the last ones, and then there is no use for more.
+    to: SyncSender<Picture>,
 }
 
-pub struct Pictures {
+struct Drawn {
     // OBS's own thread uses this from `new` to `drop`, and nobody else does.
     inside: *mut Inside,
     obs: &'static Obs,
+}
+
+pub struct Pictures {
+    _drawn: Drawn,
     pub taken: Receiver<Picture>,
+}
+
+/// The preview, for as long as this is kept. A thread of its own makes the pictures small and sends them,
+/// after everything else the processor has to do for the game.
+pub struct Live(#[allow(dead_code)] Drawn);
+
+impl Live {
+    pub fn new(obs: &'static Obs, canvas: (u32, u32)) -> Live {
+        let height = LIVE.min(canvas.1).max(2);
+        let size = ((canvas.0 * height / canvas.1.max(1)).clamp(2, 2560), height);
+        let (to, taken) = sync_channel::<Picture>(1);
+        std::thread::spawn(move || {
+            sources::after_the_rest();
+            for picture in taken {
+                if let Some(image) = picture.jpeg() {
+                    say(&Event::Picture { image });
+                }
+            }
+        });
+        Live(Drawn::new(obs, canvas, None, size, LIVE_EACH, BACK as usize, to))
+    }
 }
 
 impl Pictures {
@@ -98,28 +134,35 @@ impl Pictures {
     }
 
     fn make(obs: &'static Obs, canvas: (u32, u32), of: Option<P>) -> Pictures {
-        let (to, taken) = channel();
-        let kind = if of.is_some() { HALF_FLOATS } else { BGRA };
+        let (to, taken) = sync_channel(4);
         let size = (WIDTH, (WIDTH * canvas.1 / canvas.0.max(1)).clamp(2, 1080));
+        Pictures { _drawn: Drawn::new(obs, canvas, of, size, Duration::from_secs(1), 1, to), taken }
+    }
+}
+
+impl Drawn {
+    fn new(obs: &'static Obs, canvas: (u32, u32), of: Option<P>, size: (u32, u32), each: Duration, at_once: usize, to: SyncSender<Picture>) -> Drawn {
+        let kind = if of.is_some() { HALF_FLOATS } else { BGRA };
         unsafe {
             (obs.obs_enter_graphics)();
-            let (drawing, waiting) = ((obs.gs_texrender_create)(kind, 0), (obs.gs_stagesurface_create)(size.0, size.1, kind));
+            let drawing = (obs.gs_texrender_create)(kind, 0);
+            let waiting = (0..at_once).map(|_| ((obs.gs_stagesurface_create)(size.0, size.1, kind), 0)).collect();
             (obs.obs_leave_graphics)();
-            let inside = Box::into_raw(Box::new(Inside { obs, of, canvas, size, drawing, waiting, left: 0, next: Instant::now(), to }));
+            let inside = Box::into_raw(Box::new(Inside { obs, of, canvas, size, drawing, waiting, each, next: Instant::now(), to }));
             (obs.obs_add_main_rendered_callback)(drawn, inside.cast());
-            Pictures { inside, obs, taken }
+            Drawn { inside, obs }
         }
     }
 }
 
-impl Drop for Pictures {
+impl Drop for Drawn {
     fn drop(&mut self) {
         unsafe {
             (self.obs.obs_remove_main_rendered_callback)(drawn, self.inside.cast());
             let inside = Box::from_raw(self.inside);
             (self.obs.obs_enter_graphics)();
             (self.obs.gs_texrender_destroy)(inside.drawing);
-            (self.obs.gs_stagesurface_destroy)(inside.waiting);
+            inside.waiting.iter().for_each(|w| (self.obs.gs_stagesurface_destroy)(w.0));
             (self.obs.obs_leave_graphics)();
             if let Some(source) = inside.of {
                 (self.obs.obs_source_dec_showing)(source);
@@ -131,27 +174,26 @@ impl Drop for Pictures {
 /// After each frame, on OBS's graphics thread.
 unsafe extern "C" fn drawn(inside: P) {
     let i = unsafe { &mut *inside.cast::<Inside>() };
-    if i.drawing.is_null() || i.waiting.is_null() {
+    if i.drawing.is_null() || i.waiting.iter().any(|w| w.0.is_null()) {
         return;
     }
     let (obs, (w, h)) = (i.obs, i.size);
     unsafe {
-        if i.left > 0 {
-            i.left -= 1;
+        for (surface, left) in i.waiting.iter_mut().filter(|w| w.1 > 0) {
+            *left -= 1;
             let (mut data, mut row) = (null_mut(), 0u32);
-            if i.left == 0 && (obs.gs_stagesurface_map)(i.waiting, &mut data, &mut row) {
+            if *left == 0 && (obs.gs_stagesurface_map)(*surface, &mut data, &mut row) {
                 if !data.is_null() && row >= w * if i.of.is_some() { 8 } else { 4 } {
                     let pixels = std::slice::from_raw_parts(data, row as usize * h as usize).to_vec();
-                    let _ = i.to.send(Picture { width: w, height: h, row: row as usize, pixels });
+                    let _ = i.to.try_send(Picture { width: w, height: h, row: row as usize, pixels });
                 }
-                (obs.gs_stagesurface_unmap)(i.waiting);
+                (obs.gs_stagesurface_unmap)(*surface);
             }
-            return;
         }
-        if Instant::now() < i.next {
-            return;
-        }
-        i.next = Instant::now() + Duration::from_secs(1);
+        let now = Instant::now();
+        let Some(free) = i.waiting.iter_mut().find(|w| w.1 == 0).filter(|_| now >= i.next) else { return };
+        // From when it was due, or each would come a frame later than the last. Not to catch up after a pause.
+        i.next = (i.next + i.each).max(now);
         // A window that isn't found yet has no size.
         let across = i.of.map_or(i.canvas, |s| ((obs.obs_source_get_width)(s), (obs.obs_source_get_height)(s)));
         if across.0 == 0 || across.1 == 0 {
@@ -166,8 +208,8 @@ unsafe extern "C" fn drawn(inside: P) {
                 None => (obs.obs_render_main_texture)(),
             }
             (obs.gs_texrender_end)(i.drawing);
-            (obs.gs_stage_texture)(i.waiting, (obs.gs_texrender_get_texture)(i.drawing));
-            i.left = 4;
+            (obs.gs_stage_texture)(free.0, (obs.gs_texrender_get_texture)(i.drawing));
+            free.1 = BACK;
         }
     }
 }

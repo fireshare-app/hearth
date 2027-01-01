@@ -27,7 +27,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, mpsc, watch};
 
 /// How long a recording may take to finish its file.
 const FINISH: Duration = Duration::from_secs(30);
@@ -51,6 +51,9 @@ pub struct Capture {
     /// The home server, where things go that nobody said otherwise of.
     home: Mutex<Option<String>>,
     queue: queue::Queue,
+    /// The preview's newest picture and its number, and the number of the last one that was shown.
+    preview: watch::Sender<(u64, Vec<u8>)>,
+    shown: AtomicU64,
     fetching: tokio::sync::Mutex<()>,
     emit: Emit,
 }
@@ -146,7 +149,7 @@ impl Capture {
         let library = Library::open(&data.join("library.json"), &root_of(&settings));
         Arc::new(Capture {
             file, pictures: places.data.join("captures"), places, settings: Mutex::new(settings), library: Mutex::new(library), now: Default::default(), known: Default::default(),
-            drive, allowed: false.into(), keys_off: false.into(), quitting: false.into(), count: AtomicU64::new(1), home: Default::default(), queue: Default::default(), fetching: Default::default(), emit,
+            drive, allowed: false.into(), keys_off: false.into(), quitting: false.into(), count: AtomicU64::new(1), home: Default::default(), queue: Default::default(), preview: Default::default(), shown: 0.into(), fetching: Default::default(), emit,
         })
     }
 
@@ -236,16 +239,16 @@ impl Capture {
     /// One look at what runs.
     fn look(self: &Arc<Self>) {
         let running = windows::programs();
-        self.seen(Instant::now(), &running);
+        self.seen(Instant::now(), &running, windows::in_front());
         self.room();
     }
 
-    fn seen(self: &Arc<Self>, at: Instant, running: &[games::Program]) {
+    fn seen(self: &Arc<Self>, at: Instant, running: &[games::Program], front: Option<u32>) {
         let settings = self.settings();
         let mut news = News::new();
         {
             let mut now = self.now.lock().unwrap();
-            let found = now.watch.look(at, running, |path| self.name_of(path));
+            let found = now.watch.look(at, running, front, |path| self.name_of(path));
             let game = found.as_ref().map(|(g, _)| g.clone());
             if now.game != game {
                 if let Some(g) = &game && now.game.as_ref().is_none_or(|old| old.name != g.name) {
@@ -405,10 +408,12 @@ impl Capture {
         live.stopping = true;
         live.say(Request::Stop);
         live.send = None;
-        let (kill, pid) = (live.kill.clone(), live.pid);
-        // Its game isn't recorded again until it's started anew.
-        if let Some(pid) = pid {
-            now.watch.leave(pid);
+        let (kill, pid, full) = (live.kill.clone(), live.pid, live.full);
+        match pid {
+            // There would be no room the next time either.
+            Some(pid) if full => now.watch.leave(pid),
+            Some(pid) => now.watch.end(pid, windows::in_front()),
+            None => {}
         }
         tokio::spawn(async move {
             tokio::time::sleep(FINISH).await;
@@ -443,7 +448,9 @@ impl Capture {
                         news.push(("note", json!({"what": "marked", "seconds": seconds})));
                     }
                 }
-                Event::Picture { image } => news.push(("picture", image.into())),
+                Event::Picture { image } => if now.looked_at && let Some(bytes) = bytes_of(&image) {
+                    self.preview.send_modify(|p| *p = (p.0 + 1, bytes));
+                },
                 Event::Black { on } => {
                     live.black = on;
                     news.push(("state", self.state_of(&now)));
@@ -541,8 +548,7 @@ impl Capture {
     }
 
     fn keep_picture(&self, id: u64, image: Option<String>) {
-        let bytes = image.and_then(|i| base64::engine::general_purpose::STANDARD.decode(i.strip_prefix("data:image/jpeg;base64,")?).ok());
-        if let Some(bytes) = bytes {
+        if let Some(bytes) = image.and_then(|i| bytes_of(&i)) {
             self.keep_bytes(id, &bytes);
         }
     }
@@ -784,10 +790,16 @@ impl Capture {
                 Ok(Value::Null)
             }
             "press" => self.press(a["what"].as_str().unwrap_or_default()).map(|()| Value::Null),
-            // Someone sees the Capture page, which has a small picture of what is recorded.
+            // Someone sees the preview on the Capture page.
             "watch" => {
                 let mut now = self.now.lock().unwrap();
-                now.looked_at = a["on"] == true;
+                if now.looked_at == (a["on"] == true) {
+                    return Ok(Value::Null);
+                }
+                now.looked_at = !now.looked_at;
+                // One from before isn't shown as if it were from now.
+                self.preview.send_modify(|p| p.1.clear());
+                self.shown.store(self.preview.borrow().0, Ordering::Relaxed);
                 if let Some(live) = &now.live {
                     live.say(Request::Watch { on: now.looked_at });
                 }
@@ -835,9 +847,21 @@ impl Capture {
                "picture": self.pictures.join(format!("{}.jpg", i.id)).is_file()})
     }
 
-    /// `where_` is "<number>" for the file and "<number>/picture" for its picture.
+    /// The preview's next picture, as soon as there is one that wasn't shown yet.
+    async fn live(&self) -> Result<media::Media> {
+        let mut news = self.preview.subscribe();
+        let next = tokio::time::timeout(Duration::from_secs(2), news.wait_for(|p| p.0 > self.shown.load(Ordering::Relaxed))).await;
+        let Ok(Ok(next)) = next else { return Err(Error::new("gone", "Nothing is recorded now.")) };
+        self.shown.store(next.0, Ordering::Relaxed);
+        Ok(media::Media::passing(next.1.clone()))
+    }
+
+    /// `where_` is "<number>" for the file, "<number>/picture" for its picture and "live" for the preview.
     pub async fn media(&self, where_: &str, range: Option<&str>) -> Result<media::Media> {
         let (id, rest) = where_.split_once('/').unwrap_or((where_, ""));
+        if id == "live" {
+            return self.live().await;
+        }
         let id: u64 = id.parse().map_err(|_| Error::new("path", "Which recording?"))?;
         match rest {
             "" => media::local(&self.path(id)?, range).await,
@@ -863,6 +887,11 @@ impl Capture {
     }
 }
 
+/// Of a JPEG that came as an address an <img> takes.
+fn bytes_of(image: &str) -> Option<Vec<u8>> {
+    base64::engine::general_purpose::STANDARD.decode(image.strip_prefix("data:image/jpeg;base64,")?).ok()
+}
+
 fn root_of(settings: &Settings) -> PathBuf {
     settings.folder.as_ref().map_or_else(|| windows::videos().join("Hearth"), PathBuf::from)
 }
@@ -877,6 +906,36 @@ mod tests {
     use super::library::testing::folder;
     use super::*;
     use games::Program;
+
+    #[tokio::test]
+    async fn preview() {
+        let data = folder("preview");
+        let (c, _) = capture(&data, 100 * GB);
+        let (_, mut asked) = live(&c, true, false);
+        let picture = |c: &Arc<Capture>, what: &str| c.heard(7, Event::Picture { image: format!("data:image/jpeg;base64,{what}") });
+        // Nobody looks, so nothing is kept.
+        picture(&c, "YWJj");
+        assert_eq!(c.preview.borrow().0, 0);
+        for on in [true, true] {
+            c.call("watch", json!({"on": on})).await.unwrap();
+        }
+        assert!(asked.try_recv().unwrap() == Request::Watch { on: true } && asked.try_recv().is_err());
+        picture(&c, "YWJj");
+        picture(&c, "ZGVm");
+        assert_eq!(c.media("live/1", None).await.unwrap().body, b"def");
+        // The same one isn't shown twice: it waits for the next.
+        let (next, ()) = tokio::join!(c.media("live/2", None), async {
+            tokio::task::yield_now().await;
+            picture(&c, "Z2hp");
+        });
+        assert_eq!(next.unwrap().body, b"ghi");
+        // One that was made before it was hidden isn't there when it's shown again.
+        picture(&c, "YWJj");
+        for on in [false, true] {
+            c.call("watch", json!({"on": on})).await.unwrap();
+        }
+        assert_eq!(c.media("live/3", None).await.err().unwrap().code, "gone");
+    }
 
     struct Roomy(Arc<AtomicU64>);
     impl Drive for Roomy {
@@ -980,10 +1039,34 @@ mod tests {
         c.call("save", json!({"added": [{"name": "Game", "program": "c:/game/game.exe"}]})).await.unwrap();
         let t = Instant::now();
         for s in [0, 6, 8, 10] {
-            c.seen(t + Duration::from_secs(s), &game);
+            c.seen(t + Duration::from_secs(s), &game, Some(if s == 8 { 1 } else { 9 }));
         }
         assert_eq!(notes(&told), ["failed"]);
         assert_eq!(c.state()["game"], "Game");
+        std::fs::remove_dir_all(data).unwrap();
+    }
+
+    #[tokio::test]
+    async fn back_in_the_game() {
+        let data = folder("back");
+        let (c, told) = capture(&data, 100 * GB);
+        let game = [Program { pid: 42, path: r"C:\Game\game.exe".into(), handle: 1, width: 1920, height: 1080 }];
+        c.call("save", json!({"added": [{"name": "Game", "program": "c:/game/game.exe"}]})).await.unwrap();
+        live(&c, true, false);
+        let t = Instant::now();
+        let seen = |s, front| c.seen(t + Duration::from_secs(s), &game, Some(front));
+        seen(0, 42);
+        c.heard(7, RECORDING);
+        c.press("rec").unwrap();
+        seen(6, 8);
+        c.heard(7, Event::Stopped { reason: Stopped::Asked, text: "".into() });
+        c.over(7);
+        assert_eq!(notes(&told), ["started", "stopped"]);
+        seen(8, 8);
+        assert!(notes(&told).is_empty(), "nobody is in the game");
+        // There is no helper to start here, so that it was tried is what tells.
+        seen(10, 42);
+        assert_eq!(notes(&told), ["failed"]);
         std::fs::remove_dir_all(data).unwrap();
     }
 

@@ -25,6 +25,30 @@ pub fn is_ours(url: &tauri::Url) -> bool {
     }
 }
 
+/// Not when it's minimized, in the tray, or behind others: a page isn't told of the last. It's looked for at nine
+/// places, as a window that leaves only a sliver of it may as well hide it.
+#[cfg(windows)]
+pub fn in_sight(window: &tauri::WebviewWindow) -> bool {
+    use ::windows::Win32::Foundation::{POINT, RECT};
+    use ::windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetWindowRect, IsIconic, IsWindowVisible, WindowFromPoint};
+    let Ok(ours) = window.hwnd() else { return true };
+    // Tauri has another version of the same type.
+    let ours = ::windows::Win32::Foundation::HWND(ours.0);
+    let mut r = RECT::default();
+    unsafe {
+        if !IsWindowVisible(ours).as_bool() || IsIconic(ours).as_bool() || GetWindowRect(ours, &mut r).is_err() {
+            return false;
+        }
+        let at = |n: i32| POINT { x: r.left + (r.right - r.left) * (1 + 2 * (n % 3)) / 6, y: r.top + (r.bottom - r.top) * (1 + 2 * (n / 3)) / 6 };
+        (0..9).any(|n| GetAncestor(WindowFromPoint(at(n)), GA_ROOT) == ours)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn in_sight(_: &tauri::WebviewWindow) -> bool {
+    true
+}
+
 /// Files over the window, and let go there. The page sees to where in it that is.
 fn dragged(app: &AppHandle, event: &DragDropEvent) {
     let (name, payload) = match event {

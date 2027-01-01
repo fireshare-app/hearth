@@ -96,6 +96,8 @@ pub fn runs(_pid: u32) -> bool {
     true
 }
 
+pub fn after_the_rest() {}
+
 pub fn in_front(_pid: u32) -> bool {
     true
 }

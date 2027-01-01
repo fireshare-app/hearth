@@ -10,6 +10,8 @@ export type Failure = { code: string; text: string; detail?: Record<string, unkn
 export type PopOut = { title: string; width: number; height: number } & ({ video: boolean; ways: string[]; at: number } | { stream: Stream })
 /** What the interface can do with a window it opened. */
 export type OutWindow = { close: () => void; onTop: (on: boolean) => Promise<void> }
+/** The program that hears keys in games that run as administrator. "none" where there can't be one. */
+export type KeyHelper = 'none' | 'off' | 'starting' | 'on' | 'old' | 'failed'
 export type Picked = { file: number; name: string; size: number; kind: 'video' | 'image' | null; title?: string }
 
 /** Built with `--mode bridge`, it runs in a browser too: that is Hearth for Linux. */
@@ -98,6 +100,12 @@ export const host = {
   /** The same for a room, opened at one of its messages. */
   notifyRoom: (title: string, text: string, at: { server: string; room: number; message: number }) => { if (inApp) void invoke('notify_room', { title, text, ...at }) },
   inVoice: (on: boolean) => { if (inApp) void invoke('in_voice', { on }) },
+  /** With nothing to do it tells how the helper stands. Windows asks the person before "on" and "off". */
+  keyHelper: (act: 'on' | 'off' | 'again' | '' = ''): Promise<KeyHelper> => (inApp ? invoke<KeyHelper>('key_helper', { act }) : Promise.resolve('none')),
+  /** Whether Windows turns other apps down during calls. `open`: also opens its settings at that. */
+  callsQuiet: (open = false) => (inApp ? invoke<boolean>('calls_quiet', { open }) : Promise.resolve(WINDOWS)),
+  /** Whether any of the window can be seen: a game may be over all of it, which a page isn't told. */
+  inSight: () => (inApp ? invoke<boolean>('in_sight') : Promise.resolve(true)),
   minimize: () => { if (inApp) void getCurrentWindow().minimize() },
   maximize: () => { if (inApp) void getCurrentWindow().toggleMaximize() },
   close: () => { if (inApp) void getCurrentWindow().close() },

@@ -88,6 +88,7 @@ meter::-webkit-meter-optimum-value { background: var(--green); border-radius: 8p
 .field > label { display: block; margin-bottom: 6px; font-size: 12.5px; font-weight: 600; color: var(--soft); }
 .hint { margin-top: 6px; font-size: 12.5px; color: var(--dim); }
 .stack > .hint { margin-top: 0; }
+.calls-note { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border: 1px solid var(--warn); border-radius: 10px; } .calls-note .hint { flex: 1; margin: 0; color: var(--soft); } .calls-note button { flex: none; }
 .with-icon { display: flex; gap: 9px; align-items: flex-start; }
 .with-icon svg { margin-top: 1px; }
 .error { font-size: 13px; color: var(--pink); }

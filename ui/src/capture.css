@@ -79,11 +79,16 @@ label.cap-row { cursor: pointer; }
 .cap-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 236px; padding: 24px; border-radius: 14px; text-align: center; }
 .cap-empty svg { color: var(--link); } .cap-empty h2 { margin-top: 6px; font-size: 18px; } .cap-empty p { max-width: 360px; color: var(--dim); }
 .cap-view { position: relative; aspect-ratio: 16 / 9; border-radius: 14px; overflow: hidden; background: #000; } .cap-view.on { box-shadow: 0 0 0 3px #ff4c5b; }
-.cap-view img { width: 100%; height: 100%; object-fit: contain; }
+.cap-view img, .cap-view canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
 .cap-view span { position: absolute; left: 14px; padding: 5px 11px; border-radius: 8px; background: rgba(2, 10, 20, .86); color: #fff; font-weight: 600; }
 .cap-view .pill { top: 14px; display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; } .cap-view .what { bottom: 14px; }
 .cap-view .pill i { width: 9px; height: 9px; border-radius: 50%; background: var(--dim); } .cap-view.on .pill { background: var(--red); } .cap-view.on .pill i { background: #fff; }
 .cap-view .black { left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 80%; padding: 12px 18px; text-align: center; font-weight: 400; }
+.cap-view button { position: absolute; top: 14px; right: 14px; display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 11px; border-radius: 8px; background: rgba(2, 10, 20, .86); color: #fff; font-size: 13px; font-weight: 600; white-space: nowrap; } .cap-view button:hover { background: #10243a; }
+/* With the preview hidden: what it says, in a row. */
+.cap-view.shut { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; aspect-ratio: auto; padding: 12px 14px; background: var(--side); } .cap-view.shut:not(.on) { box-shadow: inset 0 0 0 1px var(--edge); }
+.cap-view.shut > span, .cap-view.shut > button { position: static; transform: none; } .cap-view.shut .what { flex: 1 1 0; min-width: 0; padding: 0; overflow: hidden; background: none; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
+.cap-view.shut .black { order: 1; flex: 1 0 100%; max-width: none; padding: 9px 12px; text-align: left; }
 .cap-big { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
 .cap-big button { display: flex; align-items: center; justify-content: center; gap: 11px; min-height: 54px; padding: 6px 13px; border: 1px solid var(--edge); border-radius: 11px; color: var(--text); font-weight: 600; white-space: nowrap; }
 .cap-big span span { display: block; overflow: hidden; text-overflow: ellipsis; } .cap-big .under-text { font: 600 11px 'Cascadia Mono', Consolas, monospace; opacity: .85; }

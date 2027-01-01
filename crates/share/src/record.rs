@@ -1,7 +1,7 @@
 //! One recording to a file on this PC, the last moments kept ready, or both from one encoder.
 use crate::engine::{Command, Faces, Failure, HDR_WHITE, Listener, P, Scene, Signal, failed, for_games, listen, set_up, set_up_video};
 use crate::obs::{self, Data, Obs, c};
-use crate::picture::{Picture, Pictures};
+use crate::picture::{Live, Picture, Pictures};
 use crate::sources::{self, Listen};
 use fireshare_share::protocol::{Codec, Event, Heard, Rate, Record, Replay, Screen, Source, Stopped, Stream, TRACKS, fit, guess};
 use std::collections::HashMap;
@@ -501,7 +501,7 @@ fn record(root: &Path, what: &Record, commands: Receiver<Command>, say: &impl Fn
     let begun = Instant::now();
     let (mut looking, mut glance, mut look_again) = (twice, glance_at(shown), begun);
     let mut newest: Option<Picture> = None;
-    let (mut watched, mut gone, mut counted) = (false, None::<Instant>, Instant::now());
+    let (mut preview, mut gone, mut counted) = (None::<Live>, None::<Instant>, Instant::now());
     let mut asked: Vec<Instant> = Vec::new();
     let missed = || unsafe { (obs.obs_get_lagged_frames)() + (obs.video_output_get_skipped_frames)((obs.obs_get_video)()) };
     let (frames_before, missed_before) = (unsafe { (obs.obs_get_total_frames)() }, missed());
@@ -536,7 +536,9 @@ fn record(root: &Path, what: &Record, commands: Receiver<Command>, say: &impl Fn
                 listening.streams = streams;
                 listening.look();
             }
-            Ok(Command::Watch(on)) => watched = on,
+            Ok(Command::Watch(on)) => if on != preview.is_some() {
+                preview = on.then(|| Live::new(obs, (width, height)));
+            },
             Ok(Command::Bitrate(_) | Command::Keep(_)) | Err(RecvTimeoutError::Timeout) => {}
         }
 
@@ -615,9 +617,6 @@ fn record(root: &Path, what: &Record, commands: Receiver<Command>, say: &impl Fn
             if what.pid.is_some() && let Some(on) = view.saw(Instant::now(), black, state) {
                 say(&Event::Black { on });
             }
-            if watched && let Some(image) = picture.jpeg() {
-                say(&Event::Picture { image });
-            }
             if !black {
                 // One from a little way in stands for the whole file.
                 if let Some(f) = &mut file && (f.picture.is_none() || f.seconds() < 8.0) {
@@ -656,7 +655,7 @@ fn record(root: &Path, what: &Record, commands: Receiver<Command>, say: &impl Fn
             say(&f.saved(seconds));
         }
     }
-    drop((pictures, glance));
+    drop((pictures, glance, preview));
     ended
 }
 
