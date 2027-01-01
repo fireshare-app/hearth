@@ -89,7 +89,7 @@ function ServerPicture({ server, name, picture, onChange }: { server: string; na
 }
 
 /** What a server gets by an update of Fireshare. Not here: what its owner can also have turned off. */
-const NEWER = { chat_only: 'files that stay out of the website', reactions: 'reactions', pins: 'pinned messages', mentions: 'mentions you missed while you were offline', animated_pictures: 'moving profile pictures', private_uploads: 'private uploads', capture: 'the same capture settings on all your PCs', room_permissions: 'separate permissions for writing, voice, private messages and moderating' } as const
+const NEWER = { chat_only: 'files that stay out of the website', reactions: 'reactions', pins: 'pinned messages', mentions: 'mentions you missed while you were offline', animated_pictures: 'moving profile pictures', private_uploads: 'private uploads', capture: 'the same capture settings on all your PCs', room_permissions: 'separate permissions for writing, voice, private messages and moderating', moments: 'moments in videos', media_context: 'colors and the full file details of videos and images' } as const
 
 function Older({ server }: { server: string }) {
   const { me } = useLive(server)
