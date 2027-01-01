@@ -4,7 +4,7 @@ import { media } from './bridge'
 import { EditProfile } from './EditProfile'
 import { GameGrid, useHasGames } from './Games'
 import { useGames } from './GamePicker'
-import { ImageGrid, VideoGrid } from './Library'
+import { ImageGrid, VideoGrid } from './MediaGrid'
 import { ask, type ProfileTab } from './store'
 import type { Game, Image, Profile, Video } from './types'
 import { Avatar, Button, Empty, Loading, pathOf, Tabs, useLoad } from './ui'
@@ -35,7 +35,7 @@ export function ProfilePage({ server, username, first = 'videos' }: { server: st
           <div className="bio"><p className="selectable">{p.bio}</p><dl>{([['videos', p.stats.videos], ['images', p.stats.images], ...(hasGames ? [['games', p.stats.games ?? 0]] as const : []), ['views', p.stats.total_views]] as const).map(([k, n]) => <div key={k}><dt>{n.toLocaleString()}</dt><dd>{k}</dd></div>)}</dl></div>
           <Tabs value={tab} onChange={setTab} options={[{ value: 'videos', name: 'Videos' }, { value: 'images', name: 'Images' }, ...(hasGames ? [{ value: 'games', name: 'Games' } as const] : [])]} />
           {!list.data ? <Loading error={list.error} retry={list.reload} /> : !list.data.length ? <Empty icon={{ videos: 'video', images: 'image', games: 'pad' }[tab]} title={`No ${tab} yet`} />
-            : tab === 'videos' ? <VideoGrid server={server} videos={videos.data!} games={games} /> : tab === 'images' ? <ImageGrid server={server} images={images.data!} /> : <GameGrid server={server} games={played.data!} by={p.username} />}
+            : tab === 'videos' ? <VideoGrid server={server} videos={videos.data!} games={games} by={false} /> : tab === 'images' ? <ImageGrid server={server} images={images.data!} by={false} /> : <GameGrid server={server} games={played.data!} by={p.username} />}
         </div>
       </div>
       {editing && <EditProfile server={server} username={p.username} onClose={() => { setEditing(false); reload() }} />}

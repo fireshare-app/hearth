@@ -256,7 +256,8 @@ pub async fn answer(response: Response) -> Result<Value> {
         return Ok(value.unwrap_or(Value::Null));
     }
     let value = value.unwrap_or(Value::Null);
-    let said = value["error"].as_str().map(str::to_string)
+    // What comments and moments say is in `message`.
+    let said = value["error"].as_str().or(value["message"].as_str()).map(str::to_string)
         .or_else(|| (kind.starts_with("text/plain") || kind.starts_with("text/html")).then(|| String::from_utf8_lossy(&body).trim().to_string()))
         .filter(|t| !t.is_empty() && t.len() <= 400 && !t.contains('<'));
     let code = match status {

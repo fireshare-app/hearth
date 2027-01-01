@@ -2,8 +2,9 @@
 import { useState } from 'react'
 import { useGames } from './GamePicker'
 import { Icon } from './icons'
-import { aboutImage, aboutVideo, ImageGrid, narrow, type Sort, SORTS, VideoGrid } from './Library'
+import { aboutImage, aboutVideo, narrow, type Sort, SORTS } from './Library'
 import { GameArt } from './MediaCard'
+import { ImageGrid, VideoGrid } from './MediaGrid'
 import { ask, back, go, useLive } from './store'
 import type { Game, Image, Video } from './types'
 import { Empty, IconButton, Loading, Select, Tabs, useLoad, useStretch } from './ui'
@@ -83,7 +84,7 @@ export function GamePage({ server, id }: { server: string; id: number }) {
           <Tabs value={tab} onChange={setPicked} options={[{ value: 'videos', name: named('Videos', videos.data) }, { value: 'images', name: named('Images', images.data) }]} />
           {!list.data ? <Loading error={list.error} retry={list.reload} />
             : !(tab === 'videos' ? shownVideos : shownImages).length ? <Empty icon={tab === 'videos' ? 'video' : 'image'} title={list.data.length ? 'Nothing matches' : `No ${tab} yet`} />
-              : tab === 'videos' ? <VideoGrid server={server} videos={shownVideos} /> : <ImageGrid server={server} images={shownImages} />}
+              : tab === 'videos' ? <VideoGrid server={server} videos={shownVideos} games={game && [game]} /> : <ImageGrid server={server} images={shownImages} />}
         </div>
       </div>
     </main>

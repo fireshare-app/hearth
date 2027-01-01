@@ -444,25 +444,31 @@ kbd { font: 600 11px 'Cascadia Mono', Consolas, monospace; }
 
 /* ---- the library ---- */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
-.clip { display: flex; flex-direction: column; border-radius: 11px; overflow: hidden; background: var(--side); border: 1px solid transparent; }
-.clip:hover, .masonry button:hover { border-color: var(--link); }
-.clip .picture { aspect-ratio: 16 / 9; }
-.clip .about { position: relative; display: flex; gap: 12px; padding: 12px 14px 13px; }
-.clip .about > span:not(.by) { flex: 1; }
-.clip .about b, .clip .about small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.clip .by { position: absolute; right: 13px; bottom: 11px; display: flex; align-items: center; gap: 6px; max-width: 45%; font-size: 12.5px; background: var(--side); }
+/* The picture is the whole card, and what it is stands over its foot. */
+.waterfall { display: flex; align-items: flex-start; gap: 12px; } .waterfall > div { flex: 1 1 0; display: flex; flex-direction: column; gap: 12px; }
+.shot-card { position: relative; isolation: isolate; width: 100%; border-radius: 12px; overflow: hidden; background: #04101f; color: #fff; }
+.shot-card > .fills { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.shot-card > .opens { position: absolute; inset: 0; border-radius: inherit; } .shot-card > .opens:focus-visible { outline: 3px solid var(--link); outline-offset: -3px; }
+.shot-card > .chips { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; pointer-events: none; }
+.chips i { display: flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border-radius: 6px; background: rgba(0, 0, 0, .8); color: #fff; font: 600 12px/1 'Inter Variable'; font-variant-numeric: tabular-nums; } .chips .private { color: #ffb4ab; }
+/* A click between its buttons opens the card. */
+.foot { position: absolute; inset: auto 0 0; display: block; padding: 30px 12px 10px; background: linear-gradient(to top, rgba(2, 10, 20, .92), rgba(2, 10, 20, .62) 58%, transparent); pointer-events: none; } .foot button { pointer-events: auto; }
+.foot h3 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; color: #fff; font-size: 16px; font-weight: 600; line-height: 21px; overflow-wrap: anywhere; } .shot-card:hover h3 { -webkit-line-clamp: 2; }
+.meta { display: flex; align-items: center; gap: 8px; min-height: 24px; margin-top: 3px; color: #d3dde8; font-size: 13px; white-space: nowrap; }
+.meta > * { display: flex; align-items: center; gap: 4px; flex: none; } .meta > .game { flex: 0 1 auto; gap: 7px; color: #fff; } .meta .game > span { overflow: hidden; text-overflow: ellipsis; }
+.meta button.game:hover { color: #99ccf3; text-decoration: underline; } .meta .game img { flex: none; width: 18px; height: 18px; border-radius: 0; object-fit: contain; } .meta > .by { margin-left: auto; border-radius: 50%; }
+.acts { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .2s ease-out, opacity .15s; } .acts > div { min-height: 0; overflow: hidden; }
+.shot-card:hover .acts, .shot-card:has(:focus-visible) .acts { grid-template-rows: 1fr; opacity: 1; } @media (hover: none) { .acts { grid-template-rows: 1fr; opacity: 1; } } @media (prefers-reduced-motion: reduce) { .acts { transition: none; } }
+.acts > div > div { display: flex; align-items: center; gap: 2px; padding-top: 8px; } .acts :focus-visible { outline-offset: -2px; }
+.acts .copy { display: flex; align-items: center; gap: 7px; height: 32px; margin-right: auto; padding: 0 12px 0 10px; border-radius: 8px; background: #fff; color: #04101f; font-size: 13px; font-weight: 600; white-space: nowrap; } .acts .copy:hover { background: #cfe6ff; } .acts .copy:focus-visible { outline-color: var(--blue); }
+.acts .icon-button { width: 32px; height: 32px; border-radius: 8px; color: #dce6f0; } .acts .icon-button:hover:enabled { background: rgba(255, 255, 255, .14); color: #fff; } .acts .icon-button.private { color: #ffb4ab; }
 .game-card { position: relative; aspect-ratio: 2 / 1; border-radius: 11px; overflow: hidden; background: var(--side); border: 1px solid transparent; } .game-card:hover { border-color: var(--link); }
 .game-card .game-art, .banner .game-art { width: 100%; height: 100%; }
 .game-card > small { position: absolute; left: 7px; bottom: 7px; padding: 2px 7px; border-radius: 5px; background: rgba(2, 10, 20, .82); color: #fff; font-size: 12px; font-weight: 600; }
 .banner.low { height: 132px; }
 .game-page { display: flex; flex-direction: column; gap: 20px; padding-top: 0; } .game-page > .tabs { margin-top: 6px; }
 .game-icon { flex: none; border-radius: 6px; object-fit: contain; }
-.masonry { columns: 280px; column-gap: 14px; }
-.masonry button { position: relative; display: block; width: 100%; margin-bottom: 14px; border: 1px solid transparent; border-radius: 11px; overflow: hidden; background: var(--side); break-inside: avoid; }
-.masonry img { width: 100%; height: 100%; object-fit: cover; }
-.masonry span { position: absolute; inset: auto 0 0; padding: 26px 13px 10px; background: linear-gradient(transparent, rgba(2, 10, 20, .85)); color: #fff; font-weight: 600; opacity: 0; }
-.masonry button:hover span, .masonry button:focus-visible span { opacity: 1; }
-.details { flex: none; width: 300px; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--line); }
+.details { flex: none; width: 340px; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--line); }
 .details[hidden] { display: none; }
 .details > h2 { display: flex; align-items: center; flex: none; height: var(--head); padding: 0 20px; border-bottom: 1px solid var(--line); }
 .details .scroll { padding: 18px 20px; }
@@ -470,6 +476,22 @@ kbd { font: 600 11px 'Cascadia Mono', Consolas, monospace; }
 .details > .tabs { align-items: flex-end; height: var(--head); padding: 0 20px; }
 .side-tab { flex: 1; min-height: 0; display: flex; flex-direction: column; } .side-tab[hidden] { display: none; }
 .side-tab > .write { flex: none; padding: 6px 6px 6px 14px; border-top: 1px solid var(--line); background: var(--raised); }
+/* What a video or image is, beside it. */
+.about-it { display: flex; flex-direction: column; gap: 18px; } .about-it > * { flex: none; } .about-it h3 { color: var(--dim); font-size: 13px; font-weight: 600; }
+.moments > header { display: flex; align-items: center; justify-content: space-between; min-height: 24px; margin-bottom: 4px; } .add-here { color: var(--link); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; } .add-here:hover { text-decoration: underline; }
+.moment { position: relative; margin: 0 -8px; border-radius: 8px; } .moment:hover { background: rgba(194, 224, 255, .07); } .moment.on { background: rgba(51, 153, 255, .2); }
+.moment > button:first-child { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 0 8px; border-radius: 8px; color: var(--text); } .moment span, .moment small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .moment small { max-width: 90px; }
+.moment time { min-width: 34px; color: var(--link); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.moment > .icon-button { position: absolute; right: 4px; top: 4px; width: 28px; height: 28px; opacity: 0; } .moment:hover > .icon-button, .moment > .icon-button:focus-visible { opacity: 1; } .moment.mine:hover small, .moment.mine:has(.icon-button:focus-visible) small { visibility: hidden; }
+.moment-form { display: grid; grid-template-columns: 68px minmax(0, 1fr); gap: 8px; margin: 2px -8px; padding: 8px; border-radius: 8px; background: rgba(194, 224, 255, .06); } .moment-form > p, .moment-form > div { grid-column: 1 / -1; } .moment-form > div { display: flex; align-items: center; gap: 6px; } .moment-form .icon-button { width: 30px; height: 30px; margin-left: auto; }
+.game-line { display: flex; align-items: center; gap: 12px; width: 100%; height: 64px; padding-right: 12px; border-radius: 10px; overflow: hidden; background: var(--raised); } button.game-line:hover { background: var(--over); }
+.game-line > img, .game-line > i { flex: none; width: 100px; height: 100%; object-fit: cover; background: #04101f; } .game-line > i { display: grid; place-items: center; color: var(--dim); } .game-line > span { flex: 1; } .game-line b, .game-line small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .game-line b { font-size: 15px; }
+.tag-chip.collection { max-width: 100%; background: rgba(194, 224, 255, .1); text-shadow: none; overflow-wrap: anywhere; } .tag-chip.collection:hover { background: rgba(194, 224, 255, .2); }
+.file-facts { border-radius: 10px; background: var(--raised); overflow: hidden; } .file-facts > button { display: flex; align-items: center; justify-content: space-between; width: 100%; height: 44px; padding: 0 12px 0 14px; } .file-facts > button:hover { background: var(--over); } .file-facts > button:focus-visible { outline-offset: -2px; border-radius: 10px; } .file-facts > button[aria-expanded=true] svg { rotate: 180deg; }
+.file-facts dl { padding: 0 14px 4px; font-size: 13px; } .file-facts dl > div { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; padding: 9px 0; border-top: 1px solid var(--line); } .file-facts dt { flex: none; color: var(--dim); } .file-facts dd { color: var(--text); font-weight: 550; text-align: right; overflow-wrap: anywhere; } .file-facts dd small { margin-left: 8px; font-size: 13px; font-weight: 400; }
+.file-facts .whole { display: block; } .file-facts .whole dd { margin-top: 2px; text-align: left; }
+.image-facts { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 10px; background: var(--raised); } .image-facts > span { flex: none; display: grid; place-items: center; width: 36px; height: 36px; } .image-facts i { border: 2px solid var(--link); border-radius: 3px; } .image-facts b, .image-facts small { display: block; } .image-facts b { font-size: 15px; }
+.palette > div { display: flex; gap: 6px; margin-top: 7px; } .palette button { flex: 1; max-width: 64px; text-align: center; } .palette i { display: block; height: 32px; border: 1px solid rgba(255, 255, 255, .18); border-radius: 7px; } .palette small { display: block; margin-top: 4px; font-size: 10.5px; } .palette button:hover small { color: var(--text); }
 .tags { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
 .tag-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 6px; background: #1c4f86; color: #fff; font-size: 12.5px; font-weight: 600; text-shadow: 0 1px 2px rgba(0, 0, 0, .5); }
 .tag-list { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; } .tag-list > div { display: flex; flex-wrap: wrap; gap: 6px; max-height: 120px; overflow-y: auto; }
@@ -604,14 +626,16 @@ kbd { font: 600 11px 'Cascadia Mono', Consolas, monospace; }
 .look > .face > span:last-child:not(.avatar) { position: absolute; right: 0; bottom: 2px; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; border: 3px solid var(--panel); background: var(--over); color: #fff; } .look > .face:hover:enabled > span:last-child:not(.avatar) { background: var(--blue); }
 .look > .row, .look > .hint { min-height: 46px; margin: 6px 0 0 122px; }
 
-@media (max-width: 1080px) {
-  .upload { grid-template-columns: minmax(0, 1fr); }
-  .people { width: 190px; } .details { width: 260px; }
+@media (max-width: 1420px) {
   /* Only the icon, still named for whoever has it read out. */
   .shrinks > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .shrinks { padding: 0 11px; }
   /* A video's or image's own page: as much as there is for its title. */
   .page-head:has(.shrinks) { gap: 6px; padding-right: 12px; } .page-head:has(.shrinks) h1 { flex: 1; } .page-head:has(.shrinks) > p { display: none; }
   .page-head .shrinks, .page-head .shrinks ~ .icon-button.bordered { flex: none; justify-content: center; width: 36px; height: 36px; padding: 0; }
+}
+@media (max-width: 1080px) {
+  .upload { grid-template-columns: minmax(0, 1fr); }
+  .people { width: 190px; } .details { width: 260px; }
 }
 /* Its end is waited for, so it is short and not left out. */
 @media (prefers-reduced-motion: reduce) { .field-note, .field-note.leaving { animation-duration: 1ms; } .loading { animation-duration: 3s; } .slides:hover .sliding.long > span { animation: none; white-space: normal; } }
