@@ -2,6 +2,7 @@
 // this PC, and nothing here asks the server about them.
 import { useSyncExternalStore } from 'react'
 import { call, failure, type Failure, host, listen, type Picked } from './bridge'
+import { plain, read, spaced } from './marks'
 import { complain, get, liveOf, note } from './store'
 import type { Person } from './types'
 import { chime, voice } from './voice'
@@ -91,7 +92,7 @@ export function markRead(server: string, user: number) {
 export const write = (server: string, user: number, text: string) => set({ drafts: { ...state.drafts, [keyOf(server, user)]: text } })
 export async function send(server: string, user: number) {
   const key = keyOf(server, user)
-  const text = (state.drafts[key] ?? '').trim()
+  const text = spaced((state.drafts[key] ?? '').trim(), state.posts[server]?.max_text ?? 0)
   // What is too large stays, with why.
   const files = (state.files[key] ?? []).filter((f) => fits(server, f))
   if (!text && !files.length) return
@@ -175,7 +176,7 @@ function say(server: string, user: number, text: string) {
   const name = personIn(server, user)?.name ?? state.posts[server]?.people.find((p) => p.user === user)?.name ?? 'Someone'
   // Others can see it on the screen that is shared.
   if (voice().sharing && settings.private_hide !== false) return host.notify('New private message', 'Hidden, because others can see your screen', server, user)
-  host.notify(name, settings.private_text !== false && text ? text : 'Sent you a private message', server, user)
+  host.notify(name, settings.private_text !== false && text ? plain(read(text)) : 'Sent you a private message', server, user)
 }
 
 export function startPrivate() {

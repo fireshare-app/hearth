@@ -4,6 +4,7 @@ import { failure, host, media, thumb } from './bridge'
 import { copyLink, download, downloadHint } from './Downloads'
 import { GamePicker, sameGame, useGames } from './GamePicker'
 import { Icon } from './icons'
+import { bare } from './marks'
 import { ImageGrid, VideoGrid } from './MediaGrid'
 import { Caption, Dots, MomentList, type Moments, useMoments } from './Moments'
 import { Picture, picturesOf } from './Picture'
@@ -11,7 +12,7 @@ import { type Clock, newClock, Screen } from './Screen'
 import { addGame, ask, attach, back, can, cantWrite, complain, go, mineOr, note, set, useLive, useStore } from './store'
 import type { Game, Image, Me, Tag, Uploader, Video } from './types'
 import { Avatar, Button, Confirm, ContextMenu, cx, day, Empty, Field, IconButton, Loading, Select, Tabs, TextField, useLoad } from './ui'
-import { Words } from './TextRoom'
+import { Marked } from './TextRoom'
 
 export type Sort = 'new' | 'old' | 'title' | 'views'
 export const SORTS: { value: Sort; name: string }[] = [{ value: 'new', name: 'Newest' }, { value: 'old', name: 'Oldest' }, { value: 'title', name: 'Title' }, { value: 'views', name: 'Most viewed' }]
@@ -260,7 +261,7 @@ function Comments({ server, id, data, error, reload, older }: { older: () => Pro
       {c.deleted ? <p className="gone">A comment was deleted</p> : (
         <>
           <Avatar server={server} who={c} size={30} />
-          <div><p><b>{c.name}</b> <time>{day(c.at)}</time></p><p className="selectable"><Words text={c.text ?? ''} /></p></div>
+          <div><p><b>{c.name}</b> <time>{day(c.at)}</time></p><p className="selectable"><Marked marks={bare(c.text ?? '')} /></p></div>
           {c.can_delete && <IconButton icon="trash" size={15} label="Delete comment" onClick={() => ask(server, `/api/comments/${c.id}`, { method: 'DELETE' }).then(reload, complain)} />}
         </>
       )}

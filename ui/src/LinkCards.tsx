@@ -1,12 +1,13 @@
 // What a message shows: its words, in place of a link to a clip or picture that itself, and
 // what its other links are of.
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { call, host, media } from './bridge'
 import { Icon } from './icons'
+import { linksIn, read, without } from './marks'
 import { MediaCard } from './MediaCard'
 import { PageCard, type PageInfo } from './PageCard'
 import { hidePreview, open, useStore } from './store'
-import { LINK, Words } from './TextRoom'
+import { Marked } from './TextRoom'
 import type { Attached, Message } from './types'
 import { IconButton, SlidingTitle } from './ui'
 
@@ -80,7 +81,8 @@ export function Said({ server, m, before }: { server: string; m: Message; before
   const origin = useStore((s) => s.servers.find((x) => x.id === server)?.origin)
   const text = m.text ?? ''
   const previews = useStore((s) => s.settings.link_previews ?? true)
-  const links = [...new Set([...text.matchAll(LINK)].map((x) => x[0]))].filter((link) => URL.canParse(link))
+  const marks = useMemo(() => read(text), [text])
+  const links = linksIn(marks).filter((link) => URL.canParse(link))
   const here = links.flatMap((link) => { const page = pageOf(link); return page && page.origin === origin && page.kind !== 'some' ? [{ link, ...page }] : [] }).slice(0, MOST)
   const far = previews ? links.filter((link) => new URL(link).origin !== origin).slice(0, MOST - here.length) : []
   const cards = useCards(far)
@@ -89,11 +91,11 @@ export function Said({ server, m, before }: { server: string; m: Message; before
 
   // A link to a clip gives way to its card once there is one. To a page it stays: where that goes is for the link to say.
   const shown = new Set([...here.map((p) => p.link), ...found.filter((f) => !isPage(f.card) && !hidden?.includes(f.which)).map((f) => f.link)])
-  const words = shown.size ? text.replace(LINK, (link) => (shown.has(link) ? '' : link)).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim() : text
+  const words = shown.size ? without(marks, shown) : marks
   const own = here.map((p): Attached => ({ type: p.kind as Attached['type'], id: p.id })).filter((a, i, list) => a.id !== m.media?.id && list.findIndex((b) => b.id === a.id) === i)
   return (
     <>
-      {(words || before || (text && m.edited_at)) && <p className="text selectable">{before}<Words text={words} server={server} />{m.edited_at && <small> (edited)</small>}</p>}
+      {(words.length > 0 || before || (text && m.edited_at)) && <p className="text selectable">{before}<Marked marks={words} server={server} />{m.edited_at && <small> (edited)</small>}</p>}
       {m.media && <MediaCard server={server} media={m.media} by={m.username} />}
       {own.map((a) => <MediaCard key={a.id} server={server} media={a} by={m.username} />)}
       {found.map((f) => <Preview key={f.link} {...f} />)}

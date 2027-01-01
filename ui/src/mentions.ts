@@ -1,5 +1,6 @@
 // "@username" in what is said in rooms. A username never changes, so that is what a message
 // holds, and it shows as the name its person goes by now.
+import { plain, read } from './marks'
 import type { Person } from './types'
 
 /** As in the server's api/rooms.py. */
@@ -8,11 +9,13 @@ const LINKS = /https?:\/\/[^\s<>"]+/g
 
 const known = (people: Person[], username: string) => people.find((p) => p.username.toLowerCase() === username.toLowerCase())
 
-/** Text without links, in pieces: words, and the people mentioned between them. */
-export function split(text: string, people: Person[]): (string | Person)[] {
+/** Text without links, in pieces: words, and the people mentioned between them. `before` is the
+ *  character in front of it in the message. */
+export function split(text: string, people: Person[], before = ''): (string | Person)[] {
   const out: (string | Person)[] = []
   let from = 0
   for (const m of text.matchAll(MENTION)) {
+    if (!m.index && /[A-Za-z0-9_./@-]/.test(before)) continue
     const who = known(people, m[1])
     if (!who) continue
     out.push(text.slice(from, m.index), who)
@@ -22,8 +25,9 @@ export function split(text: string, people: Person[]): (string | Person)[] {
   return out.filter((x) => x !== '')
 }
 
-/** The same as plain words, for where nothing in it can be clicked. */
-export const spoken = (text: string, people: Person[]) => split(text, people).map((x) => (typeof x === 'string' ? x : `@${x.name}`)).join('')
+/** A message as plain words, for where nothing in it can be clicked or formatted. */
+export const spoken = (text: string, people: Person[]) =>
+  plain(read(text), (words, before) => split(words, people, before).map((x) => (typeof x === 'string' ? x : `@${x.name}`)).join(''))
 
 export const mentions = (text: string | undefined, username: string | undefined) =>
   !!text && !!username && [...text.replace(LINKS, ' ').matchAll(MENTION)].some((m) => m[1].toLowerCase() === username.toLowerCase())
