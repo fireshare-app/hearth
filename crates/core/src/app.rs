@@ -338,6 +338,7 @@ impl App {
                 }
             }
             "update_state" => Ok(self.updates.state()),
+            "update_history" => self.updates.history().await,
             "update_look" => self.updates.look().await.map(|()| Value::Null),
             "update_fetch" => self.updates.fetch().await.map(|()| Value::Null),
             // The window (src-tauri) ends the app once this went well.

@@ -116,6 +116,11 @@ The app looks for a newer version when it opens, and every six hours after. It r
 repository's newest release (`crates/core/src/update.rs`), and only installs what was signed with the owner's key.
 Unless someone turned off **Update automatically**, it downloads that version by itself and installs it the next time it
 opens, so a release reaches most people without them being asked.
+
+The Updates page also shows what each past version brought, from the notes of its release on GitHub, up to the table of
+files. Write those as plain lines: `- ` begins a point, and a line right above the points, such as `New`, is their heading.
+Changing the notes of an old release changes what the app shows.
+
 Fireshare's website links to `releases/latest/download/Hearth-Windows-x64.exe` and `Hearth-Linux-x64.tar.gz`, which GitHub
 sends on to the newest release. Those names, and `Hearth-macOS.dmg`, have to stay as they are. All of it needs **this
 repository to be public**.

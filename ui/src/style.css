@@ -546,7 +546,11 @@ kbd { font: 600 11px 'Cascadia Mono', Consolas, monospace; }
 /* The app's own settings, which have no server beside them. */
 .sidebar.prefs-side > header { display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 0; padding: 0 18px; }
 .sidebar.prefs-side > footer { display: flex; flex-direction: column; gap: 8px; } .sidebar.prefs-side > footer > * { margin-bottom: 0; }
-.release-notes { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dim); }
+.card.list.past > section { padding: 0; }
+.past button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 13px 18px; } .past button:hover { background: rgba(194, 224, 255, .045); } .past button:focus-visible { outline-offset: -2px; }
+.past button svg { color: var(--dim); transition: rotate .15s; } .past button[aria-expanded=true] svg { rotate: 90deg; } .past time { margin-left: auto; font-size: 12.5px; color: var(--dim); }
+.past em { padding: 1px 8px; border-radius: 9px; background: rgba(194, 224, 255, .1); color: var(--soft); font-size: 12px; font-style: normal; } .past em.new { background: var(--blue); color: #fff; }
+.notes-of { padding: 0 18px 16px 45px; white-space: normal; } .notes-of > * + * { margin-top: 8px; } .notes-of h4 { margin: 14px 0 0; color: var(--text); font-size: 13.5px; font-weight: 600; } .notes-of h4 + ul { margin-top: 4px; } .notes-of ul { padding-left: 17px; list-style: disc; } .notes-of li + li { margin-top: 4px; } .notes-of li::marker { color: var(--dim); }
 .settings > * { max-width: 690px; } .settings { padding: 26px 40px; display: flex; flex-direction: column; gap: 17px; } .settings h1 { font-size: 22px; } .settings h3 { margin: 8px 0 -6px; font-size: 14px; color: var(--text); }
 .server-picture { display: flex; align-items: center; gap: 18px; } .server-picture b, .server-picture small { display: block; } .server-picture .row { margin-top: 10px; }
 .settings > .button { align-self: flex-start; }
