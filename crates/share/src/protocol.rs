@@ -24,7 +24,7 @@ pub enum Request {
     Mark,
     /// What goes in the recording from now on. The tracks stay as they were at its start.
     Hear { streams: Vec<Stream> },
-    /// A small picture now and then, while someone looks at one.
+    /// Pictures of it all the while, for someone who has the preview open.
     Watch { on: bool },
     /// The kinds of video this PC can make. Answered with `Event::Formats`, and the program ends.
     Formats,

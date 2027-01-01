@@ -1,5 +1,5 @@
 // Game capture's pages: what is recorded now, what was, and which server it goes by.
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { call, failure, host, listen, media } from './bridge'
 import { amount, type CapPage, captured, type CapSettings, edit, lately, long, nameOf, openCapture, press, type Recording, saveCapture, target, useCapture, useFollowedMic } from './capture'
 import { GamesPage, KeysPage, QualityPage, SoundPage, StoragePage, UploadsPage } from './CaptureSettings'
@@ -297,19 +297,50 @@ function usePreview(on: boolean, game: string | null | undefined) {
   return picture
 }
 
+/** Whether anyone can see this page, which is asked every second while `on`. */
+function useInSight(on: boolean) {
+  const [seen, setSeen] = useState(false)
+  useEffect(() => {
+    if (!on) return setSeen(false)
+    let here = true
+    const look = () => void (document.hidden ? Promise.resolve(false) : host.inSight()).catch(() => true).then((x) => { if (here) setSeen(x) })
+    look()
+    const timer = setInterval(look, 1000)
+    document.addEventListener('visibilitychange', look)
+    window.addEventListener('focus', look)
+    return () => { here = false; clearInterval(timer); document.removeEventListener('visibilitychange', look); window.removeEventListener('focus', look) }
+  }, [on])
+  return seen
+}
+
+/** What is being recorded, as it happens. Each picture is asked for once the last one is there, so none pile up,
+ *  and drawn over it, so that nothing flashes in between. */
+function LivePicture({ alt }: { alt: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    const on = canvas.current!, it = new Image()
+    let timer = 0
+    const next = () => { it.src = media('local', `/live/${performance.now()}`) }
+    it.onload = () => {
+      if (on.width !== it.naturalWidth || on.height !== it.naturalHeight) Object.assign(on, { width: it.naturalWidth, height: it.naturalHeight })
+      on.getContext('2d')?.drawImage(it, 0, 0)
+      next()
+    }
+    it.onerror = () => { timer = window.setTimeout(next, 500) }
+    next()
+    void call('capture_watch', { on: true }).catch(() => {})
+    return () => { it.onload = it.onerror = null; clearTimeout(timer); void call('capture_watch', { on: false }).catch(() => {}) }
+  }, [])
+  return <canvas ref={canvas} role="img" aria-label={alt} />
+}
+
 function CapturePage({ s }: { s: CapSettings }) {
   const now = useCapture((c) => c.now)!
-  const shot = useCapture((c) => c.picture)
   const latest = useCapture((c) => c.items).filter((i) => i.kind === 'session' && !i.open).slice(0, 3)
   const { live, game, keys } = now
   const file = !!live?.file
-  useEffect(() => {
-    const look = () => void call('capture_watch', { on: !document.hidden }).catch(() => {})
-    look()
-    document.addEventListener('visibilitychange', look)
-    return () => { document.removeEventListener('visibilitychange', look); void call('capture_watch', { on: false }).catch(() => {}) }
-  }, [])
-  const preview = usePreview(!live && now.ready, game)
+  const seen = useInSight(s.preview && !!live)
+  const preview = usePreview(s.preview && !live && now.ready, game)
   const { data: screens } = useLoad(() => (now.ready ? call<{ screens: { id: string; name: string; width: number; height: number; primary: boolean }[] }>('share_sources').then((x) => { void call('share_close'); return x.screens }) : Promise.resolve([])), [now.ready])
   const auto = s.start !== 'none'
   const waiting = !live && !game
@@ -318,7 +349,7 @@ function CapturePage({ s }: { s: CapSettings }) {
   const about = live ? (live.screen ? `Everything on ${screenName === 'Main screen' ? 'the main screen' : screenName}` : !live.file ? 'Keeping the last moments ready' : live.auto ? 'Started automatically when the game did' : 'You started this one')
     : game ? `${game} is running` : auto ? 'Ready for your next game' : 'Automatic recording is off'
   const under = (key: string) => <span className="under-text">{key || 'No key'}</span>
-  const picture = live ? shot : preview
+  const shows = live?.screen ? 'What the screen shows' : 'What the game shows'
   const line = (name: string, k: 'game_sound' | 'comm_sound' | 'mic_sound' | 'voice_sound') => <label className="cap-line"><span>{name}</span><input type="checkbox" checked={s[k]} onChange={(e) => void saveCapture({ [k]: e.target.checked })} /></label>
   return (
     <>
@@ -330,11 +361,12 @@ function CapturePage({ s }: { s: CapSettings }) {
           {waiting ? (
             <div className="cap-card cap-empty"><Icon name="pad" size={40} /><h2>No game is running</h2><p>{auto ? s.start === 'all' ? 'Launch one and recording starts automatically. It stops when you quit.' : 'Launch one and its last moments are kept ready to clip.' : 'Launch one to record it, or record the full screen now.'}</p></div>
           ) : (
-            <div className={cx('cap-view', file && 'on')}>
-              {picture && <img src={picture} alt={live?.screen ? 'What the screen shows' : 'What the game shows'} />}
+            <div className={cx('cap-view', file && 'on', !s.preview && 'shut')}>
+              {s.preview && (live ? seen && <LivePicture alt={shows} /> : preview && <img src={preview} alt={shows} />)}
               {live?.black && <span className="black">The game's window shows nothing that can be recorded.{s.exclusive ? ' It\'s recorded from the screen while it\'s in front.' : ' Turn on exclusive full screen under Games, or set the game to borderless.'}</span>}
               <span className="pill"><i />{!live ? 'Not recording' : live.stopping ? 'Saving' : !file ? `Keeping the last ${lately(s.replay)}` : live.started ? `Recording ${long(live.seconds)}` : 'Starting'}</span>
               <span className="what">{live?.screen ? screenName : live?.game ?? game}</span>
+              <button type="button" onClick={() => void saveCapture({ preview: !s.preview })}><Icon name={s.preview ? 'eye-off' : 'eye'} size={17} />{s.preview ? 'Hide preview' : 'Show preview'}</button>
             </div>
           )}
           <div className="cap-big">

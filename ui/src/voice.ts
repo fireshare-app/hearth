@@ -24,6 +24,8 @@ export type Voice = {
   watching: Watching | null; watchVolume: number
   sharing: Sharing | null
   mics: Device[]; speakers: Device[]; level: number | null
+  /** The speakers Windows has for calls, where it turns other apps down for what is played. */
+  calls?: string
   /** While the microphone is tested: whether it's loud enough to be sent. */
   open: boolean
 }
@@ -564,7 +566,7 @@ export function begin() {
         set({ watching: null })
         if (m.why !== 'removed' && !(m.why === 'over' && isMe(m.user))) note(m.why === 'over' ? 'They stopped sharing.' : 'The shared screen was cut off.', m.why !== 'over')
         return
-      case 'devices': return set({ mics: m.mics, speakers: m.speakers })
+      case 'devices': return set({ mics: m.mics, speakers: m.speakers, calls: m.calls })
       case 'level': return set({ level: m.value, open: m.open })
       case 'own_sound': return taking.get(m.chime)?.(m.wrong)
     }

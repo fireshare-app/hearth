@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/relay", "crates/share", "src-tauri"]
+members = ["crates/core", "crates/keys", "crates/relay", "crates/share", "src-tauri"]
 
 [workspace.package]
-version = "0.0.4-beta"
+version = "0.0.5-beta"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false

@@ -13,6 +13,7 @@
 mod clipboard;
 #[cfg(windows)]
 mod drag;
+mod helper;
 mod idle;
 mod keys;
 mod note;
@@ -112,6 +113,41 @@ fn notify_room(app: AppHandle, core: State<'_, Core>, title: String, text: Strin
 #[tauri::command]
 fn in_voice(app: AppHandle, on: bool) {
     app.state::<keys::Keys>().in_voice(on);
+}
+
+/// The helper that hears keys in games that run as administrator: "on" and "off", for which Windows asks, and "again".
+/// With nothing to do it only tells how the helper stands.
+#[tauri::command]
+async fn key_helper(app: AppHandle, act: String) -> Result<String, Error> {
+    let helper = app.state::<keys::Keys>().helper();
+    tauri::async_runtime::spawn_blocking(move || if act.is_empty() { Ok(()) } else { helper.act(&act) }.map(|()| helper.state())).await.unwrap_or_else(|_| Err(Error::new("app", "Something in the app went wrong. Try again.")))
+}
+
+/// Whether any of the window can be seen, for what is only worth doing then.
+#[tauri::command]
+fn in_sight(window: tauri::WebviewWindow) -> bool {
+    windows::in_sight(&window)
+}
+
+/// Whether Windows turns other apps down during calls, which it does unless told otherwise. `open` also opens its
+/// settings for that.
+#[tauri::command]
+fn calls_quiet(open: bool) -> Result<bool, Error> {
+    #[cfg(windows)]
+    {
+        use ::windows::{Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW}, core::w};
+        if open {
+            std::process::Command::new("control.exe").arg("mmsys.cpl,,3").spawn().map_err(|_| Error::new("app", "Windows' sound settings would not open."))?;
+        }
+        let (mut is, mut size) = (1u32, 4u32);
+        let _ = unsafe { RegGetValueW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Multimedia\\Audio"), w!("UserDuckingPreference"), RRF_RT_REG_DWORD, None, Some((&raw mut is).cast()), Some(&mut size)) };
+        Ok(is != 3)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = open;
+        Ok(false)
+    }
 }
 
 /// A clip, picture or shared screen in a window of its own. Not on the main thread, which has to be free for
@@ -232,7 +268,7 @@ fn main() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--quiet"])))
         .register_asynchronous_uri_scheme_protocol("fsmedia", protocols::media)
         .register_uri_scheme_protocol("fsvoice", |_, request| protocols::voice(&request))
-        .invoke_handler(tauri::generate_handler![call, pick_files, paste_files, paste_picture, open_link, take_link, notify, notify_room, in_voice, pop_out, stop_sharing, hide_bar, capture_pick, capture_open, capture_show, download_show])
+        .invoke_handler(tauri::generate_handler![call, pick_files, paste_files, paste_picture, open_link, take_link, notify, notify_room, in_voice, key_helper, in_sight, calls_quiet, pop_out, stop_sharing, hide_bar, capture_pick, capture_open, capture_show, download_show])
         .setup(|app| {
             let handle = app.handle().clone();
             let emit = {

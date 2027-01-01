@@ -158,8 +158,11 @@ pub struct Game {
 #[derive(Default)]
 pub struct Watch {
     seen: BTreeMap<u32, Instant>,
-    /// Those whose recording someone ended by hand: not started again until they are.
+    /// Those that couldn't be recorded: not tried again until they are started anew.
     left: HashSet<u32>,
+    /// Those whose recording someone ended by hand, and whether they have been out of the game since.
+    /// Coming back to it starts a new one.
+    ended: BTreeMap<u32, bool>,
 }
 
 /// A window smaller than this is a launcher or a splash screen.
@@ -167,13 +170,19 @@ const SMALLEST: (u32, u32) = (640, 480);
 const STEADY: Duration = Duration::from_secs(5);
 
 impl Watch {
-    /// The game that runs, and whether it has for long enough to be more than a launcher.
-    pub fn look(&mut self, at: Instant, running: &[Program], name: impl Fn(&str) -> Option<String>) -> Option<(Game, bool)> {
+    /// The game that runs, and whether it has for long enough to be more than a launcher. `front` is the program
+    /// whose window is in front, and between two windows there is none.
+    pub fn look(&mut self, at: Instant, running: &[Program], front: Option<u32>, name: impl Fn(&str) -> Option<String>) -> Option<(Game, bool)> {
         let games: Vec<(Game, u64)> = running.iter().filter(|p| p.width >= SMALLEST.0 && p.height >= SMALLEST.1)
             .filter_map(|p| Some((Game { name: name(&p.path)?, pid: p.pid, handle: p.handle }, p.width as u64 * p.height as u64))).collect();
         let there: HashSet<u32> = games.iter().map(|(g, _)| g.pid).collect();
         self.seen.retain(|pid, _| there.contains(pid));
         self.left.retain(|pid| running.iter().any(|p| p.pid == *pid));
+        self.ended.retain(|pid, out| {
+            let back = *out && front == Some(*pid);
+            *out |= front.is_some_and(|f| f != *pid);
+            !back && running.iter().any(|p| p.pid == *pid)
+        });
         for pid in there {
             self.seen.entry(pid).or_insert(at);
         }
@@ -187,8 +196,14 @@ impl Watch {
         self.left.insert(pid);
     }
 
+    /// Its recording was ended by hand, in the game or out of it.
+    pub fn end(&mut self, pid: u32, front: Option<u32>) {
+        self.ended.insert(pid, front.is_some_and(|f| f != pid));
+    }
+
+    /// Whether it isn't to be recorded by itself now.
     pub fn is_left(&self, pid: u32) -> bool {
-        self.left.contains(&pid)
+        self.left.contains(&pid) || self.ended.contains_key(&pid)
     }
 }
 
@@ -241,19 +256,40 @@ mod tests {
         let p = |pid, path: &str, width, height| Program { pid, path: path.into(), handle: pid as i64, width, height };
         let name = |path: &str| match path { "game" => Some("Game".to_string()), "launcher" => Some("Launcher".into()), _ => None };
         let mut w = Watch::default();
-        assert!(w.look(t, &[p(1, "editor", 2000, 1000), p(2, "game", 600, 400)], name).is_none());
+        assert!(w.look(t, &[p(1, "editor", 2000, 1000), p(2, "game", 600, 400)], None, name).is_none());
         let (launcher, game) = (p(3, "launcher", 1200, 700), p(4, "game", 2560, 1440));
-        assert_eq!(w.look(s(1), std::slice::from_ref(&launcher), name).unwrap().0.name, "Launcher");
+        assert_eq!(w.look(s(1), std::slice::from_ref(&launcher), None, name).unwrap().0.name, "Launcher");
         // The game takes the launcher's place, and its time starts anew.
-        let (g, steady) = w.look(s(7), &[launcher.clone(), game.clone()], name).unwrap();
+        let (g, steady) = w.look(s(7), &[launcher.clone(), game.clone()], None, name).unwrap();
         assert_eq!((g.name.as_str(), steady), ("Game", false));
-        assert!(w.look(s(12), &[launcher.clone(), game.clone()], name).unwrap().1);
+        assert!(w.look(s(12), &[launcher.clone(), game.clone()], None, name).unwrap().1);
         w.leave(4);
         assert!(w.is_left(4));
         // Started again, it's another program, which nobody has said anything about.
-        w.look(s(20), &[], name);
+        w.look(s(20), &[], None, name);
         assert!(!w.is_left(4));
-        assert!(!w.look(s(21), &[p(9, "game", 2560, 1440)], name).unwrap().1);
+        assert!(!w.look(s(21), &[p(9, "game", 2560, 1440)], None, name).unwrap().1);
+    }
+
+    #[test]
+    fn ended_by_hand() {
+        let t = Instant::now();
+        let game = [Program { pid: 4, path: "game".into(), handle: 4, width: 2560, height: 1440 }];
+        let mut w = Watch::default();
+        let left = |w: &mut Watch, front| {
+            w.look(t, &game, front, |_| Some("Game".into()));
+            w.is_left(4)
+        };
+        // Ended out of the game: coming back is enough.
+        w.end(4, Some(8));
+        assert!(left(&mut w, Some(8)) && left(&mut w, None) && !left(&mut w, Some(4)));
+        // Ended in the game, it stays ended for as long as they play on.
+        w.end(4, Some(4));
+        assert!(left(&mut w, Some(4)) && left(&mut w, None) && left(&mut w, Some(4)));
+        assert!(left(&mut w, Some(8)) && !left(&mut w, Some(4)) && !left(&mut w, Some(4)));
+        // One that couldn't be recorded isn't tried again each time they come back.
+        w.leave(4);
+        assert!(left(&mut w, Some(8)) && left(&mut w, Some(4)));
     }
 
     #[test]

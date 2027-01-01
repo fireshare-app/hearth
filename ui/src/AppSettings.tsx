@@ -1,13 +1,13 @@
 // The settings of the app itself, whichever server is open, or none.
 import { type CSSProperties, useEffect, useRef, useState } from 'react'
 import { type Chime, LOUDEST, QUIETEST } from '../voice/messages'
-import { LINUX, MAC, call } from './bridge'
+import { LINUX, MAC, call, host } from './bridge'
 import { RecordingDock, VoiceDock } from './CapturePages'
 import { useCapture } from './capture'
 import { Icon } from './icons'
 import { type Obs, useObsDownload } from './SharePicker'
 import { isOn, loudOf, SOUNDS } from './sounds'
-import { awayAfter, note, openPrefs, type PrefsTab, saveSettings, useStore } from './store'
+import { awayAfter, complain, note, openPrefs, type PrefsTab, saveSettings, useStore } from './store'
 import { busyWith, install, later, look, update, useLook, useUpdate } from './updates'
 import { Button, bytes, Check, cx, Field, IconButton, Loading, Select, useLoad } from './ui'
 import { askDevices, playSound, setOwnSound, soundChanged, soundOf, testMic, useVoice } from './voice'
@@ -149,6 +149,23 @@ function KeyPicker({ value, onPick }: { value?: string; onPick: (code: number, n
   return <Button onClick={() => setAsking(true)}>{asking ? 'Press a key or mouse button…' : value ? `Key: ${value}` : 'Choose a key'}</Button>
 }
 
+/** The browser opens these speakers as a call and can't be told not to, but Windows can. */
+function CallsNote() {
+  const [quiet, setQuiet] = useState(false)
+  useEffect(() => {
+    const look = () => void host.callsQuiet().then(setQuiet, () => {})
+    look()
+    window.addEventListener('focus', look)
+    return () => window.removeEventListener('focus', look)
+  }, [])
+  return quiet && (
+    <div className="calls-note" role="status">
+      <p className="hint">Windows uses these speakers for calls, and turns your other apps down whenever Hearth plays something on them. To stop that, pick other speakers, or choose "Do nothing" on the Communications tab of Windows' sound settings.</p>
+      <Button onClick={() => void host.callsQuiet(true).catch(complain)}>Open sound settings</Button>
+    </div>
+  )
+}
+
 function VoiceTab() {
   const settings = useStore((s) => s.settings)
   const v = useVoice()
@@ -172,6 +189,7 @@ function VoiceTab() {
         <Field label="Microphone">{(id) => <Select id={id} value={sound.mic ?? ''} options={list(v.mics)} onChange={(mic) => void put({ mic: mic || undefined })} />}</Field>
         <Field label="Speakers">{(id) => <Select id={id} value={sound.speaker ?? ''} options={list(v.speakers)} onChange={(speaker) => void put({ speaker: speaker || undefined })} />}</Field>
       </div>
+      {!!sound.speaker && sound.speaker === v.calls && <CallsNote />}
       <div className="row"><Button onClick={() => testMic(!testing)}>{testing ? 'Stop the test' : 'Test microphone'}</Button><meter className={cx(!v.open && 'held')} min={0} max={1} value={v.level ?? 0} aria-label="How loud you are" />{testing && open && <span className="sent">{v.open ? 'Sent' : 'Held back'}</span>}</div>
       <h3>When to send your voice</h3>
       {!MAC && (

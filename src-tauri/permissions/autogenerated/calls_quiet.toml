@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-calls-quiet"
+description = "Enables the calls_quiet command without any pre-configured scope."
+commands.allow = ["calls_quiet"]
+
+[[permission]]
+identifier = "deny-calls-quiet"
+description = "Denies the calls_quiet command without any pre-configured scope."
+commands.deny = ["calls_quiet"]

@@ -12,6 +12,7 @@ import { Mesh, Screen } from './direct'
 import { type Device, type Ended, type FromVoice, type Hold, LOUDEST, QUIETEST, type Signal, type Sound, type ToVoice } from './messages'
 import { type Chain, chain, Filter } from './noise'
 import { play, setOwn } from './sounds'
+import { speakersOf } from './speakers'
 
 const APP = ['http://tauri.localhost', 'tauri://localhost', ...(import.meta.env.DEV || import.meta.env.MODE === 'bridge' ? ['http://127.0.0.1:5173'] : [])]
 const parentOrigin = location.ancestorOrigins?.[0]
@@ -28,6 +29,7 @@ type Call = { room: Room | null; mesh: Mesh | null; mic: LocalAudioTrack | null 
 let call: Call | null = null
 let watching: { user: number; room?: Room; screen?: Screen; sound?: HTMLAudioElement } | null = null
 let sound: Sound = { echo: true, noise: true, gain: true, hold: 'auto' }
+let speakers = speakersOf([])
 let muted = false
 let deaf = false
 let volumes: Record<number, number> = {}
@@ -50,7 +52,7 @@ function newRoom(mixed: boolean) {
   return new Room({
     adaptiveStream: false, dynacast: false, disconnectOnPageLeave: true, webAudioMix: mixed,
     audioCaptureDefaults: capture(),
-    audioOutput: sound.speaker ? { deviceId: sound.speaker } : undefined,
+    audioOutput: speakers.ask(sound.speaker) ? { deviceId: speakers.ask(sound.speaker) } : undefined,
     // Silence isn't sent, and each packet carries the one before in case it gets lost.
     publishDefaults: { dtx: true, red: true, audioPreset: { maxBitrate: 48_000 } },
   })
@@ -147,9 +149,10 @@ async function join(m: Extract<ToVoice, { do: 'join' }>) {
     if (!current()) return void room.disconnect()
     hear(room)
   }
-  if (sound.speaker) {
-    await room?.switchActiveDevice('audiooutput', sound.speaker).catch(() => {})
-    await mesh?.setSpeaker(sound.speaker)
+  const on = speakers.ask(sound.speaker)
+  if (on) {
+    await room?.switchActiveDevice('audiooutput', on).catch(() => {})
+    await mesh?.setSpeaker(on)
   }
   if (!current()) return
   startEars()
@@ -335,7 +338,7 @@ function setWatchVolume() {
   if (watching?.sound) watching.sound.volume = deaf ? 0 : watchVolume
 }
 
-const watchSpeaker = async () => { await watching?.sound?.setSinkId?.(sound.speaker ?? '').catch(() => {}) }
+const watchSpeaker = async () => { await watching?.sound?.setSinkId?.(speakers.ask(sound.speaker)).catch(() => {}) }
 
 function unwatch() {
   const old = watching
@@ -374,7 +377,17 @@ async function devices() {
   const of = (kind: MediaDeviceKind): Device[] =>
     all.filter((d) => d.kind === kind && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications' && d.label)
       .map((d) => ({ id: d.deviceId, name: d.label.replace(/ \([0-9a-f]{4}:[0-9a-f]{4}\)$/, '') }))
-  say({ is: 'devices', mics: of('audioinput'), speakers: of('audiooutput') })
+  const before = speakers.ask(sound.speaker)
+  speakers = speakersOf(all)
+  say({ is: 'devices', mics: of('audioinput'), speakers: of('audiooutput'), calls: speakers.calls })
+  if (speakers.ask(sound.speaker) !== before) await useSpeakers()
+}
+
+async function useSpeakers() {
+  const on = speakers.ask(sound.speaker)
+  for (const room of [call?.room, watching?.room]) await room?.switchActiveDevice('audiooutput', on || 'default').catch(() => {})
+  await watchSpeaker()
+  await call?.mesh?.setSpeaker(on)
 }
 
 async function startTest(s?: Sound) {
@@ -422,11 +435,7 @@ async function setSound(s: Sound) {
   sound = s
   test?.through?.hold(s.hold)
   // Also in the window of a shared screen, whose frame is in no voice.
-  if (before.speaker !== s.speaker) {
-    for (const room of [call?.room, watching?.room]) await room?.switchActiveDevice('audiooutput', s.speaker || 'default').catch(() => {})
-    await watchSpeaker()
-    await call?.mesh?.setSpeaker(s.speaker ?? '')
-  }
+  if (before.speaker !== s.speaker) await useSpeakers()
   if (!call) return
   const mic = call.mic ?? undefined
   hold(mic, s.hold)
@@ -467,7 +476,7 @@ async function handle(m: ToVoice) {
     case 'signal': return signal(m.from, m.data)
     case 'watch_volume': watchVolume = Math.min(1, Math.max(0, m.value)); return setWatchVolume()
     case 'devices': return devices()
-    case 'play': return play(m.chime, m.volume, m.speaker)
+    case 'play': return play(m.chime, m.volume, speakers.ask(m.speaker))
     case 'own_sound': return say({ is: 'own_sound', chime: m.chime, wrong: await setOwn(m.chime, m.data) })
     case 'test': return m.on ? startTest(m.sound) : stopTest()
   }

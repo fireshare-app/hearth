@@ -92,8 +92,8 @@ jobs:
       # The app with Tauri's window is for Windows. All of the rest runs here too.
       - name: Test
         run: |
-          cargo test --locked -p fireshare-core -p fireshare-relay -p fireshare-share
-          cargo clippy --locked -p fireshare-core -p fireshare-relay -p fireshare-share --all-targets -- -D warnings
+          cargo test --locked -p fireshare-core -p fireshare-keys -p fireshare-relay -p fireshare-share
+          cargo clippy --locked -p fireshare-core -p fireshare-keys -p fireshare-relay -p fireshare-share --all-targets -- -D warnings
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Hearth for Linux

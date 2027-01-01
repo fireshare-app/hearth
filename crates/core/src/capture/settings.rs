@@ -76,6 +76,8 @@ pub struct Settings {
     /// 0 for no limit.
     pub limit: u32,
     pub note: bool,
+    /// Show on the Capture page what is recorded.
+    pub preview: bool,
     pub screen: Option<String>,
     /// What to do for one game, by its name, when that isn't `start`.
     pub rules: BTreeMap<String, Begin>,
@@ -179,7 +181,7 @@ impl Default for Settings {
             folder: None, start: Begin::All, height: 1440, fps: 60, mbps: 40, custom: false, rate: Rate::Vbr, most: 0, level: 20, codec: Codec::H264, hdr: false, processor: false, replay_on: true, replay: 30,
             exclusive: true, all_audio: false, game_sound: true, game_loud: 100, comm_sound: true, comm_loud: 90, comm_track: Track::Mix, comm_device: None,
             mic_sound: true, mic_loud: 85, mic_track: Track::Own, mic_device: None, mic_as_voice: true, clean: true, voice_sound: false, voice_loud: 70,
-            voice_track: Track::Mix, make_room: true, reserve: 20, limit: 150, note: true, screen: None, rules: BTreeMap::new(), added: vec![], keys: Keys::default(),
+            voice_track: Track::Mix, make_room: true, reserve: 20, limit: 150, note: true, preview: false, screen: None, rules: BTreeMap::new(), added: vec![], keys: Keys::default(),
             clip_same: false, clip_height: 1080, clip_fps: 60, clip_mbps: 12, clip_codec: Codec::H264, clip_replays: true,
             clip_custom: false, clip_constant: false, clip_level: 23, clip_processor: false, clip_speed: Speed::Medium, clip_sound: 192,
             upload_to: None, up_clips: true, up_sessions: false, game_folders: true, private: false, playing: WhilePlaying::Wait, delete_sent: false, folders: BTreeMap::new(),

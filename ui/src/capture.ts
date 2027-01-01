@@ -20,7 +20,7 @@ export type CapSettings = {
   game_sound: boolean; game_loud: number; comm_sound: boolean; comm_loud: number; comm_track: Track; comm_device: string | null
   mic_sound: boolean; mic_loud: number; mic_track: Track; mic_device: string | null; mic_as_voice: boolean; clean: boolean
   voice_sound: boolean; voice_loud: number; voice_track: Track
-  make_room: boolean; reserve: number; limit: number; note: boolean; screen: string | null
+  make_room: boolean; reserve: number; limit: number; note: boolean; preview: boolean; screen: string | null
   rules: Record<string, Begin>; added: { name: string; program: string }[]; keys: Keys
   clip_same: boolean; clip_height: number; clip_fps: number; clip_mbps: number; clip_codec: Codec; clip_replays: boolean
   clip_custom: boolean; clip_constant: boolean; clip_level: number; clip_processor: boolean; clip_speed: 'fast' | 'medium' | 'slow'; clip_sound: number
@@ -51,14 +51,13 @@ type All = {
   settings: CapSettings | null
   folder: string
   items: Recording[]
-  picture: string | null
   sending: Record<number, { sent: number; size: number }>
   making: Record<number, number>
   /** What the editor has open. */
   editing: number | null
   keyError: boolean
 }
-let all: All = { now: null, settings: null, folder: '', items: [], picture: null, sending: {}, making: {}, editing: null, keyError: false }
+let all: All = { now: null, settings: null, folder: '', items: [], sending: {}, making: {}, editing: null, keyError: false }
 const watchers = new Set<() => void>()
 export const captured = () => all
 function put(change: Partial<All>) {
@@ -114,12 +113,11 @@ export async function startCapture() {
     switch (is) {
       case 'state': {
         const now = about as CapState
-        put({ now, ...(!now.live && { picture: null }) })
+        put({ now })
         return
       }
       case 'settings': return put({ settings: about as CapSettings })
       case 'going': return all.now?.live ? put({ now: { ...all.now, live: { ...all.now.live, ...(about as { seconds: number; frames: number; missed: number }) } } }) : undefined
-      case 'picture': return put({ picture: about as string })
       case 'library': return void loadLibrary()
       case 'sending': { const s = about as { id: number; sent: number; size: number }; return put({ sending: { ...all.sending, [s.id]: s } }) }
       case 'making': { const m = about as { id: number; at: number }; return put({ making: { ...all.making, [m.id]: m.at } }) }

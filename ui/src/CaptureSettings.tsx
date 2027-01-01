@@ -1,7 +1,7 @@
 // Game capture's settings, a page for each.
 import { type KeyboardEvent, type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import type { Chime } from '../voice/messages'
-import { call, failure, host, media } from './bridge'
+import { call, failure, host, type KeyHelper, media } from './bridge'
 import { Info, useFacts, when } from './CapturePages'
 import { amount, type Begin, type CapPage, type CapSettings, clipMbps, type Codec, type FolderRule, type Keys, lately, openCapture, type Rate, saveCapture, sessionMbps, type Track, useCapture } from './capture'
 import { GameSelect } from './GamePicker'
@@ -168,6 +168,7 @@ export function GamesPage({ s, home }: { s: CapSettings; home: Server }) {
     <Page title="Games">
       <h2>When a game starts</h2>
       <div className="cap-choices">{start('all', 'Record the full session', 'From start to end, with instant replay as well')}{start('replay', 'Instant replay only', 'Nothing is saved until you press the key')}{start('none', 'Do nothing', 'You start it yourself')}</div>
+      {s.start !== 'none' && <Info>If you stop it yourself, it starts again when you leave the game and come back to it.</Info>}
       <div className="cap-title"><h2>Games found on this PC</h2><small>Names and covers from {home.name}</small><button type="button" className="small-button" onClick={() => void add()}>Add a game</button></div>
       {found && !found.length ? <Info>None yet. Games from Steam, Epic, GOG and Xbox are found by themselves, and you can add any other.</Info> : (
         <div className="cap-card">
@@ -378,6 +379,34 @@ export function SoundPage({ s }: { s: CapSettings }) {
 const DEFAULTS: Keys = { rec: 'Ctrl Alt F9', screen: 'Ctrl Alt F8', clip: 'Ctrl Alt F10', mark: 'Ctrl Alt F11', mic: '' }
 const DOES: Record<keyof Keys, string> = { rec: 'record the game', screen: 'record the full screen', clip: 'clip the last moments', mark: 'mark a moment', mic: 'mute the microphone' }
 const ALONE = /^(F\d+|Pause|ScrollLock|Insert|Home|End|PageUp|PageDown|Mouse [45])$/
+/** Over a program that runs as administrator, Windows tells other apps only of keys with Ctrl or Alt, and of no mouse button. */
+const unheard = (keys: string) => !!keys && (keys.includes('Mouse') || !/^(Ctrl|Alt) /.test(keys))
+
+/** The helper that hears every key, for who wants it. */
+function useKeyHelper() {
+  const [state, setState] = useState<KeyHelper>('none')
+  const [busy, setBusy] = useState<'on' | 'off' | null>(null)
+  useEffect(() => {
+    const look = () => void host.keyHelper().then(setState, () => {})
+    look()
+    const timer = setInterval(look, 1000)
+    return () => clearInterval(timer)
+  }, [])
+  const act = async (what: 'on' | 'off' | 'again') => {
+    if (what !== 'again') setBusy(what)
+    await host.keyHelper(what).then(setState, complain)
+    setBusy(null)
+  }
+  return { state, busy, act }
+}
+
+const HELPER: Record<Exclude<KeyHelper, 'none'>, string> = {
+  off: 'Windows hides most keys from Hearth in those games. A small helper that runs as administrator can hear them. Windows may ask for your permission.',
+  starting: 'The helper is starting.',
+  on: 'On. The helper hears your hotkeys, and push to talk unless its key is one you type with. It only tells Hearth that one was pressed, and ends when Hearth does.',
+  old: 'The helper is from another version of Hearth. Update it to use it again.',
+  failed: 'The helper didn\'t start. Hearth tries again every minute, and your hotkeys work as they do without it.',
+}
 
 export function KeysPage({ s }: { s: CapSettings }) {
   const [asking, setAsking] = useState<keyof Keys | null>(null)
@@ -388,6 +417,8 @@ export function KeysPage({ s }: { s: CapSettings }) {
     ['clip', `Clip the last ${lately(s.replay)}`, 'Needs instant replay'], ['mark', 'Mark this moment', 'Puts a flag in the session, to find it when you make a clip'],
     ['mic', 'Mute the microphone', 'In the recording only'],
   ]
+  const helper = useKeyHelper()
+  const weak = helper.state === 'on' || helper.state === 'starting' ? [] : list.filter(([id]) => unheard(s.keys[id]))
   // While one waits for its keys, the ones there are don't do what they do.
   useEffect(() => { void call('capture_keys_off', { on: asking !== null }).catch(() => {}); return () => { if (asking) void call('capture_keys_off', { on: false }).catch(() => {}) } }, [asking])
   const done = () => { setAsking(null); setError('') }
@@ -425,7 +456,16 @@ export function KeysPage({ s }: { s: CapSettings }) {
           )
         })}
       </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}><div style={{ flex: 1 }}><Info warm={!!error}>{error || (asking ? 'Press the new keys. Escape leaves it as it was, Backspace removes it.' : 'Pick keys nothing else uses. NVIDIA\'s app has Alt F9 and Alt F10. In a game that runs as administrator, a mouse button can\'t be heard.')}</Info></div><button type="button" className="small-button" onClick={() => { done(); save({ keys: DEFAULTS }) }}>Reset all</button></div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}><div style={{ flex: 1 }}><Info warm={!!error}>{error || (asking ? 'Press the new keys. Escape leaves it as it was, Backspace removes it.' : 'Pick keys nothing else uses. NVIDIA\'s app has Alt F9 and Alt F10.')}</Info></div><button type="button" className="small-button" onClick={() => { done(); save({ keys: DEFAULTS }) }}>Reset all</button></div>
+      {weak.length > 0 && !asking && <Info warm>{weak.map(([id, name]) => `"${name}" (${s.keys[id]})`).join(' and ')} won't work in a game that runs as administrator. If Steam does, so do its games. Choose keys with Ctrl or Alt{helper.state === 'none' ? '' : ', or use the helper below,'} to have {weak.length > 1 ? 'them' : 'it'} work in every game.</Info>}
+      {helper.state !== 'none' && <>
+        <h2>Games that run as administrator</h2>
+        <div className="cap-card"><Row title="Hear every key in them" hint={HELPER[helper.state]}>
+          {helper.state === 'old' && <button type="button" className="small-button" disabled={!!helper.busy} onClick={() => void helper.act('on')}>Update</button>}
+          {helper.state === 'failed' && <button type="button" className="small-button" disabled={!!helper.busy} onClick={() => void helper.act('again')}>Try again</button>}
+          <button type="button" className="small-button" disabled={!!helper.busy} onClick={() => void helper.act(helper.state === 'off' ? 'on' : 'off')}>{helper.busy === 'on' ? 'Turning on…' : helper.busy === 'off' ? 'Turning off…' : helper.state === 'off' ? 'Turn on' : 'Turn off'}</button>
+        </Row></div>
+      </>}
       <h2>When you press one</h2>
       <div className="cap-card"><Switch title="Show a note over the game" hint="For two seconds, in the corner, and not in the recording. Games in exclusive full screen only get the sound, which you set under Sound." on={s.note} onChange={(on) => save({ note: on })} /></div>
     </Page>

@@ -30,7 +30,7 @@ These couldn't be tried on the Mac this was written on, so start with them:
 4. **Share one app, with its sound.** Check that friends don't hear themselves.
 5. **Share a whole screen**, on each monitor. The "You're sharing" bar should be on your screen and not in the picture.
 6. **Which encoder it used.** Your own tile in the voice room says. On an NVIDIA card it should name NVIDIA, not the processor.
-7. **Push to talk** while a game has focus. It can't work in a game that runs as administrator.
+7. **Push to talk** while a game has focus. In a game that runs as administrator it needs the key helper, and a key nobody types with.
 8. **Away.** Set "Show me as away" to 5 minutes and leave the PC alone. A friend should see you go away, and come
    back when you touch it. Playing with a controller, or talking in voice, should keep you online, and so
    should a second PC that is in use.
@@ -99,6 +99,16 @@ server when `FIRESHARE_TEST_SERVER`, `FIRESHARE_TEST_LOGIN` and `FIRESHARE_TEST_
 `crates/core/src/obs-33.0.3.json` lists each file the app takes from OBS's release, with its size and SHA-256.
 `tools/obs_manifest.py` makes that list. Screen sharing has to be tested again after changing it, because the app
 uses OBS's functions directly. The same goes for recording. `ffmpeg-9.1.json` is such a list too, of the two files taken from FFmpeg's release.
+
+## The key helper
+
+`crates/keys` is a program of its own that runs as administrator for those who turn it on under **Hotkeys**. Turning it on
+copies it to `C:\Program Files\Hearth` and adds a task under `Hearth` in Windows' Task Scheduler, which starts it without asking
+each time. Updates of the app leave it as it is. Raise `VERSION` in `crates/keys/src/lib.rs` when what it and the app say to each
+other changes, or when it has to be replaced for another reason: people are then asked to update it, and Windows asks them again.
+
+Made-up key presses don't reach a program that runs as administrator, so it takes a real keyboard to try it: put such a
+program in front, like Task Manager, and press a hotkey without Ctrl or Alt.
 
 ## Releases
 

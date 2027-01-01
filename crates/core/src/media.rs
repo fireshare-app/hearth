@@ -53,6 +53,11 @@ impl Media {
         Media { status: 200, headers, body, keep: None }
     }
 
+    /// One of many that are each shown for a moment, and never again.
+    pub(crate) fn passing(body: Vec<u8>) -> Media {
+        Media { status: 200, headers: safe("image/jpeg"), body, keep: None }
+    }
+
     pub(crate) fn kind(&self) -> Option<&'static str> {
         self.headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).and_then(allowed)
     }

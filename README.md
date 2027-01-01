@@ -309,6 +309,7 @@ A direct connection spares the server's upload and uses the sharer's instead, bu
 - **Private messages are for two people.** They are encrypted on your PC and decrypted on the other person's, and the server never has the key. Its owner can still see who writes to whom and when, and about how large a file is, but not what is in it or what it's called. The history stays on your PC, encrypted, files included, so it can't be recovered if you lose it. Nobody checks the files for you: open only what you expect from people you trust.
 - **The owner can read room messages.** They are stored on the server without end-to-end encryption, so join servers run by people you trust. On Fireshare Cloud, our staff could read them too, but only in the cases in the [Privacy Policy](https://fireshare.net/privacy#staff-access).
 - **Servers are treated as untrusted.** A server can't start a share, open your microphone or see your sign-in for another server.
+- **Administrator rights only if you want them.** Hearth runs without. On Windows, you can turn on a small helper that hears your hotkeys in games that run as administrator. It looks only at the hotkeys you chose, refuses plain letters and numbers, and has no connection to the internet. You can turn it off in the same place, and uninstalling Hearth removes it.
 - **Checked downloads.** Every OBS and FFmpeg file is checked against a hash built into the app, and updates must be signed with the project's key.
 
 Please report vulnerabilities privately through [GitHub's vulnerability reporting](https://github.com/fireshare-app/hearth/security/advisories/new), not in public issues.
@@ -328,6 +329,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 | `crates/core` | Everything the app does without a window: servers, sign-in, media, uploads, rooms, game capture |
 | `crates/relay` | Sends a shared screen straight to the apps of those who watch |
 | `crates/share` | `hearth-share.exe`, a small program that shares a screen, or records, with OBS's engine |
+| `crates/keys` | `hearth-keys.exe`, the optional helper that hears hotkeys in games that run as administrator |
 | `src-tauri` | The window, the tray, hotkeys, and the short list of commands the interface may use |
 | `ui/src` | The interface, in React |
 | `ui/voice` | The voice frame: LiveKit's client and the direct connections, kept apart from the interface |
