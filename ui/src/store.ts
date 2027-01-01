@@ -5,12 +5,12 @@ import type { Chime } from '../voice/messages'
 import type { CapPage } from './capture'
 import { forgetKept } from './kept'
 import { mentions } from './mentions'
-import type { Attached, Game, InVoice, Me, Message, Person, Room, Route, Server } from './types'
+import type { Attached, Game, InVoice, Me, Message, Person, Room, Route, Server, Uploader } from './types'
 
 /** `message`: one to bring into view there. */
 export type Page =
-  | { at: 'text'; room: number; message?: number } | { at: 'voice'; room: number; chat?: true; message?: number } | { at: 'videos' } | { at: 'video'; id: string }
-  | { at: 'images' } | { at: 'image'; id: string } | { at: 'profile'; username: string; tab?: ProfileTab } | { at: 'upload' }
+  | { at: 'text'; room: number; message?: number } | { at: 'voice'; room: number; chat?: true; message?: number } | { at: 'videos' } | { at: 'video'; id: string; /** To change those. */ details?: boolean }
+  | { at: 'images' } | { at: 'image'; id: string; details?: boolean } | { at: 'profile'; username: string; tab?: ProfileTab } | { at: 'upload' }
   /** `by`: whose profile it was opened from. */
   | { at: 'games' } | { at: 'game'; id: number; by?: string }
   | { at: 'settings'; tab: SettingsTab } | { at: 'home' }
@@ -194,6 +194,9 @@ export const has = (me: Me | null, feature: NonNullable<Me['features']>[number])
 const PART_OF: Record<string, string> = { write_in_rooms: 'use_rooms', use_voice: 'use_rooms', manage_hearth: 'manage_rooms', permanent_invites: 'invite_people' }
 /** Moderating rooms isn't asked here: `me.moderator` is that, on every server. */
 export const can = (me: Me | null, permission: string) => !!me && (me.admin || me.permissions.includes((!has(me, 'room_permissions') && PART_OF[permission]) || permission))
+/** Whether someone may do that to what `who` uploaded: to anyone's, or to their own. */
+export const mineOr = (me: Me | null, who: Uploader, any: string, own: string) =>
+  !!me && (me.admin || me.permissions.includes(any) || (me.permissions.includes(own) && who?.username === me.username))
 /** Why someone can't write in rooms now, or null when they can. */
 export const cantWrite = (me: Me | null) => (me?.restriction ? (me.restriction.kind === 'ban' ? 'You\'re banned from chat here.' : 'You\'re timed out, and can read but not write.')
   : me && !can(me, 'write_in_rooms') ? 'You can read here, but not write.' : null)

@@ -151,7 +151,7 @@ export const colorOf = (id: number | string | null | undefined) => HUES[hueOf(id
 export const nameColorOf = (id: number | string | null | undefined) => BRIGHT[hueOf(id)]
 
 /** What someone's picture moves in when the mouse is on it: their message, or their card. */
-const CARDS = 'article, .coming, .comment, .person, .voice-person, .myself, .tile, .clip, .uploader'
+const CARDS = 'article, .coming, .comment, .person, .voice-person, .myself, .tile, .shot-card, .uploader'
 
 /** A picture that moves stands still until the mouse is on the card it's in. With `play` it
  *  always moves. */
@@ -212,6 +212,11 @@ export const day = (iso: string | null | undefined) => {
   if (!iso) return ''
   const d = new Date(iso)
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' })
+}
+/** The same with less: the day, or the month of another year. */
+export const shortDay = (iso: string) => {
+  const d = new Date(iso)
+  return d.toLocaleDateString(undefined, d.getFullYear() === new Date().getFullYear() ? { month: 'short', day: 'numeric' } : { month: 'short', year: 'numeric' })
 }
 export const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
 

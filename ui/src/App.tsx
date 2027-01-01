@@ -45,9 +45,9 @@ function Screen({ server, page }: { server: string; page: Page }) {
     case 'text': return <TextRoom key={`${server}/${page.room}`} server={server} room={page.room} />
     case 'voice': return <VoiceRoom key={`${server}/${page.room}`} server={server} room={page.room} />
     case 'videos': return <Videos key={server} server={server} />
-    case 'video': return <VideoDetails key={page.id} server={server} id={page.id} />
+    case 'video': return <VideoDetails key={page.id} server={server} id={page.id} details={page.details} />
     case 'images': return <Images key={server} server={server} />
-    case 'image': return <ImageDetails key={page.id} server={server} id={page.id} />
+    case 'image': return <ImageDetails key={page.id} server={server} id={page.id} details={page.details} />
     case 'profile': return <ProfilePage key={`${server}/${page.username}`} server={server} username={page.username} first={page.tab} />
     case 'games': return <Games key={server} server={server} />
     case 'game': return <GamePage key={`${server}/${page.id}`} server={server} id={page.id} />

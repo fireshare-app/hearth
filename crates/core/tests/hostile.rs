@@ -54,6 +54,15 @@ async fn a_redirect_never_takes_the_token_along() {
     assert!(!seen.contains("authorization") && !seen.contains("fsd_") && !seen.contains("cookie") && !seen.contains("referer"), "{seen}");
 }
 
+#[tokio::test]
+async fn why_something_was_refused_is_passed_on() {
+    for (body, says) in [(r#"{"error": "No."}"#, "No."), (r#"{"message": "The video ends at 0:42.", "code": "invalid"}"#, "The video ends at 0:42."), ("{}", "The server had a problem (error 400).")] {
+        let (at, _) = server(move |_| answer("400 Bad Request", "content-type: application/json\r\n", body)).await;
+        let e = Api::new(at).unwrap().ask("fsd_token", "POST", "/api/video/a/moments", &[], None).await.unwrap_err();
+        assert_eq!((e.code, e.text.as_str()), ("invalid", says));
+    }
+}
+
 /// A server that keeps its files in a bucket, which answers with `status` and `head`.
 async fn with_bucket(status: &'static str, head: &'static str) -> Api {
     let (bucket, _) = server(move |_| answer(status, head, "part")).await;

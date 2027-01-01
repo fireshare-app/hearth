@@ -1,64 +1,17 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { Chips, FileFacts, GameLine, ImageFacts, Palette, useAround } from './About'
 import { failure, host, media, thumb } from './bridge'
-import { copyLink, download, downloadHint, useCardMenu } from './Downloads'
+import { copyLink, download, downloadHint } from './Downloads'
 import { GamePicker, sameGame, useGames } from './GamePicker'
 import { Icon } from './icons'
+import { ImageGrid, VideoGrid } from './MediaGrid'
+import { Caption, Dots, MomentList, type Moments, useMoments } from './Moments'
 import { Picture, picturesOf } from './Picture'
-import { addGame, ask, attach, back, can, cantWrite, complain, go, note, set, useLive, useStore } from './store'
-import type { Game, Image, Tag, Uploader, Video } from './types'
-import { Avatar, Button, Confirm, ContextMenu, cx, day, duration, Empty, Field, IconButton, Loading, pathOf, Select, Tabs, TextField, useLoad, useStretch } from './ui'
+import { type Clock, newClock, Screen } from './Screen'
+import { addGame, ask, attach, back, can, cantWrite, complain, go, mineOr, note, set, useLive, useStore } from './store'
+import type { Game, Image, Me, Tag, Uploader, Video } from './types'
+import { Avatar, Button, Confirm, ContextMenu, cx, day, Empty, Field, IconButton, Loading, Select, Tabs, TextField, useLoad } from './ui'
 import { Words } from './TextRoom'
-
-const GameIcon = ({ server, game, size = 34 }: { server: string; game?: Game | null; size?: number }) =>
-  game?.icon_url ? <img className="game-icon" src={media(server, pathOf(game.icon_url))} alt="" width={size} height={size} loading="lazy" /> : null
-
-const By = ({ server, who }: { server: string; who: Uploader }) => who && <span className="by"><Avatar server={server} who={who} size={20} />{who.name}</span>
-
-export function VideoGrid({ server, videos, games }: { server: string; videos: Video[]; games?: Game[] | null }) {
-  const { count, end } = useStretch(videos.length, [videos])
-  const { on, menu } = useCardMenu(server)
-  return (
-    <>
-      <div className="grid">
-        {videos.slice(0, count).map((v) => (
-          <button key={v.video_id} type="button" className="clip" onClick={() => go({ at: 'video', id: v.video_id })} {...on(v)}>
-            <span className="picture">
-              <img src={thumb(server, { type: 'video', id: v.video_id })} alt="" loading="lazy" />
-              <i>{v.view_count}<Icon name="eye" size={14} /></i><b>{duration(v.info.duration)}</b>
-              {(v.info.private || v.info.has_password) && <u title={v.info.private ? 'Private' : 'Needs a password'}><Icon name="lock" size={14} /></u>}
-            </span>
-            <span className="about">
-              <GameIcon server={server} game={games?.find((g) => g.id === v.game_id)} />
-              <span><b>{v.info.title}</b>{v.game_name && <small>{v.game_name}</small>}<small>{day(v.recorded_at ?? v.created_at)}</small></span>
-              <By server={server} who={v.uploader} />
-            </span>
-          </button>
-        ))}
-      </div>
-      {end}
-      {menu}
-    </>
-  )
-}
-
-export function ImageGrid({ server, images }: { server: string; images: Image[] }) {
-  const { count, end } = useStretch(images.length, [images])
-  const { on, menu } = useCardMenu(server)
-  return (
-    <>
-      <div className="masonry">
-        {images.slice(0, count).map((i) => (
-          <button key={i.image_id} type="button" aria-label={i.info.title} onClick={() => go({ at: 'image', id: i.image_id })} {...on(i)} style={{ aspectRatio: `${i.info.width || 16} / ${i.info.height || 9}` }}>
-            <img src={thumb(server, { type: 'image', id: i.image_id })} alt={i.info.title} loading="lazy" />
-            <span>{i.info.title}</span>
-          </button>
-        ))}
-      </div>
-      {end}
-      {menu}
-    </>
-  )
-}
 
 export type Sort = 'new' | 'old' | 'title' | 'views'
 export const SORTS: { value: Sort; name: string }[] = [{ value: 'new', name: 'Newest' }, { value: 'old', name: 'Oldest' }, { value: 'title', name: 'Title' }, { value: 'views', name: 'Most viewed' }]
@@ -230,8 +183,8 @@ function Actions({ server, kind, id, file }: { server: string; kind: 'video' | '
  *  holds the video or image, and `ready` whether there is one to show. */
 function Room({ area, ready }: { area: { current: HTMLElement | null }; ready: boolean }) {
   const theater = useStore((s) => s.theater)
-  // The video itself, so that its own controls are there and its own button leads back.
-  const fill = () => void area.current?.querySelector('video, img')?.requestFullscreen().catch(() => {})
+  // With its controls around it, whose own button leads back.
+  const fill = () => void area.current?.querySelector('.watch-screen, img')?.requestFullscreen().catch(() => {})
   return (
     <>
       <IconButton icon="theater" label={theater ? 'Leave theater mode' : 'Theater mode'} aria-pressed={theater} className="bordered" onClick={() => set({ theater: !theater })} />
@@ -240,7 +193,7 @@ function Room({ area, ready }: { area: { current: HTMLElement | null }; ready: b
   )
 }
 
-type Remark = { id: number; at: string; deleted?: boolean; text?: string; name?: string; username?: string | null; avatar_url?: string | null; can_delete?: boolean; replies?: Remark[] }
+type Remark = { id: number; at: string; /** The second of the video it starts with. */ moment?: number | null; deleted?: boolean; text?: string; name?: string; username?: string | null; avatar_url?: string | null; can_delete?: boolean; replies?: Remark[] }
 type Remarks = { state: string; comments: Remark[]; total?: number; more?: boolean }
 /** A server that has none, or is too old to, says so as one where they're turned off. */
 const remarks = (server: string, id: string) => ask<Remarks>(server, `/api/video/${id}/comments`)
@@ -326,21 +279,42 @@ function Comments({ server, id, data, error, reload, older }: { older: () => Pro
   )
 }
 
-/** Beside a video: what is said of it, and its details. Without comments, the details alone. */
-function VideoSide({ server, id, children }: { server: string; id: string; children: ReactNode }) {
-  const { data, error, reload, older } = useRemarks(server, id)
-  const [tab, setTab] = useState<'comments' | 'details'>('comments')
+type SideTab = 'about' | 'comments' | 'edit'
+
+/** Whether someone can change anything of it, and so gets the tab for that. */
+const mayChange = (me: Me | null, mayEdit: boolean, mayDelete: boolean) =>
+  mayEdit || mayDelete || can(me, 'manage_tags') || can(me, 'manage_games')
+
+/** Beside a video or image: what it is, what is said of it, and changing it. Those that are there
+ *  all stay, so that nothing typed in one is lost by a look at another. */
+function Side({ first, about, comments, count, edit }: { first: SideTab; about: ReactNode; comments?: ReactNode; count?: number; edit?: ReactNode }) {
   const theater = useStore((s) => s.theater)
-  if (data && data.state !== 'on') return <aside className="details" hidden={theater}><h2>Details</h2>{children}</aside>
-  const count = data?.total ?? data?.comments.length
-  // Both stay, so that nothing typed in one is lost by a look at the other.
+  const [picked, setTab] = useState(first)
+  const options = [{ value: 'about' as const, name: 'Details' }, ...(comments ? [{ value: 'comments' as const, name: count ? `Comments (${count})` : 'Comments' }] : []), ...(edit ? [{ value: 'edit' as const, name: 'Edit' }] : [])]
+  const tab = options.some((o) => o.value === picked) ? picked : 'about'
   return (
     <aside className="details" hidden={theater}>
-      <Tabs value={tab} onChange={setTab} options={[{ value: 'comments', name: count ? `Comments (${count})` : 'Comments' }, { value: 'details', name: 'Details' }]} />
-      <div className="side-tab" hidden={tab !== 'comments'}><Comments server={server} id={id} data={data} error={error} reload={reload} older={older} /></div>
-      <div className="side-tab" hidden={tab !== 'details'}>{children}</div>
+      {options.length > 1 ? <Tabs value={tab} onChange={setTab} options={options} /> : <h2>Details</h2>}
+      <div className="side-tab" hidden={tab !== 'about'}><div className="scroll about-it">{about}</div></div>
+      {comments && <div className="side-tab" hidden={tab !== 'comments'}>{comments}</div>}
+      {edit && <div className="side-tab" hidden={tab !== 'edit'}>{edit}</div>}
     </aside>
   )
+}
+
+/** Its comments come and go with the server's choice to have any. */
+function VideoSide({ server, id, moments, ...rest }: { server: string; id: string; moments: Moments | null; first: SideTab; about: ReactNode; edit?: ReactNode }) {
+  const { data, error, reload, older } = useRemarks(server, id)
+  // One that starts with a time is a moment of the video too.
+  const timed = data?.comments.filter((c) => c.moment != null).map((c) => `${c.id}:${c.text}`).join('\n')
+  const before = useRef(timed)
+  useEffect(() => {
+    if (before.current !== undefined && timed !== before.current) moments?.reload()
+    before.current = timed
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timed])
+  const on = !data || data.state === 'on'
+  return <Side {...rest} count={data?.total ?? data?.comments.length} comments={on && <Comments server={server} id={id} data={data} error={error} reload={reload} older={older} />} />
 }
 
 /** The original first. One this PC can't play (HEVC, say) falls back to the copies there are. */
@@ -349,21 +323,44 @@ export const waysOf = ({ video_id: id, extension, info }: Video) => [
   ...(['1080p', '720p', '480p'] as const).filter((q) => info[`has_${q}`]).map((q) => `/_content/derived/${id}/${id}-${q}.mp4`),
 ]
 
-export function Player({ server, video }: { server: string; video: Video }) {
-  const id = video.video_id
-  const { info } = video
+/** Counts a view once enough of it was seen. */
+function useCounted(server: string, { video_id: id, info }: Video) {
+  const counted = useRef(false)
+  return (at: number) => {
+    if (counted.current || at < Math.min(5, info.duration / 2)) return
+    counted.current = true
+    ask(server, '/api/video/view', { method: 'POST', body: { video_id: id } }).catch(() => {})
+  }
+}
+
+const Unplayable = () => <div className="player"><Empty icon="video" title="This video can't be played in the app">Open its link in a browser instead.</Empty></div>
+
+/** On its own page, with its moments on the bar. */
+function PagePlayer({ server, video, clock, moments }: { server: string; video: Video; clock: Clock; moments: Moments | null }) {
   const ways = waysOf(video)
   const [way, setWay] = useState(0)
-  const counted = useRef(false)
-  if (way >= ways.length) return <div className="player"><Empty icon="video" title="This video can't be played in the app">Open its link in a browser instead.</Empty></div>
+  const seen = useCounted(server, video)
+  useEffect(() => clock.watch(() => { if (clock.at > 0) seen(clock.at) }), [clock])
+  if (way >= ways.length) return <Unplayable />
+  const all = moments?.all ?? []
+  return (
+    <Screen key={way} className="player" src={media(server, ways[way])} poster={thumb(server, { type: 'video', id: video.video_id })} seconds={video.info.duration} clock={clock} speeds onBad={() => setWay(way + 1)}
+      onBar={(pct, length) => <Dots all={all} clock={clock} pct={pct} length={length} />}>
+      <Caption all={all} clock={clock} />
+    </Screen>
+  )
+}
+
+export function Player({ server, video }: { server: string; video: Video }) {
+  const id = video.video_id
+  const ways = waysOf(video)
+  const [way, setWay] = useState(0)
+  const seen = useCounted(server, video)
+  if (way >= ways.length) return <Unplayable />
   return (
     <div className="player">
       <video key={way} controls autoPlay controlsList="nodownload noremoteplayback" disablePictureInPicture src={media(server, ways[way])} poster={thumb(server, { type: 'video', id })} onError={() => setWay(way + 1)}
-        onTimeUpdate={(e) => {
-          if (counted.current || e.currentTarget.currentTime < Math.min(5, info.duration / 2)) return
-          counted.current = true
-          ask(server, '/api/video/view', { method: 'POST', body: { video_id: id } }).catch(() => {})
-        }} />
+        onTimeUpdate={(e) => seen(e.currentTarget.currentTime)} />
     </div>
   )
 }
@@ -384,10 +381,17 @@ export function Locked({ server, id, onOpen }: { server: string; id: string; onO
   )
 }
 
-const mineOr = (me: { username: string; admin: boolean; permissions: string[] } | null, who: Uploader, any: string, own: string) =>
-  !!me && (me.admin || me.permissions.includes(any) || (me.permissions.includes(own) && who?.username === me.username))
+function AddedBy({ server, who, about, children }: { server: string; who: Uploader; about: string; children?: ReactNode }) {
+  return (
+    <div className="uploader">
+      {who && <button type="button" onClick={() => go({ at: 'profile', username: who.username })}><Avatar server={server} who={who} size={38} /></button>}
+      <div><b>{who?.name ?? 'Added from the server'}</b><small>{about}</small></div>{children}
+    </div>
+  )
+}
 
-export function VideoDetails({ server, id }: { server: string; id: string }) {
+/** `details`: opened to change those. */
+export function VideoDetails({ server, id, details }: { server: string; id: string; details?: boolean }) {
   const { me } = useLive(server)
   const origin = useStore((s) => s.servers.find((x) => x.id === server)?.origin)
   const { data: v, error, reload } = useLoad(async () => {
@@ -397,30 +401,40 @@ export function VideoDetails({ server, id }: { server: string; id: string }) {
   }, [server, id])
   const [turn, setTurn] = useState(0)
   const area = useRef<HTMLDivElement>(null)
+  const [clock] = useState(newClock)
+  const locked = !!v?.info.has_password && !v.info.session_unlocked
+  const moments = useMoments(server, id, !!v && !locked)
+  const around = useAround(server, 'video', id, [turn, locked])
   if (!v) return <main className="page"><header className="page-head"><IconButton icon="back" label="Back" onClick={back} /></header><Loading error={error} retry={reload} /></main>
-  const locked = v.info.has_password && !v.info.session_unlocked
+  const mayDelete = mineOr(me, v.uploader, 'delete_any', 'delete_own')
   return (
     <>
       <main className="page">
         <header className="page-head"><IconButton icon="back" label="Back" onClick={back} /><h1>{v.info.title}</h1><p /><Actions server={server} kind="video" id={id} file={locked ? null : v} /><Room area={area} ready={!locked} /></header>
         <div ref={area} className="scroll video-page">
-          {locked ? <Locked server={server} id={id} onOpen={reload} /> : <Player server={server} video={v} />}
+          {locked ? <Locked server={server} id={id} onOpen={reload} /> : <PagePlayer server={server} video={v} clock={clock} moments={moments} />}
           <div className="pad">
-            <div className="uploader">
-              {v.uploader && <button type="button" onClick={() => go({ at: 'profile', username: v.uploader!.username })}><Avatar server={server} who={v.uploader} size={38} /></button>}
-              <div><b>{v.uploader?.name ?? 'Added from the server'}</b><small>{day(v.recorded_at ?? v.created_at)}, {v.view_count} {v.view_count === 1 ? 'view' : 'views'}</small></div>
+            <AddedBy server={server} who={v.uploader} about={`${day(v.recorded_at ?? v.created_at)}, ${v.view_count} ${v.view_count === 1 ? 'view' : 'views'}`}>
               {v.can_edit && <Button icon="external" onClick={() => host.openLink(`${origin}/w/${id}`)}>Open on the website</Button>}
-            </div>
+            </AddedBy>
           </div>
         </div>
       </main>
-      <VideoSide server={server} id={id}><Details key={`${id}/${turn}`} server={server} mayEdit={!!v.can_edit} mayDelete={mineOr(me, v.uploader, 'delete_any', 'delete_own')} onSaved={() => { reload(); setTimeout(() => setTurn((t) => t + 1), 600) }}
-        item={{ kind: 'video', id, title: v.info.title ?? '', description: v.info.description ?? '', hidden: v.info.private, tags: v.tags, game: v.game, uploader: v.uploader }} /></VideoSide>
+      <VideoSide server={server} id={id} moments={moments} first={details ? 'edit' : 'about'}
+        about={<>
+          {v.info.description && <p className="selectable">{v.info.description}</p>}
+          {moments && !locked && <MomentList moments={moments} clock={clock} />}
+          <GameLine server={server} around={around} game={v.game} />
+          <Chips server={server} tags={v.tags} around={around} />
+          <FileFacts video={v} around={around} />
+        </>}
+        edit={mayChange(me, !!v.can_edit, mayDelete) && <Details key={`${id}/${turn}`} server={server} mayEdit={!!v.can_edit} mayDelete={mayDelete} onSaved={() => { reload(); setTimeout(() => setTurn((t) => t + 1), 600) }}
+          item={{ kind: 'video', id, title: v.info.title ?? '', description: v.info.description ?? '', hidden: v.info.private, tags: v.tags, game: v.game, uploader: v.uploader }} />} />
     </>
   )
 }
 
-export function ImageDetails({ server, id }: { server: string; id: string }) {
+export function ImageDetails({ server, id, details }: { server: string; id: string; details?: boolean }) {
   const { me } = useLive(server)
   const { data: i, error, reload } = useLoad(async () => {
     // The list has the game and the tags with each; the picture's own answer may not.
@@ -430,16 +444,27 @@ export function ImageDetails({ server, id }: { server: string; id: string }) {
   }, [server, id])
   const [turn, setTurn] = useState(0)
   const area = useRef<HTMLDivElement>(null)
-  const theater = useStore((s) => s.theater)
+  const around = useAround(server, 'image', id, [turn])
   if (!i) return <main className="page"><header className="page-head"><IconButton icon="back" label="Back" onClick={back} /></header><Loading error={error} retry={reload} /></main>
+  const mayEdit = mineOr(me, i.uploader, 'edit_any', 'edit_own')
+  const mayDelete = mineOr(me, i.uploader, 'delete_any', 'delete_own')
   return (
     <>
       <main className="page">
         <header className="page-head"><IconButton icon="back" label="Back" onClick={back} /><h1>{i.info.title}</h1><p /><Actions server={server} kind="image" id={id} file={i} /><Room area={area} ready /></header>
         <div ref={area} className={cx('scroll', 'picture-page')} onDoubleClick={() => void document.exitFullscreen().catch(() => {})}><Picture ways={picturesOf(i).map((w) => media(server, w))} alt={i.info.title} /></div>
       </main>
-      <aside className="details" hidden={theater}><h2>Details</h2><Details key={`${id}/${turn}`} server={server} mayEdit={mineOr(me, i.uploader, 'edit_any', 'edit_own')} mayDelete={mineOr(me, i.uploader, 'delete_any', 'delete_own')} onSaved={() => { reload(); setTimeout(() => setTurn((t) => t + 1), 600) }}
-        item={{ kind: 'image', id, title: i.info.title ?? '', description: i.info.description ?? '', hidden: i.info.private, tags: i.tags, game: i.game, uploader: i.uploader }} /></aside>
+      <Side first={details ? 'edit' : 'about'}
+        about={<>
+          <AddedBy server={server} who={i.uploader} about={day(i.created_at)} />
+          {i.info.description && <p className="selectable">{i.info.description}</p>}
+          <ImageFacts image={i} />
+          <Palette colors={around.colors} />
+          <GameLine server={server} around={around} game={i.game} />
+          <Chips server={server} tags={i.tags} around={around} />
+        </>}
+        edit={mayChange(me, mayEdit, mayDelete) && <Details key={`${id}/${turn}`} server={server} mayEdit={mayEdit} mayDelete={mayDelete} onSaved={() => { reload(); setTimeout(() => setTurn((t) => t + 1), 600) }}
+          item={{ kind: 'image', id, title: i.info.title ?? '', description: i.info.description ?? '', hidden: i.info.private, tags: i.tags, game: i.game, uploader: i.uploader }} />} />
     </>
   )
 }

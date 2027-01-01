@@ -6,7 +6,7 @@ export type Me = {
   /** How they chose to be shown. An older server doesn't say. */
   status?: Status
   /** What the server can do that older ones can't. */
-  features?: ('chat_only' | 'known_files' | 'reactions' | 'pins' | 'mentions' | 'private_uploads' | 'animated_pictures' | 'capture' | 'room_permissions' | 'rooms' | 'voice' | 'private')[]
+  features?: ('chat_only' | 'known_files' | 'reactions' | 'pins' | 'mentions' | 'private_uploads' | 'animated_pictures' | 'capture' | 'room_permissions' | 'moments' | 'media_context' | 'rooms' | 'voice' | 'private')[]
   /** Whether it has a key for SteamGridDB. An older server doesn't say. */
   steamgriddb?: boolean
   permissions: string[]; may_invite_with: string[]; must_change_password: boolean
@@ -36,12 +36,12 @@ export type Video = {
   game_id?: number | null; game_name?: string | null; tags: Tag[]; uploader: Uploader; view_count: number; can_edit?: boolean; can_delete?: boolean
   info: {
     title: string; description: string | null; duration: number; private: boolean; width: number; height: number
-    has_480p: boolean; has_720p: boolean; has_1080p: boolean; has_crop: boolean; has_sdr: boolean; has_password?: boolean; session_unlocked?: boolean
+    has_480p: boolean; has_720p: boolean; has_1080p: boolean; has_crop: boolean; has_sdr: boolean; framerate?: number | null; has_password?: boolean; session_unlocked?: boolean
   }
 }
 export type Image = {
   image_id: string; extension: string; created_at: string; updated_at: string; tags: Tag[]; game: Game | null; uploader: Uploader; view_count: number
-  info: { title: string; description: string | null; private: boolean; width: number; height: number; has_thumbnail: boolean; has_webp: boolean }
+  info: { title: string; description: string | null; private: boolean; width: number; height: number; has_thumbnail: boolean; has_webp: boolean; file_size?: number | null }
 }
 export type Profile = {
   username: string; name: string; display_name: string | null; bio: string | null; avatar_url: string | null; banner_url: string | null
