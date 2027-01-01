@@ -12,6 +12,10 @@ import { clock, Confirm, ContextMenu, cx, Field, IconButton, Loading, Modal, Sel
 import { gameOf, Watch } from './Watch'
 import { askDevices, leave, mute, showVoice, soundOf, useVoice } from './voice'
 
+export type Screen = { id: string; name: string; width: number; height: number; primary: boolean }
+/** The PC's screens, once what lists them is there. */
+export const useScreens = (ready: boolean) => useLoad(() => (ready ? call<{ screens: Screen[] }>('share_sources').then((x) => { void call('share_close'); return x.screens }) : Promise.resolve([])), [ready]).data
+
 export const useHome = () => useStore((s) => s.servers.find((x) => x.id === s.settings.home_server))
 
 export const Info = ({ children, warm, icon = 'info' }: { children: ReactNode; warm?: boolean; icon?: string }) => <p className={cx('cap-info', warm && 'warm')} role={warm ? 'status' : undefined}><Icon name={icon} size={17} /><span>{children}</span></p>
@@ -341,7 +345,7 @@ function CapturePage({ s }: { s: CapSettings }) {
   const file = !!live?.file
   const seen = useInSight(s.preview && !!live)
   const preview = usePreview(s.preview && !live && now.ready, game)
-  const { data: screens } = useLoad(() => (now.ready ? call<{ screens: { id: string; name: string; width: number; height: number; primary: boolean }[] }>('share_sources').then((x) => { void call('share_close'); return x.screens }) : Promise.resolve([])), [now.ready])
+  const screens = useScreens(now.ready)
   const auto = s.start !== 'none'
   const waiting = !live && !game
   const rule = game ? s.rules[game] ?? s.start : s.start
