@@ -87,7 +87,9 @@ export type Settings = {
   /** The previews someone hid here, the newest last. */
   hidden_previews?: string[]
   volumes?: Record<string, Record<number, number>>
-  close_quits?: boolean; start_with_windows?: boolean; auto_update?: boolean
+  close_quits?: boolean; start_with_windows?: boolean
+  /** Whether new versions are downloaded and installed without asking. On until turned off. */
+  auto_update?: boolean
   share?: { height: number | null; fps: number }
   /** After how many minutes without a touch someone is shown as away. 0: never. */
   away_after?: number

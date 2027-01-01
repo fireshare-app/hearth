@@ -92,7 +92,7 @@ function UpdatesTab() {
             : now.is === 'ready' ? <Button look="main" onClick={() => void install()}>Restart and update</Button>
               : <Button busy={now.is === 'looking' || now.is === 'fetching'} onClick={() => void look()}>Check for updates</Button>)}
         </div>
-        <Check title="Update automatically" hint="Downloads new versions by itself, and installs them the next time you open the app" disabled={!now.able} on={!!settings.auto_update}
+        <Check title="Update automatically" hint="Downloads new versions by itself, and installs them the next time you open the app" disabled={!now.able} on={now.able && settings.auto_update !== false}
           onChange={(on) => { void saveSettings({ auto_update: on }); if (on && now.is === 'found') void call('update_fetch').catch(() => {}) }} />
       </div>
       {now.new && now.notes && <><h3>New in {now.new}</h3><p className="release-notes selectable">{now.notes}</p></>}
@@ -104,7 +104,7 @@ function UpdatesTab() {
 /** Says that there is a newer version, once each time the app is opened. */
 export function UpdateNote() {
   const { update: now, later: put } = useUpdate()
-  const auto = useStore((s) => !!s.settings.auto_update)
+  const auto = useStore((s) => s.settings.auto_update !== false)
   const there = useStore((s) => s.prefs === 'updates')
   if (!now?.new || there || put === now.new || !(now.is === 'ready' || now.is === 'fetching' || (now.is === 'found' && !auto)) || (auto && now.is === 'fetching')) return null
   return (

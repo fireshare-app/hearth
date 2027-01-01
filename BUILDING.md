@@ -114,6 +114,8 @@ program in front, like Task Manager, and press a hotkey without Ctrl or Alt.
 
 The app looks for a newer version when it opens, and every six hours after. It reads `latest.json` from this
 repository's newest release (`crates/core/src/update.rs`), and only installs what was signed with the owner's key.
+Unless someone turned off **Update automatically**, it downloads that version by itself and installs it the next time it
+opens, so a release reaches most people without them being asked.
 Fireshare's website links to `releases/latest/download/Hearth-Windows-x64.exe` and `Hearth-Linux-x64.tar.gz`, which GitHub
 sends on to the newest release. Those names, and `Hearth-macOS.dmg`, have to stay as they are. All of it needs **this
 repository to be public**.

@@ -365,15 +365,15 @@ impl App {
         self.updates.install(false)
     }
 
-    /// Looks for a newer version as the app opens and now and then after. It is only
-    /// downloaded when someone has left that to the app.
+    /// Looks for a newer version as the app opens and now and then after. It is downloaded
+    /// too, unless someone has turned that off.
     async fn keep_looking(&self) {
         if self.updates.state()["able"] != true {
             return;
         }
         loop {
             let found = self.updates.look().await.is_ok() && self.updates.state()["is"] == "found";
-            if found && self.setting("auto_update") == true {
+            if found && self.updates_itself() {
                 let _ = self.updates.fetch().await;
             }
             tokio::time::sleep(update::EVERY).await;
@@ -794,6 +794,11 @@ impl App {
         self.settings.lock().unwrap()[key].clone()
     }
 
+    /// Whether new versions are downloaded and installed without asking. On until turned off.
+    pub fn updates_itself(&self) -> bool {
+        self.setting("auto_update") != false
+    }
+
     /// `where_` is "/<server>/<path on it>?<query>".
     pub async fn media(self: &Arc<Self>, where_: &str, range: Option<&str>) -> Result<media::Media> {
         let (id, path) = where_.trim_start_matches('/').split_once('/').ok_or_else(|| Error::new("path", "Which server?"))?;
@@ -1043,6 +1048,19 @@ mod tests {
         std::fs::write(data.join("private").join(format!("{server}.left")), "").unwrap();
         start();
         assert_eq!(vaults(), Vec::<String>::new());
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn it_updates_itself_until_that_is_turned_off() {
+        let data = std::env::temp_dir().join(format!("fireshare-auto-{:x}", rand::random::<u64>()));
+        let start = || App::new(&data, "Test", Box::new(NoSecrets), Places { helper: PathBuf::new(), data: data.clone(), obs: None }, Arc::new(|_: &str, _: Value| ()));
+        let app = start();
+        assert!(app.updates_itself());
+        app.save_settings(json!({"auto_update": false})).unwrap();
+        assert!(!app.updates_itself() && !start().updates_itself());
+        app.save_settings(json!({"auto_update": true})).unwrap();
+        assert!(start().updates_itself());
         let _ = std::fs::remove_dir_all(&data);
     }
 
