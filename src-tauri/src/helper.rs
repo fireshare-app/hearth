@@ -55,7 +55,7 @@ mod real {
             }
             let wrong = |text: &str| Err(Error::new("helper", text));
             let Some(program) = std::env::current_exe().ok().map(|e| e.with_file_name(place::PROGRAM)).filter(|p| p.is_file()) else {
-                return wrong("The helper isn't there. Install Hearth again to get it back.");
+                return wrong("A part of Hearth is missing. Install Hearth again to get it back.");
             };
             let args = match (what, place::me()) {
                 ("on", Some(me)) => format!("--install {me}"),
@@ -70,10 +70,10 @@ mod real {
             match ended {
                 Some(place::DONE) => Ok(()),
                 None => wrong("Windows didn't get your permission, so nothing was changed."),
-                Some(place::OTHER_PERSON) => wrong("That was another account's permission. It has to be the account that uses Hearth."),
-                Some(place::NOT_COPIED) => wrong("The helper couldn't be put in Program Files. Try again in a moment."),
+                Some(place::OTHER_PERSON) => wrong("That permission came from another Windows account. It has to be the one you use Hearth with."),
+                Some(place::NOT_COPIED) => wrong("Hearth couldn't copy a file it needs for this. Try again in a moment."),
                 Some(_) if what == "off" && !place::is_there() => Ok(()),
-                Some(_) => wrong("Windows' Task Scheduler didn't take the helper. Try again in a moment."),
+                Some(_) => wrong("Windows didn't let Hearth change this. Try again in a moment."),
             }
         }
     }

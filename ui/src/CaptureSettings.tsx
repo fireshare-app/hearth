@@ -400,18 +400,22 @@ function useKeyHelper() {
   return { state, busy, act }
 }
 
+const EVERY_GAME = 'Make hotkeys work in every game'
 const HELPER: Record<Exclude<KeyHelper, 'none'>, string> = {
-  off: 'Windows hides most keys from Hearth in those games. A small helper that runs as administrator can hear them. Windows may ask for your permission.',
-  starting: 'The helper is starting.',
-  on: 'On. The helper hears your hotkeys, and push to talk unless its key is one you type with. It only tells Hearth that one was pressed, and ends when Hearth does.',
-  old: 'The helper is from another version of Hearth. Update it to use it again.',
-  failed: 'The helper didn\'t start. Hearth tries again every minute, and your hotkeys work as they do without it.',
+  off: 'Windows blocks hotkeys in some games. Turn this on if yours don\'t work in one. Windows may ask for your permission, because this needs administrator rights.',
+  starting: 'Starting…',
+  on: 'On. Your hotkeys also work in games where Windows would normally block them.',
+  old: 'This needs a quick update to work with your version of Hearth. Until then, your hotkeys may not work in some games.',
+  failed: 'This couldn\'t start, so your hotkeys may not work in some games. Hearth tries again every minute.',
 }
+/** The same keys as `may_talk` in crates/keys: the helper won't look at one that types. */
+const typed = (key: number) => !((key >= 0x70 && key <= 0x87) || (key >= 0x10 && key <= 0x14) || (key >= 0xA0 && key <= 0xA5) || [0x04, 0x05, 0x06, 0x21, 0x22, 0x23, 0x24, 0x2D, 0x91].includes(key))
 
 export function KeysPage({ s }: { s: CapSettings }) {
   const [asking, setAsking] = useState<keyof Keys | null>(null)
   const [error, setError] = useState('')
   const talk = useStore((x) => (x.settings.push_to_talk ? x.settings.push_to_talk_name : undefined))
+  const talkKey = useStore((x) => (x.settings.push_to_talk ? x.settings.push_to_talk_key : undefined))
   const list: [keyof Keys, string, string][] = [
     ['rec', 'Record the game', 'Starts it, and stops it'], ['screen', 'Record the full screen', 'Starts it, and stops it'],
     ['clip', `Clip the last ${lately(s.replay)}`, 'Needs instant replay'], ['mark', 'Mark this moment', 'Puts a flag in the session, to find it when you make a clip'],
@@ -457,14 +461,15 @@ export function KeysPage({ s }: { s: CapSettings }) {
         })}
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}><div style={{ flex: 1 }}><Info warm={!!error}>{error || (asking ? 'Press the new keys. Escape leaves it as it was, Backspace removes it.' : 'Pick keys nothing else uses. NVIDIA\'s app has Alt F9 and Alt F10.')}</Info></div><button type="button" className="small-button" onClick={() => { done(); save({ keys: DEFAULTS }) }}>Reset all</button></div>
-      {weak.length > 0 && !asking && <Info warm>{weak.map(([id, name]) => `"${name}" (${s.keys[id]})`).join(' and ')} won't work in a game that runs as administrator. If Steam does, so do its games. Choose keys with Ctrl or Alt{helper.state === 'none' ? '' : ', or use the helper below,'} to have {weak.length > 1 ? 'them' : 'it'} work in every game.</Info>}
+      {weak.length > 0 && !asking && <Info warm>{weak.map(([id, name]) => `"${name}" (${s.keys[id]})`).join(' and ')} may not work in some games, because Windows blocks {weak.length > 1 ? 'them' : 'it'} there. To fix that, {helper.state === 'off' ? `turn on "${EVERY_GAME}" below, or ` : ''}choose keys with Ctrl or Alt.</Info>}
       {helper.state !== 'none' && <>
-        <h2>Games that run as administrator</h2>
-        <div className="cap-card"><Row title="Hear every key in them" hint={HELPER[helper.state]}>
+        <h2>Hotkeys not working in a game?</h2>
+        <div className="cap-card"><Row title={EVERY_GAME} hint={<>{HELPER[helper.state]}<span className="cap-safe"><b>Why it's safe:</b> it only checks for the hotkeys you chose. Nothing else you type is read, saved or sent anywhere, and it stops when you quit Hearth.</span></>}>
           {helper.state === 'old' && <button type="button" className="small-button" disabled={!!helper.busy} onClick={() => void helper.act('on')}>Update</button>}
           {helper.state === 'failed' && <button type="button" className="small-button" disabled={!!helper.busy} onClick={() => void helper.act('again')}>Try again</button>}
           <button type="button" className="small-button" disabled={!!helper.busy} onClick={() => void helper.act(helper.state === 'off' ? 'on' : 'off')}>{helper.busy === 'on' ? 'Turning on…' : helper.busy === 'off' ? 'Turning off…' : helper.state === 'off' ? 'Turn on' : 'Turn off'}</button>
         </Row></div>
+        {helper.state === 'on' && !!talkKey && typed(talkKey) && <Info warm>Your push to talk key ({talk}) still won't work in those games, because it's one you type with. Choose another in App settings under Voice, like F8 or a side button on your mouse.</Info>}
       </>}
       <h2>When you press one</h2>
       <div className="cap-card"><Switch title="Show a note over the game" hint="For two seconds, in the corner, and not in the recording. Games in exclusive full screen only get the sound, which you set under Sound." on={s.note} onChange={(on) => save({ note: on })} /></div>
