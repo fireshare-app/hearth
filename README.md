@@ -72,6 +72,7 @@ There is no central Hearth account, and the app is free. Your friends join with 
 - Replies, reactions, pinned messages and editing
 - Bold, italic, strikethrough, quotes and code, written as in Markdown or picked for the words you select
 - @ mentions, with a notification when someone mentions you
+- Mute a server, or choose what it notifies you about, with a right-click on its icon
 - Link previews, with videos from YouTube, Vimeo and others playing right in the chat
 - Drop in a clip or image from your PC, or pick one from the library, and it plays right in the chat
 - Files sent to a room stay out of the website's library, unless you choose otherwise

@@ -6,10 +6,12 @@ import { EditProfile } from './EditProfile'
 import { useHasGames } from './Games'
 import { Icon } from './icons'
 import { InviteDialog } from './Invite'
+import { markOf, noticesOf } from './notices'
 import { ask, can, go, has, isUnread, liveOf, mentionsIn, open, openInbox, openPrefs, type Page, set, setLive, tell, useLive, useStore } from './store'
 import { usePersonMenu } from './PersonMenu'
 import { lastTalk, unreadOf, usePrivate, waitingPCs } from './private'
 import { DeleteRoom, useRoomTools } from './RoomTools'
+import { useServerMenu } from './ServerMenu'
 import { SharePicker } from './SharePicker'
 import type { InVoice, Room, Server, Status } from './types'
 import { useUpdate } from './updates'
@@ -29,8 +31,10 @@ export function Rail() {
   const home = useStore((s) => s.settings.home_server)
   const recording = useCapture((c) => !!c.now?.live?.file)
   const live = useStore((s) => s.live)
+  const kept = useStore((s) => s.settings.notices)
+  const { on, menu } = useServerMenu()
   return (
-    <nav className="rail" aria-label="Capture, servers and settings">
+    <><nav className="rail" aria-label="Capture, servers and settings">
       {servers.length > 0 && !LINUX && !MAC && <><button type="button" className="capture" title="Game capture" aria-label={recording ? 'Game capture, recording' : 'Game capture'} aria-current={capture} onClick={() => openCapture()}><Icon name="camera" size={24} />{recording && <b>REC</b>}</button>
       {!Object.keys(posts).length && <hr />}</>}
       {Object.keys(posts).length > 0 && <><button type="button" className="capture" title="Private messages" aria-label={`Private messages${written ? `, ${written} unread` : asks ? ', a PC waits to be approved' : ''}`} aria-current={inbox} onClick={() => openInbox(...lastTalk(posts))}><Icon name="chat" size={24} />{written > 0 ? <em>{written > 99 ? '99+' : written}</em> : asks && <em className="asks">!</em>}</button>
@@ -39,15 +43,18 @@ export function Rail() {
         const l = live[s.id]
         const unread = !!l && l.rooms.some((r) => isUnread(l, r.id))
         const named = l ? mentionsIn(l) : 0
+        const notices = noticesOf(kept, s.id)
+        const mark = s.id !== now && markOf(notices, unread, named)
+        const is = (s.id === home ? ', your home server' : '') + (notices.muted ? ', muted' : '')
         return (
-          <button key={s.id} type="button" title={s.name + (s.id === home ? ', your home server' : '') + (s.waiting ? ', waiting for approval' : '') + (l?.unfit ? ', needs an update' : '')} aria-label={s.name + (s.id === home ? ', your home server' : '') + (named ? `, mentions you ${named === 1 ? 'once' : `${named} times`}` : unread ? ', unread messages' : '') + (s.waiting ? ', waiting for approval' : '') + (l?.unfit ? ', needs an update' : '')} aria-current={s.id === now} onClick={() => open(s.id)} className={cx((!s.signed_in || l?.unfit) && 'out')}>
-            <ServerIcon name={s.name} picture={s.picture} />{s.id === home && <span className="home"><Icon name="home" size={14} /></span>}{s.id !== now && (named ? <em>{named > 99 ? '99+' : named}</em> : unread && <i />)}
+          <button key={s.id} type="button" title={s.name + is + (s.waiting ? ', waiting for approval' : '') + (l?.unfit ? ', needs an update' : '')} aria-label={s.name + is + (named ? `, mentions you ${named === 1 ? 'once' : `${named} times`}` : unread && !notices.muted ? ', unread messages' : '') + (s.waiting ? ', waiting for approval' : '') + (l?.unfit ? ', needs an update' : '')} aria-current={s.id === now} onClick={() => open(s.id)} {...on(s.id)} className={cx((!s.signed_in || l?.unfit) && 'out', notices.muted && 'hushed')}>
+            <ServerIcon name={s.name} picture={s.picture} />{s.id === home && <span className="home"><Icon name="home" size={14} /></span>}{notices.muted && <span className="bell"><Icon name="bellOff" size={14} /></span>}{mark && (mark.count ? <em className={cx(mark.quiet && 'quiet')}>{mark.count > 99 ? '99+' : mark.count}</em> : <i className={cx(mark.quiet && 'quiet')} />)}
           </button>
         )
       })}
       <button type="button" className="add" aria-label="Add a server" title="Add a server" onClick={() => set({ adding: { text: '' } })}><Icon name="plus" size={20} /></button>
       <div className="cog"><button type="button" title="App settings" aria-label={newer ? 'App settings, there\'s a newer version' : 'App settings'} aria-current={prefs} onClick={() => openPrefs()}><Icon name="gear" size={23} />{newer && <i />}</button></div>
-    </nav>
+    </nav>{menu}</>
   )
 }
 

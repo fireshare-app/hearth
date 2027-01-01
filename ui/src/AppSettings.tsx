@@ -65,6 +65,7 @@ function GeneralTab() {
         <Check title="Compact clips" hint="Show clips in chats as a small row, not a large picture" on={!!settings.compact_clips} onChange={(on) => void saveSettings({ compact_clips: on })} />
         <Check title="Link previews" hint="Show the title, picture and video of links in chats. Hearth gets these from each site, which can see your IP address." on={settings.link_previews ?? true} onChange={(on) => void saveSettings({ link_previews: on })} />
       </div>
+      <p className="hint">To mute one server, or choose what it notifies you about, right-click its icon on the left.</p>
       <h3>Screen sharing</h3>
       {MAC ? <p className="hint">Sharing your screen from a Mac isn't possible yet. You can watch what others share.</p> : <ObsCard />}
     </>
