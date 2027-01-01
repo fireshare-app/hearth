@@ -2,14 +2,14 @@
 import { type KeyboardEvent, type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import type { Chime } from '../voice/messages'
 import { call, failure, host, type KeyHelper, media } from './bridge'
-import { Info, useFacts, when } from './CapturePages'
+import { Info, type Screen, useFacts, useScreens, when } from './CapturePages'
 import { amount, type Begin, type CapPage, type CapSettings, clipMbps, type Codec, type FolderRule, type Keys, lately, openCapture, type Rate, saveCapture, sessionMbps, type Track, useCapture } from './capture'
 import { GameSelect } from './GamePicker'
 import { Icon } from './icons'
 import { isOn } from './sounds'
 import { ask, complain, note, saveSettings, useStore } from './store'
 import type { Game, Server, Tag } from './types'
-import { colorOf, cx, IconButton, pathOf, Select, useLoad } from './ui'
+import { Button, colorOf, cx, IconButton, Modal, pathOf, Select, useLoad } from './ui'
 import { playSound } from './voice'
 
 const save = (change: Partial<CapSettings>) => void saveCapture(change)
@@ -31,6 +31,14 @@ const CODECS: [Codec, string, string][] = [
   ['av1', 'AV1', 'Sharpest at the same size. Can stutter on older PCs and phones'],
 ]
 type Formats = { codecs: Codec[]; processor: boolean }
+/** As wide as graphics cards make H.264. */
+const WIDEST = 4096
+/** The size a screen is recorded in, as the core has it (`fit_codec`). */
+function sizeOf({ width, height }: Screen, most: number, codec: Codec): [number, number] {
+  const by = Math.min(1, most / height, Math.sqrt(most * most * 16 / 9 / (width * height)))
+  const [w, h] = [width, height].map((n) => Math.round(n * by / 2) * 2)
+  return codec === 'h264' && w > WIDEST ? [WIDEST, Math.round(h * WIDEST / w / 2) * 2] : [w, h]
+}
 const PRESETS: [string, number, number, number][] = [['Small files', 1080, 30, 10], ['Balanced', 1080, 60, 20], ['High', 1440, 60, 40], ['Best', 2160, 60, 80]]
 const CLIP_PRESETS: [string, number, number, number][] = [['Small', 720, 30, 5], ['Balanced', 1080, 60, 12], ['High', 1440, 60, 25]]
 
@@ -55,16 +63,39 @@ function Slider({ value, onDone, ...rest }: { value: number; onDone: (n: number)
   return <><input type="range" {...input} value={shown} onChange={(e) => { const n = +e.target.value; setNow(n); clearTimeout(timer.current); timer.current = window.setTimeout(() => onDone(n), 250) }} /><b>{shown}{unit}</b></>
 }
 
+/** H.264 would make the recording smaller than the other formats do. */
+function TooWide({ screen, height, wider, onPick, onClose }: { screen: Screen; height: number; wider: ('hevc' | 'av1')[]; onPick: (codec: Codec) => void; onClose: () => void }) {
+  const size = (codec: Codec) => sizeOf(screen, height, codec).join(' × ')
+  const names = { hevc: 'HEVC', av1: 'AV1' }
+  return (
+    <Modal title="Your screen is too wide for H.264" onClose={onClose}
+      about={`H.264 videos can't be wider than ${WIDEST} pixels, so your ${screen.width} × ${screen.height} screen would be recorded at ${size('h264')}. ${wider.map((c) => names[c]).join(' and ')} can record it sharper, at ${size('hevc')}, but ${wider.length > 1 ? 'don\'t' : 'doesn\'t'} play on every PC or in every browser.`}>
+      <footer><Button onClick={() => onPick('h264')}>Use H.264 anyway</Button>{wider.map((c, i) => <Button key={c} look={i ? 'plain' : 'main'} data-first={i ? undefined : ''} onClick={() => onPick(c)}>Use {names[c]}</Button>)}</footer>
+    </Modal>
+  )
+}
+
 export function QualityPage({ s, of }: { s: CapSettings; of: CapPage }) {
   const ready = useCapture((c) => !!c.now?.ready)
   const { data: can } = useLoad(() => (ready ? call<Formats>('capture_formats') : Promise.resolve(null)), [ready], 'capture/formats')
   const { data: disk } = useLoad(() => call<Storage>('capture_storage'), [])
   const offers = CODECS.map(([value, name]) => ({ value, name: can && !can.codecs.includes(value) && !(value === 'h264' && can.processor) ? `${name}, not on this PC` : name }))
   const missing = (c: Codec) => !!can && !can.codecs.includes(c)
+  const screens = useScreens(ready)
+  const wider = (['hevc', 'av1'] as const).filter((c) => !missing(c))
+  const tooWide = ({ codec, height }: Pick<CapSettings, 'codec' | 'height'>) => (codec === 'h264' ? screens?.find((x) => sizeOf(x, height, 'hevc')[0] > WIDEST) : undefined)
+  const [asked, setAsked] = useState<{ change: Partial<CapSettings>; height: number; screen: Screen } | null>(null)
+  /** Asks first when a screen is too wide for H.264 from now on, and another format would do better. */
+  const saveSession = (change: Partial<CapSettings>) => {
+    const next = { ...s, ...change }
+    const screen = tooWide(next)
+    if (screen && !tooWide(s) && wider.length) setAsked({ change, height: next.height, screen })
+    else save(change)
+  }
   const pick = (k: 'codec' | 'clip_codec') => (c: Codec) => {
     // Clips can fall back to the processor. A session made there would slow the game down.
     if (k === 'codec' && missing(c) && c !== 'h264') return note('This PC\'s graphics card can\'t make that one.', true)
-    save({ [k]: c, ...(k === 'codec' && (c !== 'h264' ? { processor: false } : { hdr: false })) })
+    saveSession({ [k]: c, ...(k === 'codec' && (c !== 'h264' ? { processor: false } : { hdr: false })) })
   }
   const usual = sessionMbps(s)
   const perMinute = usual * 60 / 8 * 1e6
@@ -82,14 +113,15 @@ export function QualityPage({ s, of }: { s: CapSettings; of: CapPage }) {
   const tab = (p: CapPage, name: string) => <button type="button" aria-pressed={of === p} onClick={() => openCapture(p)}>{name}</button>
   return (
     <Page title="Quality">
+      {asked && <TooWide {...asked} wider={wider} onClose={() => setAsked(null)} onPick={(codec) => { save(codec === 'h264' ? asked.change : { ...asked.change, codec, hdr: s.hdr, processor: false }); setAsked(null) }} />}
       <div role="group" aria-label="Quality of" className="cap-tabs">{tab('qsession', 'Full sessions')}{tab('qclip', 'Clips')}</div>
       {of === 'qsession' ? <>
         <div className="cap-choices five">
-          {PRESETS.map((p) => <Choice key={p[0]} name={p[0]} about={`${p[1]}p, ${p[2]} fps`} on={!own && isSession(s, p)} onPick={() => save({ height: p[1], fps: p[2], mbps: p[3], custom: false, rate: 'vbr', most: 0 })} />)}
+          {PRESETS.map((p) => <Choice key={p[0]} name={p[0]} about={`${p[1]}p, ${p[2]} fps`} on={!own && isSession(s, p)} onPick={() => saveSession({ height: p[1], fps: p[2], mbps: p[3], custom: false, rate: 'vbr', most: 0 })} />)}
           <Choice name="Custom" about="Set it yourself" on={own} onPick={() => save({ custom: true })} />
         </div>
         {own && <div className="cap-card">
-          <Row title="Resolution" hint="A game that runs at less is recorded as it is"><Select label="Resolution" value={s.height} onChange={(height) => save({ height })} options={withNow(choose([2160, '2160p (4K)'], [1440, '1440p'], [1080, '1080p'], [720, '720p']), s.height, `${s.height}p`)} /></Row>
+          <Row title="Resolution" hint="A game that runs at less is recorded as it is"><Select label="Resolution" value={s.height} onChange={(height) => saveSession({ height })} options={withNow(choose([2160, '2160p (4K)'], [1440, '1440p'], [1080, '1080p'], [720, '720p']), s.height, `${s.height}p`)} /></Row>
           <Row title="Frame rate" hint="120 fps is for slow motion"><Select label="Frame rate" value={s.fps} onChange={(fps) => save({ fps })} options={withNow(choose([30, '30 fps'], [60, '60 fps'], [120, '120 fps']), s.fps, `${s.fps} fps`)} /></Row>
           <Row title="Rate control" className="long" hint={RATES.find((r) => r[0] === s.rate)![2]}><Select label="Rate control" value={s.rate} onChange={(rate) => save({ rate })} options={choose(...RATES.map(([v, n]) => [v, n] as [Rate, string]))} /></Row>
           {s.rate === 'cqp'

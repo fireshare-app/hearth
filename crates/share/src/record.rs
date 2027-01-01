@@ -3,7 +3,7 @@ use crate::engine::{Command, Faces, Failure, HDR_WHITE, Listener, P, Scene, Sign
 use crate::obs::{self, Data, Obs, c};
 use crate::picture::{Live, Picture, Pictures};
 use crate::sources::{self, Listen};
-use fireshare_share::protocol::{Codec, Event, Heard, Rate, Record, Replay, Screen, Source, Stopped, Stream, TRACKS, fit, guess};
+use fireshare_share::protocol::{Codec, Event, Heard, Rate, Record, Replay, Screen, Source, Stopped, Stream, TRACKS, fit_codec, guess};
 use std::collections::HashMap;
 use std::path::Path;
 use std::ptr::null_mut;
@@ -405,19 +405,20 @@ fn record(root: &Path, what: &Record, commands: Receiver<Command>, say: &impl Fn
     let what = &Record { source: one_of(source, &screens), ..what.clone() };
     let size = sources::inside(&what.source).ok_or(Failure(Stopped::SourceClosed, "That isn't there any more.".into()))?;
     let (fps, room) = (what.fps.clamp(10, 240), Room::of(what));
-    let (width, height) = fit(size, what.height.clamp(240, 4320));
+    let size_in = |codec| fit_codec(size, what.height.clamp(240, 4320), codec);
+    let canvas = size_in(if what.processor { Codec::H264 } else { what.codec });
     let screen = what.pid.filter(|_| what.screen_too).and(sources::screen_of(&what.source)).filter(|s| *s != what.source);
     // Only where there is something to keep: in normal colours the file plays everywhere.
     let on_hdr = sources::is_hdr(&what.source);
     let mut hdr = what.hdr && what.codec != Codec::H264 && on_hdr;
-    let obs = set_up(root, (width, height), fps, Some(&what.source), hdr, MODULES, say)?;
+    let obs = set_up(root, canvas, fps, Some(&what.source), hdr, MODULES, say)?;
 
     let twice = on_hdr && !hdr;
     if twice {
         for_games(obs);
     }
 
-    let scene = Scene::new(obs, (width, height));
+    let scene = Scene::new(obs, canvas);
     // The screen lies above the window, and is hidden before anything is recorded.
     let window = Faces::new(&scene, twice, |bright| sources::recorded(obs, &what.source, what.cursor, hdr || bright)).ok_or_else(|| failed("OBS can't capture that."))?;
     let screen = screen.and_then(|s| Faces::new(&scene, twice, |bright| sources::recorded(obs, &s, what.cursor, hdr || bright)));
@@ -453,18 +454,20 @@ fn record(root: &Path, what: &Record, commands: Receiver<Command>, say: &impl Fn
     }
     std::thread::sleep(Duration::from_millis(100));
     let mut last = failed("The encoder would not start.");
-    let mut going = None;
+    let (mut going, mut encoded) = (None, canvas);
     for (codec, id, name) in list {
         say(&Event::Starting { encoder: name.into() });
-        // The one it falls back to can't keep those colours, and OBS turns them into normal ones.
-        if hdr && codec == Codec::H264 {
-            hdr = false;
-            set_up_video(obs, root, (width, height), fps, Some(&what.source), hdr)?;
+        // The one it falls back to can't keep those colours, and OBS turns them into normal
+        // ones. Nor can it be as wide.
+        let fits = size_in(codec);
+        if (hdr && codec == Codec::H264) || fits != encoded {
+            (hdr, encoded) = (hdr && codec != Codec::H264, fits);
+            set_up_video(obs, root, canvas, encoded, fps, Some(&what.source), hdr)?;
         }
         let begin = || -> Result<(Encoders, Option<Output>, Option<Output>), Failure> {
             let encoders = Encoders::new(obs, id, &encoder_settings(obs, id, codec, room, hdr), tracks)?;
             let mut file = what.file.as_ref().map(|f| Output::file(obs, &encoders, f)).transpose()?;
-            let mut replay = what.replay.as_ref().map(|r| Output::replay(obs, &encoders, r, room.busiest((width, height), fps, codec))).transpose()?;
+            let mut replay = what.replay.as_ref().map(|r| Output::replay(obs, &encoders, r, room.busiest(encoded, fps, codec))).transpose()?;
             for output in [&mut file, &mut replay].into_iter().flatten() {
                 output.begun()?;
             }
@@ -485,11 +488,12 @@ fn record(root: &Path, what: &Record, commands: Receiver<Command>, say: &impl Fn
     if file.is_none() && replay.is_none() {
         return Err(failed("There was nothing to record."));
     }
+    let (width, height) = encoded;
     let recording = |file: bool| Event::Recording { width, height, fps, encoder: name.into(), codec, hdr, file };
     say(&recording(file.is_some()));
     listening.quiet_until = Some(Instant::now() + START_SOUND);
 
-    let pictures = Pictures::new(obs, (width, height));
+    let pictures = Pictures::new(obs, canvas);
     // Until it's known whether it is HDR, or for as long as a game may take to get going. Being
     // captured twice costs a game some speed, so after the start it's only a moment now and then.
     let white = sources::white(&what.source).unwrap_or(HDR_WHITE);
@@ -497,7 +501,7 @@ fn record(root: &Path, what: &Record, commands: Receiver<Command>, say: &impl Fn
         Shown::Window => window.bright,
         Shown::Screen => screen.as_ref().and_then(|s| s.bright),
         Shown::Nothing => None,
-    }.map(|(source, _)| Pictures::glance(obs, (width, height), source));
+    }.map(|(source, _)| Pictures::glance(obs, canvas, source));
     let begun = Instant::now();
     let (mut looking, mut glance, mut look_again) = (twice, glance_at(shown), begun);
     let mut newest: Option<Picture> = None;
@@ -537,7 +541,7 @@ fn record(root: &Path, what: &Record, commands: Receiver<Command>, say: &impl Fn
                 listening.look();
             }
             Ok(Command::Watch(on)) => if on != preview.is_some() {
-                preview = on.then(|| Live::new(obs, (width, height)));
+                preview = on.then(|| Live::new(obs, canvas));
             },
             Ok(Command::Bitrate(_) | Command::Keep(_)) | Err(RecvTimeoutError::Timeout) => {}
         }

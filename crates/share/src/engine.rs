@@ -2,7 +2,7 @@
 use crate::obs::{self, Data, Layout, Obs, c};
 use crate::picture::{HDR_LEAST, Pictures};
 use crate::sources;
-use fireshare_share::protocol::{Event, Request, Source, Start, Stopped, Stream, fit_shared, shared_bitrate, ANY_HEIGHT};
+use fireshare_share::protocol::{Event, Request, Source, Start, Stopped, Stream, fit_h264, shared_bitrate, ANY_HEIGHT};
 use std::collections::HashMap;
 use std::ffi::{c_int, c_void};
 use std::path::Path;
@@ -140,7 +140,7 @@ pub fn set_up(root: &Path, size: (u32, u32), fps: u32, source: Option<&Source>, 
             return Err(failed("OBS could not set up sound."));
         }
     }
-    set_up_video(obs, root, size, fps, source, hdr)?;
+    set_up_video(obs, root, size, size, fps, source, hdr)?;
     unsafe {
         // OBS leaves both at zero and divides by the first to show an HDR screen, which comes
         // out black. Its own window sets them here too.
@@ -157,12 +157,13 @@ pub fn set_up(root: &Path, size: (u32, u32), fps: u32, source: Option<&Source>, 
 }
 
 /// The size, speed and colours of what is made. Can be done again while nothing is encoded.
-pub fn set_up_video(obs: &Obs, root: &Path, (width, height): (u32, u32), fps: u32, source: Option<&Source>, hdr: bool) -> Result<(), Failure> {
+/// What is shown is laid out on the canvas, and encoded in `size`.
+pub fn set_up_video(obs: &Obs, root: &Path, canvas: (u32, u32), size: (u32, u32), fps: u32, source: Option<&Source>, hdr: bool) -> Result<(), Failure> {
     let graphics = c(&obs::slashes(&Layout::new(root).graphics));
     let (output_format, colorspace) = if hdr { (obs::FORMAT_P010, obs::COLORSPACE_2100_PQ) } else { (obs::FORMAT_NV12, obs::COLORSPACE_709) };
     let mut video = obs::VideoInfo {
-        graphics_module: graphics.as_ptr(), fps_num: fps, fps_den: 1, base_width: width, base_height: height,
-        output_width: width, output_height: height, output_format, adapter: source.map_or(0, sources::adapter),
+        graphics_module: graphics.as_ptr(), fps_num: fps, fps_den: 1, base_width: canvas.0, base_height: canvas.1,
+        output_width: size.0, output_height: size.1, output_format, adapter: source.map_or(0, sources::adapter),
         gpu_conversion: true, colorspace, range: obs::RANGE_PARTIAL, scale_type: obs::SCALE_BICUBIC,
     };
     match unsafe { (obs.obs_reset_video)(&mut video) } {
@@ -175,7 +176,7 @@ fn share(root: &Path, start: &Start, commands: Receiver<Command>, say: &impl Fn(
     let size = sources::size(&start.source).ok_or(Failure(Stopped::SourceClosed, "That isn't there any more.".into()))?;
     let fps = start.fps.clamp(5, 60);
     let most = start.height.clamp(240, ANY_HEIGHT);
-    let (width, height) = fit_shared(size, most);
+    let (width, height) = fit_h264(size, most);
     let kbps = shared_bitrate(start.kbps.clamp(300, 50_000), (width, height), most, fps);
     let obs = set_up(root, (width, height), fps, Some(&start.source), false, MODULES, say)?;
 

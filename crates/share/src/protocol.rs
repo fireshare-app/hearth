@@ -258,11 +258,16 @@ pub fn fit(source: (u32, u32), height: u32) -> (u32, u32) {
 /// The most lines a picture may have when nothing limits it: as large as the source is.
 pub const ANY_HEIGHT: u32 = 4320;
 
-/// A shared picture's size: as `fit` has it, and no wider than graphics cards encode H.264.
-/// Only a screen wider than 4K, sent as it is, gets there.
-pub fn fit_shared(source: (u32, u32), height: u32) -> (u32, u32) {
+/// The size in H.264: as `fit` has it, and no wider than graphics cards encode that. Only a
+/// screen wider than 16:9 gets there, at 4K or as it is.
+pub fn fit_h264(source: (u32, u32), height: u32) -> (u32, u32) {
     let (w, h) = fit(source, height);
     if w <= 4096 { (w, h) } else { (4096, ((h as f64 * 2048.0 / w as f64).round() as u32 * 2).max(2)) }
+}
+
+/// A recording's size. HEVC and AV1 have room for twice the width of H.264.
+pub fn fit_codec(source: (u32, u32), height: u32, codec: Codec) -> (u32, u32) {
+    if codec == Codec::H264 { fit_h264(source, height) } else { fit(source, height) }
 }
 
 /// Kilobits a second for a picture of games: about 6 Mbps at 1080p30 and 9 at 60.
@@ -288,11 +293,11 @@ mod tests {
 
     #[test]
     fn as_large_as_it_is() {
-        assert_eq!(fit_shared((3840, 2160), ANY_HEIGHT), (3840, 2160));
-        assert_eq!(fit_shared((1920, 1080), ANY_HEIGHT), (1920, 1080));
-        assert_eq!(fit_shared((2560, 1440), 1080), (1920, 1080));
+        assert_eq!(fit_h264((3840, 2160), ANY_HEIGHT), (3840, 2160));
+        assert_eq!(fit_h264((1920, 1080), ANY_HEIGHT), (1920, 1080));
+        assert_eq!(fit_h264((2560, 1440), 1080), (1920, 1080));
         for wide in [(5120, 1440), (7680, 4320), (7680, 2160)] {
-            let (w, h) = fit_shared(wide, ANY_HEIGHT);
+            let (w, h) = fit_h264(wide, ANY_HEIGHT);
             assert!(w == 4096 && h % 2 == 0, "{w}x{h}");
             assert!((w as f32 / h as f32 - wide.0 as f32 / wide.1 as f32).abs() < 0.02, "{w}x{h}");
         }
@@ -314,6 +319,21 @@ mod tests {
         assert_eq!(fit((0, 0), 1080), (2, 2));
         let (w, h) = fit((1440, 2560), 1080);
         assert!(h <= 1080 && w % 2 == 0 && h % 2 == 0);
+    }
+
+    #[test]
+    fn a_wide_screen_fits_the_encoder() {
+        // At 4K it has fewer pixels than 16:9 and is still wider than H.264 goes.
+        assert_eq!(fit_codec((5120, 2160), 2160, Codec::H264), (4096, 1728));
+        assert_eq!(fit_codec((5120, 1440), 2160, Codec::H264), (4096, 1152));
+        for codec in [Codec::Hevc, Codec::Av1] {
+            assert_eq!(fit_codec((5120, 2160), 2160, codec), fit((5120, 2160), 2160));
+            assert!(fit_codec((5120, 2160), 2160, codec).0 > 4096);
+        }
+        for codec in [Codec::H264, Codec::Hevc] {
+            assert_eq!(fit_codec((3840, 2160), 2160, codec), (3840, 2160));
+            assert_eq!(fit_codec((5120, 2160), 1440, codec), fit((5120, 2160), 1440));
+        }
     }
 
     #[test]
