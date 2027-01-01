@@ -8,6 +8,7 @@ import { Icon } from './icons'
 import { type Obs, useObsDownload } from './SharePicker'
 import { isOn, loudOf, SOUNDS } from './sounds'
 import { awayAfter, complain, note, openPrefs, type PrefsTab, saveSettings, useStore } from './store'
+import { UpdateHistory } from './UpdateHistory'
 import { busyWith, install, later, look, update, useLook, useUpdate } from './updates'
 import { Button, bytes, Check, cx, Field, IconButton, Loading, Select, useLoad } from './ui'
 import { askDevices, playSound, setOwnSound, soundChanged, soundOf, testMic, useVoice } from './voice'
@@ -95,8 +96,8 @@ function UpdatesTab() {
         <Check title="Update automatically" hint="Downloads new versions by itself, and installs them the next time you open the app" disabled={!now.able} on={now.able && settings.auto_update !== false}
           onChange={(on) => { void saveSettings({ auto_update: on }); if (on && now.is === 'found') void call('update_fetch').catch(() => {}) }} />
       </div>
-      {now.new && now.notes && <><h3>New in {now.new}</h3><p className="release-notes selectable">{now.notes}</p></>}
       {now.able && <p className="hint">Hearth looks for a newer version when it opens, on GitHub. Each one is checked to be from its makers before it's installed.</p>}
+      <UpdateHistory now={now} />
     </>
   )
 }

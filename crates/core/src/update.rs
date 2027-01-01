@@ -17,6 +17,10 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const LIST: &str = "https://github.com/fireshare-app/hearth/releases/latest/download/latest.json";
+/// Every release there was, with what it brought.
+const HISTORY: &str = "https://api.github.com/repos/fireshare-app/hearth/releases?per_page=30";
+/// How long that is good for. GitHub answers an address only so often in an hour.
+const HISTORY_KEPT: Duration = Duration::from_secs(30 * 60);
 /// Empty until the owner has made one: then the app says which version it is, and no more.
 const KEY: &str = include_str!("../update.pub");
 /// What a release has for a system: its name in the list, and how its file's name ends.
@@ -37,6 +41,12 @@ struct Listed { version: String, #[serde(default)] notes: String, platforms: std
 #[derive(Deserialize, Clone)]
 struct Place { url: String, signature: String }
 
+#[derive(Deserialize)]
+struct Release { tag_name: String, #[serde(default)] body: Option<String>, published_at: Option<String>, html_url: String, #[serde(default)] draft: bool, #[serde(default)] prerelease: bool }
+/// A version there is or was, and what it brought.
+#[derive(Serialize, Clone)]
+struct Past { version: String, at: Option<String>, notes: String, link: String }
+
 #[derive(Clone)]
 struct Found { version: String, notes: String, place: Place }
 
@@ -53,6 +63,8 @@ struct Now { is: Is, found: Option<Found>, error: Option<Error>, have: u64, size
 pub struct Updates {
     system: System,
     list: String,
+    history: String,
+    past: tokio::sync::Mutex<Option<(Instant, Vec<Past>)>>,
     key: Option<PublicKey>,
     version: String,
     folder: PathBuf,
@@ -65,6 +77,12 @@ pub struct Updates {
 /// has nothing in it but letters, digits, dots and dashes.
 fn number(version: &str) -> Option<semver::Version> {
     semver::Version::parse(version.strip_prefix('v').unwrap_or(version)).ok().filter(|v| v.build.is_empty())
+}
+
+/// What a release says it brought, without the table of its files below that (tools/release.ps1).
+fn notes_of(body: &str) -> String {
+    let lines: Vec<_> = body.lines().take_while(|l| !l.starts_with("| | File")).collect();
+    lines.join("\n").trim().chars().take(8000).collect()
 }
 
 /// Both halves of a key, and signatures, come from Tauri as Base64 of what minisign writes.
@@ -134,7 +152,7 @@ impl Updates {
 
     fn from(system: System, list: &str, public: &str, version: &str, data: &Path, emit: Emit) -> Updates {
         let updates = Updates {
-            system, list: list.into(), key: key(public), version: version.into(), folder: data.join("update"),
+            system, list: list.into(), history: HISTORY.into(), past: Default::default(), key: key(public), version: version.into(), folder: data.join("update"),
             now: Mutex::new(Now { is: Is::Unknown, found: None, error: None, have: 0, size: 0 }), one: Default::default(), emit,
         };
         if updates.waiting().is_some() {
@@ -209,6 +227,28 @@ impl Updates {
         }
         let place = listed.platforms.get(self.system.platform).cloned().ok_or_else(odd)?;
         Ok(Some(Found { version: listed.version.trim_start_matches('v').into(), notes: listed.notes.chars().take(4000).collect(), place }))
+    }
+
+    /// The versions there were, the newest first. Nothing in it is run, so nobody has to have signed it.
+    pub async fn history(&self) -> Result<Value> {
+        let mut past = self.past.lock().await;
+        if let Some((_, kept)) = past.as_ref().filter(|(at, _)| at.elapsed() < HISTORY_KEPT) {
+            return Ok(json!(kept));
+        }
+        match self.ask_history().await {
+            Ok(all) => Ok(json!(past.insert((Instant::now(), all)).1)),
+            // What was there half an hour ago is still true.
+            Err(e) => past.as_ref().map(|(_, kept)| json!(kept)).ok_or(e),
+        }
+    }
+
+    async fn ask_history(&self) -> Result<Vec<Past>> {
+        let lost = || Error::new("update", "Past versions can't be shown right now. Try again later.");
+        let answer = open(&self.history).await.map_err(|e| if e.code == "offline" { Error::new("offline", "Couldn't load past versions. Check your internet connection.") } else { lost() })?;
+        let all: Vec<Release> = serde_json::from_slice(&api::read(answer, 4 * 1024 * 1024).await?).map_err(|_| lost())?;
+        let mut all: Vec<_> = all.into_iter().filter(|r| !r.draft && !r.prerelease).filter_map(|r| Some((number(&r.tag_name)?, r))).collect();
+        all.sort_by(|(a, _), (b, _)| b.cmp(a));
+        Ok(all.into_iter().map(|(version, r)| Past { version: version.to_string(), at: r.published_at, notes: notes_of(&r.body.unwrap_or_default()), link: r.html_url }).collect())
     }
 
     /// Downloads what was found, and keeps it if it's signed.
@@ -416,6 +456,39 @@ mod tests {
         assert_eq!((read("hearth-core").as_deref(), read("installed").as_deref()), (Some("new"), Some("")));
         assert!(!all.join("app.old").exists() && !all.join("app.new").exists());
         std::fs::remove_dir_all(&all).unwrap();
+    }
+
+    #[tokio::test]
+    async fn past_versions_are_told_in_order_and_kept_a_while() {
+        let release = |tag: &str, body: Value| json!({"tag_name": tag, "body": body, "published_at": "2027-01-01T22:20:50Z", "html_url": format!("https://github.com/x/{tag}"), "draft": tag == "v0.0.9", "prerelease": tag == "v0.0.8"});
+        let all = json!([
+            release("v0.0.2-beta", json!("Better.\r\n\r\nNew\r\n- One | two\r\n\r\n| | File | SHA-256 |\r\n| --- | --- | --- |\r\n| Windows | `x` | `y` |")),
+            release("v0.0.10", Value::Null), release("v0.0.9", json!("")), release("v0.0.8", json!("")), release("nightly", json!("")), release("v0.0.2", json!("Done.")),
+        ]).to_string();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}/", listener.local_addr().unwrap());
+        // Answers once, and is gone after that.
+        tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let _ = s.read(&mut vec![0; 4096]).await;
+            let _ = s.write_all(format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{all}", all.len()).as_bytes()).await;
+        });
+        let data = folder();
+        let mut one = app("http://127.0.0.1:1/", "0.0.2", &data);
+        one.history = at;
+        let told = one.history().await.unwrap();
+        let versions: Vec<_> = told.as_array().unwrap().iter().map(|v| v["version"].as_str().unwrap()).collect();
+        assert_eq!(versions, ["0.0.10", "0.0.2", "0.0.2-beta"]);
+        assert_eq!((told[0]["notes"].as_str(), told[2]["notes"].as_str()), (Some(""), Some("Better.\n\nNew\n- One | two")));
+        assert_eq!(one.history().await.unwrap(), told);
+        // Also once it's old, when nothing newer is to be had.
+        if let Some(long_ago) = Instant::now().checked_sub(HISTORY_KEPT) {
+            one.past.lock().await.as_mut().unwrap().0 = long_ago;
+            assert_eq!(one.history().await.unwrap(), told);
+        }
+        let mut none = app("http://127.0.0.1:1/", "0.0.2", &data);
+        none.history = "http://127.0.0.1:1/".into();
+        assert_eq!(none.history().await.unwrap_err().code, "offline");
     }
 
     #[tokio::test]
