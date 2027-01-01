@@ -13,8 +13,9 @@ Install it, for your account only
   cd hearth
   ./install.sh
 
-Then open Hearth from your menu, or run ~/.local/bin/hearth. It finds newer versions by itself, and
-installs one when you say so. To try it without installing, run ./hearth here instead.
+Then open Hearth from your menu, or run ~/.local/bin/hearth. It downloads newer versions by itself,
+and installs them the next time you open it. You can turn that off under App settings, Updates.
+To try it without installing, run ./hearth here instead.
 
 If it doesn't find your browser: HEARTH_BROWSER=/path/to/it ~/.local/bin/hearth
 

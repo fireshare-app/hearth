@@ -253,7 +253,7 @@ async fn main() {
     if let Some(folder) = std::env::var_os("FIRESHARE_DOWNLOADS") {
         app.save_in(folder.into());
     }
-    if pages.is_some() && app.setting("auto_update") == true && app.updates.install_waiting(false) {
+    if pages.is_some() && app.updates_itself() && app.updates.install_waiting(false) {
         std::process::exit(ANEW);
     }
     tokio::spawn(app.clone().run());

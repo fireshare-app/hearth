@@ -295,7 +295,7 @@ fn main() {
             let core = App::new(&app.path().app_config_dir()?, name, Box::new(SystemSecrets), places, emit);
             // Not when a link opened it, which would be lost.
             let quiet = std::env::args().any(|a| a == "--quiet");
-            if core.setting("auto_update") == true && std::env::args().skip(1).all(|a| a == "--quiet") && core.updates.install_waiting(quiet) {
+            if core.updates_itself() && std::env::args().skip(1).all(|a| a == "--quiet") && core.updates.install_waiting(quiet) {
                 std::process::exit(0);
             }
             tauri::async_runtime::spawn(core.clone().run());
