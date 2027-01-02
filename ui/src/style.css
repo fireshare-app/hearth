@@ -251,6 +251,8 @@ kbd { font: 600 11px 'Cascadia Mono', Consolas, monospace; }
 .moving-room, .moving-room * { cursor: grabbing !important; }
 .sidebar > footer { min-height: var(--foot); padding: 8px; border-top: 1px solid var(--line); }
 .offline { padding: 3px 10px 8px; font-size: 12.5px; color: var(--warn); }
+.room-trouble { margin: 16px 4px 0; padding: 11px 12px 12px; border: 1px solid var(--warn); border-radius: 10px; font-size: 12.5px; line-height: 1.45; color: var(--soft); overflow-wrap: anywhere; }
+.room-trouble b { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--warn); } .room-trouble p { margin-top: 4px; } .room-trouble .button { margin-top: 10px; }
 .voice-panel { display: flex; align-items: center; padding: 8px 6px 8px 12px; margin-bottom: 8px; border-radius: 11px; background: var(--raised); }
 .voice-panel .where { flex: 1; }
 .where b { display: flex; align-items: center; gap: 7px; color: var(--green); font-size: 13px; }

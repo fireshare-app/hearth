@@ -21,8 +21,9 @@ const MOST: usize = 4 * 1024 * 1024;
 pub enum Event {
     /// Connected; the server's "hello" follows as a Message.
     Online,
-    /// Not connected, and trying again.
-    Offline,
+    /// Not connected, and trying again. `blocked`: the server was reached, but whatever is in
+    /// front of it takes the WebSocket out of the request.
+    Offline { blocked: bool },
     Message(Value),
     /// The server no longer knows this device. It is over.
     SignedOut,
@@ -36,6 +37,8 @@ enum Ended {
     /// After a connection that worked, so the next try comes quickly.
     Dropped,
     Failed,
+    /// The server was asked for a WebSocket by something that left that part out.
+    Blocked,
     /// Nobody holds the connection any more.
     Unwanted,
 }
@@ -56,14 +59,16 @@ impl Rooms {
         let task = tokio::spawn(async move {
             let mut tries = 0u32;
             loop {
-                match once(&address, &token, &mut inbox, &events).await {
+                let ended = once(&address, &token, &mut inbox, &events).await;
+                let blocked = matches!(ended, Ended::Blocked);
+                match ended {
                     Ended::SignedOut => return events(Event::SignedOut),
                     Ended::NoRooms => return events(Event::NoRooms),
                     Ended::Unwanted => return,
                     Ended::Dropped => tries = 0,
-                    Ended::Failed => tries += 1,
+                    Ended::Failed | Ended::Blocked => tries += 1,
                 }
-                events(Event::Offline);
+                events(Event::Offline { blocked });
                 // What was typed while offline isn't sent later as if it were new.
                 while inbox.try_recv().is_ok() {}
                 // Spread out, so everyone doesn't come back to a restarted server at once.
@@ -113,6 +118,9 @@ async fn once(address: &Address, token: &str, inbox: &mut mpsc::Receiver<Value>,
         Ok(Some(Err(WsError::Http(answer)))) => return match answer.status().as_u16() {
             401 => Ended::SignedOut,
             403 | 404 => Ended::NoRooms,
+            // Upgrade Required: a proxy that doesn't pass WebSockets on, as Nginx Proxy Manager
+            // does until it is told to.
+            426 => Ended::Blocked,
             _ => Ended::Failed,
         },
         _ => return Ended::Failed,

@@ -7,7 +7,7 @@ import { forgetKept } from './kept'
 import { spaced } from './marks'
 import { mentions } from './mentions'
 import { type Kept, withNotices } from './notices'
-import { goneFrom, without } from './rooms'
+import { goneFrom, missed, without } from './rooms'
 import type { Attached, Game, InVoice, Me, Message, Person, Room, Route, Server, Uploader } from './types'
 
 /** `message`: one to bring into view there. */
@@ -25,6 +25,9 @@ export type PrefsTab = 'general' | 'voice' | 'sounds' | 'updates'
 export type Talk = { list: Message[]; quoted: Record<number, Message>; more: boolean; loaded: boolean }
 export type Live = {
   status: 'connecting' | 'online' | 'offline' | 'no_rooms'
+  /** Whether WebSockets are kept from the server, and how often connecting failed since it last worked. */
+  blocked: boolean
+  misses: number
   me: Me | null
   /** Why this version of the app and the server's can't work together. */
   unfit: Failure | null
@@ -150,7 +153,7 @@ export function useStore<T>(pick: (s: State) => T): T {
 }
 
 const NOTHING: Live = {
-  status: 'connecting', me: null, unfit: null, rooms: [], people: [], voice: {}, newest: {}, read: {}, mentions: {}, talk: {}, typing: {}, pins: {},
+  status: 'connecting', blocked: false, misses: 0, me: null, unfit: null, rooms: [], people: [], voice: {}, newest: {}, read: {}, mentions: {}, talk: {}, typing: {}, pins: {},
   share: { height: 1080, fps: 60, mbps: 8 },
   // A server from before there was a choice says nothing of it.
   routes: { share: 'server', voice: 'server' }, stun: [],
@@ -213,7 +216,7 @@ export const cantWrite = (me: Me | null) => (me?.restriction ? (me.restriction.k
 // ---- servers ----------------------------------------------------------------------------------
 
 export async function start() {
-  listen<{ server: string; is: string; message?: Incoming }>('rooms', (e) => heard(e.server, e.is, e.message))
+  listen<{ server: string; is: string; message?: Incoming; blocked?: boolean }>('rooms', (e) => heard(e.server, e.is, e.message, e.blocked))
   listen<{ server: string }>('signed_out', ({ server }) => {
     const s = state.servers.find((x) => x.id === server)
     set({ servers: state.servers.map((x) => (x.id === server ? { ...x, signed_in: false } : x)) })
@@ -384,11 +387,11 @@ function roomsNow(id: string, rooms: Room[]) {
   })
 }
 
-function heard(id: string, is: string, m?: Incoming) {
+function heard(id: string, is: string, m?: Incoming, blocked = false) {
   if (is === 'offline') {
     pending.forEach((done) => done('Not sent: the server can\'t be reached.'))
     pending.clear()
-    return setLive(id, (l) => ({ status: l.status === 'connecting' || l.status === 'no_rooms' ? l.status : 'offline', voice: {} }))
+    return setLive(id, (l) => ({ ...missed(l, blocked), voice: {} }))
   }
   if (is === 'no_rooms') return setLive(id, { status: 'no_rooms' })
   if (is !== 'message' || !m) return
@@ -399,7 +402,7 @@ function heard(id: string, is: string, m?: Incoming) {
     case 'hello':
       if (liveOf(state, id).status === 'offline') void refresh(id)
       roomsNow(id, m.rooms ?? [])
-      setLive(id, { status: 'online', me: m.me ?? null, people: m.people ?? [], voice: m.voice ?? {}, routes: m.routes ?? NOTHING.routes, stun: m.stun ?? [] })
+      setLive(id, { status: 'online', blocked: false, misses: 0, me: m.me ?? null, people: m.people ?? [], voice: m.voice ?? {}, routes: m.routes ?? NOTHING.routes, stun: m.stun ?? [] })
       if (left) sayLeft(id)
       return void catchUp(id)
     case 'rooms': return roomsNow(id, m.rooms ?? [])

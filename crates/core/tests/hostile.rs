@@ -228,3 +228,16 @@ async fn the_rooms_end_when_the_server_says_so() {
         assert!(!rooms.send(serde_json::json!({"type": "nonsense"})));
     }
 }
+
+#[tokio::test]
+async fn a_proxy_that_blocks_websockets_is_told_from_a_server_that_is_down() {
+    for (status, blocked) in [("426 Upgrade Required", true), ("502 Bad Gateway", false), ("200 OK", false)] {
+        let (a, _) = server(move |_| answer(status, "", "")).await;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let _rooms = Rooms::connect(a, "fsd_t".into(), move |e| { let _ = tx.send(e); });
+        // And again: it goes on trying, for when it was set right.
+        for _ in 0..2 {
+            assert_eq!(rx.recv().await, Some(Event::Offline { blocked }), "{status}");
+        }
+    }
+}

@@ -1,6 +1,6 @@
 import { type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode, useRef, useState } from 'react'
 import { RecordingDock } from './CapturePages'
-import { LINUX, MAC } from './bridge'
+import { host, LINUX, MAC } from './bridge'
 import { openCapture, useCapture } from './capture'
 import { EditProfile } from './EditProfile'
 import { useHasGames } from './Games'
@@ -10,6 +10,7 @@ import { markOf, noticesOf } from './notices'
 import { ask, can, go, has, isUnread, liveOf, mentionsIn, open, openInbox, openPrefs, type Page, set, setLive, tell, useLive, useStore } from './store'
 import { usePersonMenu } from './PersonMenu'
 import { lastTalk, unreadOf, usePrivate, waitingPCs } from './private'
+import { roomTrouble } from './rooms'
 import { DeleteRoom, useRoomTools } from './RoomTools'
 import { useServerMenu } from './ServerMenu'
 import { SharePicker } from './SharePicker'
@@ -180,6 +181,7 @@ function MyArea({ server }: { server: Server }) {
   const closed = useRef(0)
   const mine = STATUSES.find((s) => s.value === me?.status) ?? STATUSES[0]
   const online = status === 'online'
+  const trouble = useStore((s) => roomTrouble(liveOf(s, server.id)))
   const choose = (value: Status) => {
     setAt(null)
     if (me) setLive(server.id, { me: { ...me, status: value } })
@@ -194,7 +196,7 @@ function MyArea({ server }: { server: Server }) {
     <>
       <button ref={ref} type="button" className="myself" disabled={!me} aria-haspopup="menu" title="Status and profile" onClick={show}>
         {me && <Avatar server={server.id} who={me} size={34} dot={online && mine.dot} />}
-        <span><b>{me?.name ?? server.username}</b><small>{online ? mine.name : status === 'no_rooms' ? 'Signed in' : 'Connecting…'}</small></span>
+        <span><b>{me?.name ?? server.username}</b><small>{online ? mine.name : status === 'no_rooms' ? 'Signed in' : trouble ? 'Offline' : 'Connecting…'}</small></span>
       </button>
       {at && me && (
         <ContextMenu at={at} label={me.name} onClose={() => { closed.current = Date.now(); setAt(null) }}>
@@ -214,11 +216,11 @@ const GamesItem = ({ server }: { server: string }) => useHasGames(server) && <It
 
 /** Voice, and who one is here, under any list of a server's. */
 export function Foot({ server }: { server: Server }) {
-  const status = useLive(server.id).status
+  const live = useLive(server.id)
   const v = useVoice()
   return (
     <footer>
-      {status === 'offline' && <p className="offline" role="status">Reconnecting to {server.name}…</p>}
+      {live.status === 'offline' && !roomTrouble(live) && <p className="offline" role="status">Reconnecting to {server.name}…</p>}
       <RecordingDock />
       <VoicePanel />
       <div className="me">
@@ -228,6 +230,27 @@ export function Foot({ server }: { server: Server }) {
         <IconButton icon="sliders" label="Server settings" onClick={() => open(server.id, { at: 'settings', tab: 'devices' })} />
       </div>
     </footer>
+  )
+}
+
+const PROXY_HELP = 'https://docs.fireshare.net/reference/hearth/#behind-a-reverse-proxy'
+
+/** Why the rooms aren't there, and what whoever runs the server can do about it. */
+function RoomTrouble({ server }: { server: Server }) {
+  const live = useLive(server.id)
+  const why = roomTrouble(live)
+  if (!why) return null
+  const says = why === 'blocked'
+    ? live.me?.admin ? 'The reverse proxy in front of this server is blocking WebSockets, which rooms need. Turn them on in its settings.'
+      : `${server.name} is blocking the connection that rooms need. Ask whoever runs it to turn on WebSockets in their reverse proxy.`
+    : live.me?.admin ? 'If this server is behind a reverse proxy, check that WebSockets are turned on there.'
+      : `If this goes on, tell whoever runs ${server.name}.`
+  return (
+    <div className="room-trouble" role="status">
+      <b><Icon name="warn" size={16} />Rooms can't connect</b>
+      <p>{says} Hearth keeps trying.</p>
+      {live.me?.admin && <Button className="small" icon="external" onClick={() => host.openLink(PROXY_HELP)}>How to fix it</Button>}
+    </div>
   )
 }
 
@@ -259,6 +282,7 @@ export function Sidebar({ server }: { server: Server }) {
           <GamesItem key={server.id} server={server.id} />
           {(uploads > 0 || at === 'upload') && <Item page={{ at: 'upload' }} icon="upload" name="Uploads" count={uploads ? String(uploads) : undefined} />}
         </div>
+        <RoomTrouble server={server} />
         {live.status !== 'no_rooms' && (
           <>
             {(text.length > 0 || manages) && section('Rooms', 'text')}
