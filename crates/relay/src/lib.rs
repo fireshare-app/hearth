@@ -39,6 +39,8 @@ const KNOW_OUTSIDE: Duration = Duration::from_millis(1500);
 const EACH: usize = 3;
 /// How often the source is asked for a whole picture at most: each is many times the size of others.
 const AFRESH: Duration = Duration::from_millis(400);
+/// Of those who can't get it any other way.
+const MOST_ONLY: usize = 64;
 const MOST_OFFER: usize = 14 * 1024;
 const MOST_CANDIDATES: usize = 20;
 
@@ -80,7 +82,8 @@ pub enum No {
 enum Ask {
     Source { offer: String, answer: oneshot::Sender<Option<String>> },
     SourceOver,
-    Watch { user: u64, sid: String, offer: String, answer: oneshot::Sender<Result<String, No>> },
+    Watch { user: u64, sid: String, offer: String, only: bool, answer: oneshot::Sender<Result<String, No>> },
+    Most(usize),
     Leave { user: u64, sid: String },
     Keep(HashSet<u64>),
     Offer { answer: oneshot::Sender<Option<String>> },
@@ -133,11 +136,17 @@ impl Relay {
     }
 
     /// Someone's app wants to watch: its offer, and the answer for it. `sid` tells what the same
-    /// person watches in several places apart.
-    pub async fn watch(&self, user: u64, sid: &str, offer: &str) -> Result<String, No> {
+    /// person watches in several places apart. `only`: the server can't get it to them, so they
+    /// are let in past the limit.
+    pub async fn watch(&self, user: u64, sid: &str, offer: &str, only: bool) -> Result<String, No> {
         let (tx, rx) = oneshot::channel();
-        let _ = self.asks.send(Ask::Watch { user, sid: sid.into(), offer: offer.into(), answer: tx });
+        let _ = self.asks.send(Ask::Watch { user, sid: sid.into(), offer: offer.into(), only, answer: tx });
         rx.await.unwrap_or(Err(No::Over))
+    }
+
+    /// How many get it from here at once from now on. Whoever does already goes on.
+    pub fn most(&self, most: usize) {
+        let _ = self.asks.send(Ask::Most(most));
     }
 
     pub fn leave(&self, user: u64, sid: &str) {
@@ -206,7 +215,7 @@ struct Source {
 
 /// An offer that waits for this PC's address outside.
 enum Waiting {
-    Watch { user: u64, sid: String, offer: String, answer: oneshot::Sender<Result<String, No>> },
+    Watch { user: u64, sid: String, offer: String, only: bool, answer: oneshot::Sender<Result<String, No>> },
     Server { answer: oneshot::Sender<Option<String>> },
 }
 
@@ -325,7 +334,8 @@ impl Engine {
                 let _ = answer.send(self.take_source(&offer).await);
             }
             Ask::SourceOver => self.source = None,
-            Ask::Watch { user, sid, offer, answer } => self.waiting.push(Waiting::Watch { user, sid, offer, answer }),
+            Ask::Watch { user, sid, offer, only, answer } => self.waiting.push(Waiting::Watch { user, sid, offer, only, answer }),
+            Ask::Most(most) => self.options.most = most,
             Ask::Offer { answer } => self.waiting.push(Waiting::Server { answer }),
             Ask::Leave { user, sid } => self.end(|to| *to == To::Person(user, sid.clone())).await,
             Ask::Keep(users) => {
@@ -393,8 +403,8 @@ impl Engine {
         }
         for waiting in std::mem::take(&mut self.waiting) {
             match waiting {
-                Waiting::Watch { user, sid, offer, answer } => {
-                    let _ = answer.send(self.let_watch(user, sid, &offer).await);
+                Waiting::Watch { user, sid, offer, only, answer } => {
+                    let _ = answer.send(self.let_watch(user, sid, &offer, only).await);
                 }
                 Waiting::Server { answer } => {
                     let mut rtc = self.reachable();
@@ -415,7 +425,7 @@ impl Engine {
         }
     }
 
-    async fn let_watch(&mut self, user: u64, sid: String, offer: &str) -> Result<String, No> {
+    async fn let_watch(&mut self, user: u64, sid: String, offer: &str, only: bool) -> Result<String, No> {
         if !self.allowed.contains(&user) {
             return Err(No::Stranger);
         }
@@ -426,7 +436,7 @@ impl Engine {
         let own = self.options.own;
         let people = self.outs.iter().filter(|o| o.to != To::Server);
         let others = people.clone().filter(|o| !matches!(o.to, To::Person(u, _) if u == own)).count();
-        if (others >= self.options.most && user != own) || people.filter(|o| matches!(o.to, To::Person(u, _) if u == user)).count() >= EACH {
+        if (others >= self.options.most.max(if only { MOST_ONLY } else { 0 }) && user != own) || people.filter(|o| matches!(o.to, To::Person(u, _) if u == user)).count() >= EACH {
             return Err(No::Full);
         }
         let offer = SdpOffer::from_sdp_string(&plain(offer).ok_or(No::Odd)?).map_err(|_| No::Odd)?;

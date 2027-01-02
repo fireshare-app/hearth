@@ -2,6 +2,7 @@
 // address, and it can call none of the app's commands.
 import '../voice/freeze'
 import type { FromVoice, ToVoice } from '../voice/messages'
+import { NO_WAY } from '../voice/ways'
 import { VOICE } from './bridge'
 import { type FromStream, type Stream, STREAMS, type ToStream } from './streams'
 import './popout.css'
@@ -85,7 +86,7 @@ function showStream(title: string, { key, own, volume }: Stream) {
     if (m.state === 'playing' || m.state === 'ended') app.postMessage({ ask: key, direct: m.state === 'playing' } satisfies FromStream)
     // The app knows whether it may come over the server instead.
     if (m.state === 'ended' && m.why === 'direct') return app.postMessage({ ask: key, server: true } satisfies FromStream)
-    if (m.state === 'ended') return m.why === 'over' ? say('They stopped sharing.') : say('The shared screen was cut off.', true)
+    if (m.state === 'ended') return m.why === 'over' ? say('They stopped sharing.') : say(m.why === 'never' ? NO_WAY : 'The shared screen was cut off.', true)
     say({ waiting: 'Connecting…', reconnecting: 'Reconnecting…', playing: '' }[m.state])
   })
   slider.addEventListener('input', () => tell({ do: 'watch_volume', value: +slider.value }))

@@ -2,6 +2,7 @@
 // frame (voice/voice.ts), which does the actual talking.
 import { useSyncExternalStore } from 'react'
 import { type Chime, type Device, type Ended, type FromVoice, type Hold, QUIETEST, type Signal, type Sound, type ToVoice } from '../voice/messages'
+import { NO_WAY } from '../voice/ways'
 import { call, failure, host, listen, MAC, type OutWindow, VOICE } from './bridge'
 import type { InVoice, Me, Message, Route } from './types'
 import { leftover } from './leftover'
@@ -22,6 +23,9 @@ export type Voice = {
   ms: number | null; over: 'udp' | 'tcp' | null
   /** Who can't be heard here, nor hears this PC: there is no direct way between them, and no other. */
   apart: number[]
+  /** Whether the server's voice is reached from here, where being in a room doesn't hang on that.
+   *  Null while that isn't known, and where it does, or there is none. */
+  byServer: boolean | null
   mic: 'ok' | 'blocked' | 'none' | 'busy'
   watching: Watching | null; watchVolume: number
   sharing: Sharing | null
@@ -33,7 +37,7 @@ export type Voice = {
 }
 
 let v: Voice = {
-  server: null, room: null, state: 'off', muted: false, deaf: false, talking: false, speaking: [], ms: null, over: null, apart: [], mic: 'ok',
+  server: null, room: null, state: 'off', muted: false, deaf: false, talking: false, speaking: [], ms: null, over: null, apart: [], byServer: null, mic: 'ok',
   watching: null, watchVolume: 1, sharing: null, mics: [], speakers: [], level: null, open: true,
 }
 const watchers = new Set<() => void>()
@@ -81,8 +85,9 @@ export async function join(server: string, room: number, andWatch: number | null
   }
   if (v.state !== 'off') await leave(true)
   wanted = andWatch
-  set({ server, room, state: 'joining', speaking: [], ms: null, over: null, apart: [], mic: 'ok', watching: null })
+  set({ server, room, state: 'joining', speaking: [], ms: null, over: null, apart: [], byServer: null, mic: 'ok', watching: null })
   holdPlace(server)
+  withServer = true
   tries = 0
   setTimeout(() => {
     if (isReady || v.state === 'off') return
@@ -108,25 +113,38 @@ export function goWatch(server: string, room: number, user: number) {
 }
 
 let tries = 0
-/** Whether voice goes only from app to app here. Then the service keeps who is in the room, by
- *  what each app tells it, and not LiveKit. */
-let onlyDirect = false
-const sayVoice = () => { if (onlyDirect && v.server && v.room) void tell(v.server, { type: 'voice', on: true, room: v.room, muted: v.muted || v.deaf }).catch(() => {}) }
+/** Whether the service keeps who is in the room by what each app tells it, and not by whom LiveKit
+ *  has. So it is where voice goes only from app to app, and on newer servers where it may. */
+let says = false
+/** Whether LiveKit has a part in it. */
+let withServer = true
+const sayVoice = () => { if (says && v.server && v.room) void tell(v.server, { type: 'voice', on: true, room: v.room, muted: v.muted || v.deaf }).catch(() => {}) }
 /** Whether this room was got into, and who else is in it as far as was last heard. */
 let was = false
 let there: InVoice[] | null = null
+type Pass = { token?: string; route?: Route; stun?: string[]; says?: boolean }
+const askPass = (server: string, room: number) => ask<Pass>(server, `/api/rooms/${room}/voice`, { method: 'POST', body: { direct: true, says: true } })
+const wayOf = (server: string, { token }: Pass) => (token ? { url: socket(server), token } : {})
+/** For another try at the server's way. Without a pass, the frame asks again later. */
+async function passAgain() {
+  const { server, room } = v
+  if (!server || !room) return
+  const pass = await askPass(server, room).catch(() => ({}))
+  if (v.server === server && v.room === room) say({ do: 'server', ...wayOf(server, pass) })
+}
 async function enter() {
   const { server, room } = v
   if (!server || !room) return
   const still = () => v.server === server && v.room === room && v.state !== 'off'
   try {
-    const pass = await ask<{ token?: string; route?: Route; stun?: string[] }>(server, `/api/rooms/${room}/voice`, { method: 'POST', body: { direct: true } })
+    const pass = await askPass(server, room)
     if (!still()) return
     const { me, voice } = liveOf(get(), server)
     const direct = pass.route && pass.route !== 'server' && me ? { me: me.id, stun: pass.stun ?? [], people: (voice[room] ?? []).map((p) => p.user) } : undefined
-    onlyDirect = pass.route === 'direct'
+    withServer = pass.route !== 'direct'
+    says = pass.says === true || !withServer
     sayVoice()
-    say({ do: 'join', ...(pass.token && { url: socket(server), token: pass.token }), direct, sound: toSend(), muted: silent(), deaf: v.deaf, volumes: { ...volumesHere() } })
+    say({ do: 'join', ...wayOf(server, pass), direct, both: says && withServer, sound: toSend(), muted: silent(), deaf: v.deaf, volumes: { ...volumesHere() } })
   } catch (e) {
     if (!still()) return
     // A server that restarts is given a little time; one that says no isn't asked again.
@@ -179,19 +197,18 @@ function off(quiet = false) {
   popIn()
   stopDirect('app')
   say({ do: 'leave' })
-  if (onlyDirect && v.server) void tell(v.server, { type: 'voice', on: false }).catch(() => {})
-  onlyDirect = false
+  if (says && v.server) void tell(v.server, { type: 'voice', on: false }).catch(() => {})
+  says = false
   letGo()
   host.inVoice(false)
-  set({ server: null, room: null, state: 'off', speaking: [], watching: null, ms: null, over: null, apart: [], talking: false })
+  set({ server: null, room: null, state: 'off', speaking: [], watching: null, ms: null, over: null, apart: [], byServer: null, talking: false })
 }
 export async function leave(quiet = false) {
   const { server, room } = v
-  const wasDirect = onlyDirect
   off(quiet)
   const me = server && liveOf(get(), server).me
   // So it is over for the others at once, also when this app's line is slow to close.
-  if (server && room && me && !wasDirect) await ask(server, `/api/rooms/${room}/voice/${me.id}`, { method: 'DELETE' }).catch(() => {})
+  if (server && room && me && withServer) await ask(server, `/api/rooms/${room}/voice/${me.id}`, { method: 'DELETE' }).catch(() => {})
 }
 
 export function mute(on = !v.muted) {
@@ -239,9 +256,11 @@ const APART = 'Your PC and theirs can\'t connect directly, and this server doesn
 async function watchPass(server: string, room: number, user: number, byServer = false): Promise<ToVoice> {
   const { routes, stun } = liveOf(get(), server)
   const volume = isMe(user) ? 0 : v.watchVolume // one's own is heard already
-  if (routes.share !== 'server' && !byServer) return { do: 'watch', stun, user, volume }
+  if (routes.share !== 'server' && !byServer) return { do: 'watch', stun, only: v.byServer === false, user, volume }
   if (routes.share === 'direct') throw { code: 'apart', text: APART }
-  const { token } = await ask<{ token: string }>(server, `/api/rooms/${room}/watch`, { method: 'POST', body: { user } })
+  // It would only be waited for.
+  if (v.byServer === false) throw { code: 'apart', text: NO_WAY }
+  const { token } = await ask<{ token: string }>(server, `/api/rooms/${room}/watch`, { method: 'POST', body: { user, says: true } })
   return { do: 'watch', url: socket(server), token, again: routes.share !== 'server', user, volume }
 }
 
@@ -372,7 +391,10 @@ export async function share(what: { source: object; sound: string; height: numbe
     set({ sharing: null })
     throw e
   }
+  sayReach()
 }
+/** Who shares sends to more people directly while the server can't pass it on. */
+const sayReach = () => { if (v.sharing && v.byServer !== null) void call('share_reach', { server: v.byServer }).catch(() => {}) }
 export const stopSharing = () => call('share_stop').catch(complain)
 
 function shareNews({ event: e }: ShareNews) {
@@ -443,7 +465,7 @@ function hearOf(old: InVoice[], now: InVoice[]) {
 /** What the service says that has to do with going from app to app. */
 function directNews(server: string, m: NonNullable<News['message']>) {
   if (m.type === 'share_end' && m.text && server === v.server) return note(m.text, true)
-  if (m.type === 'voice_end' && server === v.server && onlyDirect) {
+  if (m.type === 'voice_end' && server === v.server && says) {
     off()
     return note(m.why === 'refused' && m.text ? m.text : m.why === 'elsewhere' ? ENDED.elsewhere : ENDED.removed, true)
   }
@@ -456,7 +478,7 @@ function directNews(server: string, m: NonNullable<News['message']>) {
   if (m.type === 'hello') {
     // It may have forgotten while there was no connection.
     for (const d of direct.values()) if (d.server === server) sayWatch(server, d.user, true)
-    if (server === v.server && onlyDirect && v.state !== 'joining') {
+    if (server === v.server && says && v.state !== 'joining') {
       sayVoice()
       set({ state: 'on' })
     }
@@ -499,9 +521,9 @@ function roomsNews({ server, is, message: m }: News) {
   // Whoever came or went while the server couldn't be reached isn't news once it can.
   if (is === 'offline' && server === v.server) {
     there = null
-    if (onlyDirect && v.state === 'on') set({ state: 'reconnecting' })
+    if (says && v.state === 'on') set({ state: 'reconnecting' })
   }
-  if (is === 'no_rooms' && server === v.server && onlyDirect) return off()
+  if (is === 'no_rooms' && server === v.server && says) return off()
   if (is !== 'message' || !m) return
   directNews(server, m)
   if (m.type === 'message' && m.message) {
@@ -534,7 +556,7 @@ const ENDED: Record<Ended, string> = {
 
 export function begin() {
   listen<News>('rooms', roomsNews)
-  listen<{ server: string }>('signed_out', ({ server }) => { if (server === v.server && onlyDirect) off() })
+  listen<{ server: string }>('signed_out', ({ server }) => { if (server === v.server && says) off() })
   listen<{ server: string }>('unfit', ({ server }) => { if (server === v.server) off() })
   listen<ShareNews>('share', shareNews)
   startPageShare()
@@ -586,6 +608,11 @@ export function begin() {
       case 'speaking': return set({ speaking: m.users })
       case 'line': return set({ ms: m.ms, over: m.over })
       case 'apart': return set({ apart: m.users })
+      case 'server':
+        if (v.state === 'off') return
+        set({ byServer: m.on })
+        return sayReach()
+      case 'pass': return void passAgain()
       case 'signal': return v.server ? signalTo(v.server, m.to, m.data) : undefined
       case 'mic':
         set({ mic: m.ok ? 'ok' : m.why ?? 'none' })
@@ -598,7 +625,7 @@ export function begin() {
         stopDirect('app')
         if (m.why === 'direct') return void watch(m.user, true)
         set({ watching: null })
-        if (m.why !== 'removed' && !(m.why === 'over' && isMe(m.user))) note(m.why === 'over' ? 'They stopped sharing.' : 'The shared screen was cut off.', m.why !== 'over')
+        if (m.why !== 'removed' && !(m.why === 'over' && isMe(m.user))) note(m.why === 'over' ? 'They stopped sharing.' : m.why === 'never' ? NO_WAY : 'The shared screen was cut off.', m.why !== 'over')
         return
       case 'devices': return set({ mics: m.mics, speakers: m.speakers, calls: m.calls })
       case 'level': return set({ level: m.value, open: m.open })

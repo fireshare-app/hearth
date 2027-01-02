@@ -130,7 +130,7 @@ async fn source(relay: &Relay) -> Peer {
 async fn watch(relay: &Relay, user: u64, sid: &str) -> Result<Peer, No> {
     let mut peer = Peer::new(own()).await;
     let (offer, pending) = peer.offer(Direction::RecvOnly);
-    let answer = relay.watch(user, sid, &offer).await?;
+    let answer = relay.watch(user, sid, &offer, false).await?;
     peer.rtc.sdp_api().accept_answer(pending, SdpAnswer::from_sdp_string(&answer).unwrap()).unwrap();
     Ok(peer)
 }
@@ -196,20 +196,28 @@ async fn a_screen_reaches_all_who_watch() {
 async fn who_may_not() {
     let (relay, _) = relay(4).await;
     let offer = Peer::new(own()).await.offer(Direction::RecvOnly).0;
-    assert_eq!(relay.watch(1, "a", &offer).await, Err(No::Stranger));
+    assert_eq!(relay.watch(1, "a", &offer, false).await, Err(No::Stranger));
     relay.keep((1..9).collect());
-    assert_eq!(relay.watch(1, "a", "hello").await, Err(No::Odd));
+    assert_eq!(relay.watch(1, "a", "hello", false).await, Err(No::Odd));
     for sid in ["a", "b", "c", "c"] {
-        assert!(relay.watch(1, sid, &offer).await.is_ok(), "{sid}");
+        assert!(relay.watch(1, sid, &offer, false).await.is_ok(), "{sid}");
     }
     // No more for one person, though there is room for another.
-    assert_eq!(relay.watch(1, "d", &offer).await, Err(No::Full));
-    assert!(relay.watch(2, "a", &offer).await.is_ok());
-    assert_eq!(relay.watch(3, "a", &offer).await, Err(No::Full));
+    assert_eq!(relay.watch(1, "d", &offer, false).await, Err(No::Full));
+    assert!(relay.watch(2, "a", &offer, false).await.is_ok());
+    assert_eq!(relay.watch(3, "a", &offer, false).await, Err(No::Full));
     relay.keep((1..10).collect());
-    assert!(relay.watch(9, "a", &offer).await.is_ok(), "one's own takes nobody's place");
+    assert!(relay.watch(9, "a", &offer, false).await.is_ok(), "one's own takes nobody's place");
+    // Whoever can't get it from the server is let in all the same, but no more often than others.
+    assert!(relay.watch(4, "a", &offer, true).await.is_ok());
+    assert_eq!(relay.watch(1, "d", &offer, true).await, Err(No::Full));
+    relay.leave(4, "a");
     relay.leave(1, "b");
-    assert!(relay.watch(3, "a", &offer).await.is_ok());
+    assert!(relay.watch(3, "a", &offer, false).await.is_ok());
+    // And everyone, once the server can't be reached from here to pass it on.
+    assert_eq!(relay.watch(5, "a", &offer, false).await, Err(No::Full));
+    relay.most(64);
+    assert!(relay.watch(5, "a", &offer, false).await.is_ok());
     for (method, token, status) in [("POST", "guess", "403"), ("DELETE", "", "403"), ("GET", relay.token.as_str(), "405"), ("POST", relay.token.as_str(), "400")] {
         assert!(http(&relay.url, method, token, "no offer").await.starts_with(&format!("HTTP/1.1 {status}")), "{method}");
     }
