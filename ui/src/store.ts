@@ -48,6 +48,8 @@ export type Live = {
   routes: { share: Route; voice: Route }
   /** Who tells this PC how it is seen from outside, for connecting directly. */
   stun: string[]
+  /** Whether the server goes by what apps say of who is in voice, also where sound goes over it too. */
+  says: boolean
 }
 
 export type Sending = {
@@ -156,7 +158,7 @@ const NOTHING: Live = {
   status: 'connecting', blocked: false, misses: 0, me: null, unfit: null, rooms: [], people: [], voice: {}, newest: {}, read: {}, mentions: {}, talk: {}, typing: {}, pins: {},
   share: { height: 1080, fps: 60, mbps: 8 },
   // A server from before there was a choice says nothing of it.
-  routes: { share: 'server', voice: 'server' }, stun: [],
+  routes: { share: 'server', voice: 'server' }, stun: [], says: false,
 }
 export const liveOf = (s: State, id: string | null): Live => (id && s.live[id]) || NOTHING
 export const useLive = (id: string | null) => useStore((s) => liveOf(s, id))
@@ -368,7 +370,7 @@ export function hidePreview(which: string, hide: boolean) {
 type Incoming = {
   type: string; nonce?: string; message?: Message; quoted?: Message; id?: number; room?: number; user?: number; code?: string; text?: string
   rooms?: Room[]; people?: Person[]; voice?: Record<number, InVoice[]>; me?: Me
-  routes?: Live['routes']; stun?: string[]
+  routes?: Live['routes']; stun?: string[]; says?: boolean
   reactions?: Message['reactions']; pinned?: boolean
 }
 
@@ -402,7 +404,7 @@ function heard(id: string, is: string, m?: Incoming, blocked = false) {
     case 'hello':
       if (liveOf(state, id).status === 'offline') void refresh(id)
       roomsNow(id, m.rooms ?? [])
-      setLive(id, { status: 'online', blocked: false, misses: 0, me: m.me ?? null, people: m.people ?? [], voice: m.voice ?? {}, routes: m.routes ?? NOTHING.routes, stun: m.stun ?? [] })
+      setLive(id, { status: 'online', blocked: false, misses: 0, me: m.me ?? null, people: m.people ?? [], voice: m.voice ?? {}, routes: m.routes ?? NOTHING.routes, stun: m.stun ?? [], says: m.says === true })
       if (left) sayLeft(id)
       return void catchUp(id)
     case 'rooms': return roomsNow(id, m.rooms ?? [])

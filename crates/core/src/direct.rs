@@ -29,6 +29,16 @@ pub struct Direct {
     live: AtomicBool,
     said: Mutex<Option<Instant>>,
     needed: watch::Sender<bool>,
+    forced: bool,
+}
+
+impl Direct {
+    /// Whether this PC gets through to the server's voice. Without, nobody can be left to it.
+    pub(crate) fn reach(&self, server: bool) {
+        if !self.forced {
+            self.relay.most(if server { WITH_A_SERVER } else { WITHOUT });
+        }
+    }
 }
 
 /// What the rooms connection last said of who this is and who is in voice.
@@ -89,7 +99,7 @@ impl App {
         }).await.map_err(|_| Error::new("share", "The app could not open a connection for others to watch over. Security software may be holding it back."))?;
         relay.keep(lately.users(room));
         let (needed, needs) = watch::channel(false);
-        let direct = Arc::new(Direct { server: server.into(), room, relay, live: false.into(), said: Mutex::new(None), needed });
+        let direct = Arc::new(Direct { server: server.into(), room, relay, live: false.into(), said: Mutex::new(None), needed, forced });
         if !forced {
             tokio::spawn(over_the_server(Arc::downgrade(self), Arc::downgrade(&direct), needs, lost));
         }
@@ -128,10 +138,11 @@ impl App {
                 let sid = data["sid"].as_str().filter(|s| s.len() <= 40).unwrap_or_default().to_string();
                 match data["kind"].as_str() {
                     Some("watch") => {
+                        let only = data["only"] == true;
                         let (app, server, offer) = (self.clone(), server.to_string(), data["sdp"].as_str().unwrap_or_default().to_string());
                         tokio::spawn(async move {
                             let answer = match &direct {
-                                Some(d) => d.relay.watch(from, &sid, &offer).await,
+                                Some(d) => d.relay.watch(from, &sid, &offer, only).await,
                                 None => Err(No::Over),
                             };
                             let data = match answer {

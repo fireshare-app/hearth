@@ -298,6 +298,12 @@ impl App {
                 Ok(Value::Null)
             }
             "share_start" => self.start_share(args(a)?).await,
+            "share_reach" => {
+                if let Some(d) = self.direct.lock().unwrap().as_ref() {
+                    d.reach(a["server"] == true);
+                }
+                Ok(Value::Null)
+            }
             // The two of a share that the interface sends: what WHIP is to the sharing program.
             "share_offer" => {
                 let offer = a["offer"].as_str().filter(|o| o.len() <= 64 * 1024).ok_or_else(|| Error::new("args", "That isn't an offer."))?;

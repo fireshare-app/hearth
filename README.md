@@ -290,7 +290,7 @@ Library, accounts and messages always go through your server. Its owner chooses 
 | Route | What happens | IP addresses | Default for |
 | --- | --- | --- | --- |
 | `server` | Everything passes through the server | Hidden from other members | Voice |
-| `prefer-direct` | Straight from PC to PC where that works, and through the server where it doesn't | Visible to the people you connect to | Shared screens |
+| `prefer-direct` | Straight from PC to PC where that works, and through the server where it doesn't. Only those others need its voice ports | Visible to the people you connect to | Shared screens |
 | `direct` | Only from PC to PC, so no voice ports are needed | Visible to the people you connect to | |
 
 **The `server` route protects everyone's IP address.** People only ever connect to the server, so members never see each other's address. Voice works this way by default. To protect shared screens too, set this on a server you host:

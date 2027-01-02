@@ -44,7 +44,7 @@ export class Screen {
   private over = false
   private late: number
 
-  constructor(readonly user: number, stun: string[], private send: (data: Signal) => void, private told: Told) {
+  constructor(readonly user: number, stun: string[], private only: boolean, private send: (data: Signal) => void, private told: Told) {
     const pc = this.pc = new RTCPeerConnection({ iceServers: servers(stun), bundlePolicy: 'max-bundle' })
     this.late = window.setTimeout(() => this.fail(), THROUGH)
     pc.ontrack = (e) => { if (!this.over) told.track(e.track) }
@@ -67,7 +67,7 @@ export class Screen {
     const kinds = RTCRtpReceiver.getCapabilities('video')?.codecs.filter((c) => /^video\/rtx$/i.test(c.mimeType) || (/^video\/h264$/i.test(c.mimeType) && c.sdpFmtpLine?.includes('packetization-mode=1')))
     if (kinds?.length) video.setCodecPreferences(kinds)
     const sdp = await described(this.pc, await this.pc.createOffer())
-    if (!this.over) this.send({ kind: 'watch', sid: this.sid, sdp })
+    if (!this.over) this.send({ kind: 'watch', sid: this.sid, sdp, ...(this.only && { only: true }) })
   }
 
   signal(data: Signal) {

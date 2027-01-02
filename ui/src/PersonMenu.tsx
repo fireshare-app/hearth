@@ -49,7 +49,7 @@ function PersonMenu({ server, room, person, at, onClose }: { server: string; roo
       {person.sharing && here && v.state === 'on' && item('popout', me ? 'Your stream in its own window' : 'Their screen in its own window', () => void popOutScreen(person.user))}
       {who && item('user', 'Profile', () => go({ at: 'profile', username: who.username }))}
       {!me && who && canWrite(server, who.id) && item('lock', 'Private message', () => openInbox(server, who.id))}
-      {!me && live.me?.moderator && item('hangup', 'Remove from voice', () => void (live.routes.voice === 'direct' ? tell(server, { type: 'mod', action: 'kick', user: person.user }) : ask(server, `/api/rooms/${room}/voice/${person.user}`, { method: 'DELETE' })).catch(complain), true)}
+      {!me && live.me?.moderator && item('hangup', 'Remove from voice', () => void (live.says || live.routes.voice === 'direct' ? tell(server, { type: 'mod', action: 'kick', user: person.user }) : ask(server, `/api/rooms/${room}/voice/${person.user}`, { method: 'DELETE' })).catch(complain), true)}
     </ContextMenu>
   )
 }

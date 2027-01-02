@@ -13,6 +13,7 @@ import { type Device, type Ended, type FromVoice, type Hold, LOUDEST, QUIETEST, 
 import { type Chain, chain, Filter } from './noise'
 import { play, setOwn } from './sounds'
 import { speakersOf } from './speakers'
+import { cutOff, pause } from './ways'
 
 const APP = ['http://tauri.localhost', 'tauri://localhost', ...(import.meta.env.DEV || import.meta.env.MODE === 'bridge' ? ['http://127.0.0.1:5173'] : [])]
 const parentOrigin = location.ancestorOrigins?.[0]
@@ -25,7 +26,12 @@ const SHARE = /^u([1-9]\d*)-share$/
 const uid = (p: Participant, shape = VOICE) => Number(shape.exec(p.identity)?.[1] ?? 0)
 
 /** Being in voice: over the server, directly, or both. */
-type Call = { room: Room | null; mesh: Mesh | null; mic: LocalAudioTrack | null }
+type Call = {
+  room: Room | null; mesh: Mesh | null; mic: LocalAudioTrack | null
+  /** Where being in voice doesn't hang on the server: the room is then only there once it is
+   *  connected to. This is the one being tried, whether one was, how often, and what is next. */
+  both: boolean; trying: Room | null; settled: boolean; tries: number; again: number
+}
 let call: Call | null = null
 let watching: { user: number; room?: Room; screen?: Screen; sound?: HTMLAudioElement } | null = null
 let sound: Sound = { echo: true, noise: true, gain: true, hold: 'auto' }
@@ -47,10 +53,14 @@ const capture = () => ({
   voiceIsolation: false,
 })
 
-/** `mixed` for sound that can be made louder than it comes in, which an audio element can't. */
-function newRoom(mixed: boolean) {
+/** `mixed` for sound that can be made louder than it comes in, which an audio element can't. With a
+ *  context of ours for that, the microphone outlives the room: others get it directly. LiveKit would
+ *  stop it, and take the context away that it is filtered with. */
+function newRoom(mixed: boolean | AudioContext) {
+  const ours = mixed instanceof AudioContext
   return new Room({
-    adaptiveStream: false, dynacast: false, disconnectOnPageLeave: true, webAudioMix: mixed,
+    adaptiveStream: false, dynacast: false, disconnectOnPageLeave: true, webAudioMix: ours ? { audioContext: mixed } : mixed,
+    stopLocalTrackOnUnpublish: !ours,
     audioCaptureDefaults: capture(),
     audioOutput: speakers.ask(sound.speaker) ? { deviceId: speakers.ask(sound.speaker) } : undefined,
     // Silence isn't sent, and each packet carries the one before in case it gets lost.
@@ -111,7 +121,8 @@ async function openMic(mine: Call) {
     if (muted) await mic.mute()
     mine.mic?.stop()
     mine.mic = mic
-    await mine.room?.localParticipant.publishTrack(mic)
+    if (mine.both) void publish(mine)
+    else await mine.room?.localParticipant.publishTrack(mic)
     // Changed while it was being opened.
     if (muted !== mic.isMuted) await setMuted(muted)
     say({ is: 'mic', ok: true })
@@ -121,13 +132,61 @@ async function openMic(mine: Call) {
   }
 }
 
+/** Over the server too, once there is both a microphone and a way there. */
+async function publish(mine: Call) {
+  const { room, mic } = mine
+  if (room && mic) await room.localParticipant.publishTrack(mic).catch((e) => console.warn('voice: not sent to the server:', e))
+}
+
+/** The server's way, beside the direct ones, for those these don't get to. Its ports may be closed,
+ *  or this PC's network may not let it out to them: nobody waits for it, and nothing ends with it. */
+async function reach(mine: Call, url?: string, token?: string) {
+  const current = () => call === mine
+  if (!current() || mine.room || mine.trying) return
+  if (!url || !token) return unreached(mine)
+  const room = mine.trying = newRoom(ears?.context ?? true)
+  room.on(RoomEvent.Disconnected, (reason) => {
+    // Before it is connected, that is told below.
+    if (!current() || mine.room !== room) return
+    mine.room = null
+    const ended = why(reason)
+    if (ended === 'lost') return unreached(mine)
+    void leave()
+    say({ is: 'voice', state: 'ended', why: ended })
+  })
+  for (const e of [RoomEvent.ParticipantConnected, RoomEvent.ParticipantActive, RoomEvent.ParticipantDisconnected] as const) room.on(e, meshChanged)
+  const on = await room.connect(url, token, { autoSubscribe: false }).then(() => true, (e) => void console.warn('voice: no way over the server:', e))
+  if (mine.trying === room) mine.trying = null
+  if (!current()) return void room.disconnect()
+  if (!on) return unreached(mine)
+  mine.room = room
+  mine.settled = true
+  mine.tries = 0
+  say({ is: 'server', on: true })
+  hear(room)
+  meshChanged()
+  const speaker = speakers.ask(sound.speaker)
+  if (speaker) await room.switchActiveDevice('audiooutput', speaker).catch(() => {})
+  await publish(mine)
+}
+
+function unreached(mine: Call) {
+  mine.settled = true
+  say({ is: 'server', on: false })
+  meshChanged()
+}
+
+/** Whom the server gets this PC's voice to, and theirs here. One who is still connecting to it may not. */
+const overServer = (room: Room | null) => new Set([...room?.remoteParticipants.values() ?? []].filter((p) => p.isActive).map((p) => uid(p)))
+
 async function join(m: Extract<ToVoice, { do: 'join' }>) {
   await leave()
   ;({ sound, muted, deaf, volumes } = m)
   const { direct, url, token } = m
-  const room = url && token ? newRoom(true) : null
+  const both = !!m.both && !!direct
+  const room = url && token && !both ? newRoom(true) : null
   const mesh = direct ? new Mesh(direct.me, direct.stun, (to, data) => say({ is: 'signal', to, data }), loud, meshChanged) : null
-  const mine: Call = call = { room, mesh, mic: null }
+  const mine: Call = call = { room, mesh, mic: null, both, trying: null, settled: !both, tries: 0, again: 0 }
   const current = () => call === mine
   if (room) {
     room.on(RoomEvent.Reconnecting, () => current() && say({ is: 'voice', state: 'reconnecting' }))
@@ -158,6 +217,7 @@ async function join(m: Extract<ToVoice, { do: 'join' }>) {
   startEars()
   say({ is: 'voice', state: 'connected' })
   mesh?.people(direct!.people)
+  if (both) void reach(mine, url, token)
   await openMic(mine)
 }
 
@@ -166,7 +226,9 @@ async function leave() {
   call = null
   apart = ''
   unwatch()
+  clearTimeout(old?.again)
   old?.mesh?.close()
+  void old?.trying?.disconnect()
   await old?.room?.disconnect()
   old?.mic?.stop()
 }
@@ -186,10 +248,19 @@ function setVolumes() {
 let apart = ''
 function meshChanged() {
   takeAll()
-  if (!call?.mesh || call.room) return
-  const users = call.mesh.apart()
+  const mine = call
+  if (!mine?.mesh || (mine.room && !mine.both)) return
+  // Whether anyone is connected isn't known from the server's way yet.
+  if (!mine.settled) void line()
+  const users = cutOff(mine.mesh.apart(), mine.settled, overServer(mine.room))
   if (users.join() !== apart) say({ is: 'apart', users })
   apart = users.join()
+  if (!users.length || !mine.both || mine.room || mine.trying || mine.again) return
+  mine.again = window.setTimeout(() => {
+    // Unless they got through meanwhile. The next one who doesn't starts this anew.
+    if (call === mine && apart) say({ is: 'pass' })
+    else mine.again = 0
+  }, 1000 * pause(mine.tries++))
 }
 
 // ---- who is talking -----------------------------------------------------------------------
@@ -268,6 +339,8 @@ function listenIn() {
 
 /** How long a screen may take to come to the server again. */
 const COMES_BACK = 12000
+/** And to come there at all: whoever shares it sends it there when asked, if they can. */
+const COMES = 25000
 
 async function watch(m: Extract<ToVoice, { do: 'watch' }>) {
   unwatch()
@@ -278,7 +351,7 @@ async function watch(m: Extract<ToVoice, { do: 'watch' }>) {
   const tell = (state: 'waiting' | 'playing' | 'reconnecting') => {
     if (current()) say({ is: 'watch', state, user: m.user, width: screen.videoWidth || undefined, height: screen.videoHeight || undefined })
   }
-  const end = (reason: Ended | 'over' | 'direct') => {
+  const end = (reason: Ended | 'over' | 'direct' | 'never') => {
     if (!current()) return
     unwatch()
     say({ is: 'watch', state: 'ended', user: m.user, why: reason })
@@ -286,7 +359,7 @@ async function watch(m: Extract<ToVoice, { do: 'watch' }>) {
   screen.onplaying = screen.onresize = () => tell('playing')
   tell('waiting')
   if ('stun' in m) {
-    mine.screen = new Screen(m.user, m.stun, (data) => say({ is: 'signal', to: m.user, data }), {
+    mine.screen = new Screen(m.user, m.stun, m.only, (data) => say({ is: 'signal', to: m.user, data }), {
       track: (track) => {
         const stream = new MediaStream([track])
         if (track.kind === 'video') return void (screen.srcObject = stream)
@@ -306,6 +379,7 @@ async function watch(m: Extract<ToVoice, { do: 'watch' }>) {
   room.on(RoomEvent.TrackPublished, take)
   room.on(RoomEvent.TrackSubscribed, (track) => {
     clearTimeout(gone)
+    clearTimeout(late)
     if (track.kind === Track.Kind.Video) track.attach(screen)
     else {
       track.attach()
@@ -314,6 +388,7 @@ async function watch(m: Extract<ToVoice, { do: 'watch' }>) {
   })
   room.on(RoomEvent.TrackUnsubscribed, (track) => track.detach().forEach((e) => { if (e !== screen) e.remove() }))
   let gone = 0
+  let late = 0
   room.on(RoomEvent.ParticipantDisconnected, (p) => {
     if (uid(p, SHARE) !== m.user) return
     if (!m.again) return end('over')
@@ -327,9 +402,10 @@ async function watch(m: Extract<ToVoice, { do: 'watch' }>) {
   try {
     await room.connect(m.url, m.token, { autoSubscribe: false })
   } catch {
-    return end('failed')
+    return end(m.again ? 'never' : 'failed')
   }
   if (!current()) return void room.disconnect()
+  if (m.again) late = window.setTimeout(() => end('never'), COMES)
   for (const p of room.remoteParticipants.values()) for (const pub of p.trackPublications.values()) take(pub as RemoteTrackPublication, p)
 }
 
@@ -461,6 +537,10 @@ function signal(from: number, data: Signal) {
 async function handle(m: ToVoice) {
   switch (m.do) {
     case 'join': return join(m)
+    case 'server':
+      if (!call?.both) return
+      call.again = 0
+      return reach(call, m.url, m.token)
     case 'leave': return leave()
     case 'mute': return setMuted(m.on)
     case 'deafen': deaf = m.on; setVolumes(); setWatchVolume(); return
