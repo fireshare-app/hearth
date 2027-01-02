@@ -1000,6 +1000,32 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_share_from_before_a_crash_is_given_up() {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = Address::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let data = std::env::temp_dir().join(format!("fireshare-share-{:x}", rand::random::<u64>()));
+        let id = Servers::open(&data.join("servers.json"), Box::new(Signed)).add(address, "A", "sam", "fsd_t").unwrap().id;
+        let app = App::new(&data, "Test", Box::new(Signed), Places { helper: PathBuf::new(), data: data.clone(), obs: None }, Arc::new(|_: &str, _: Value| ()));
+        let person = |user: u64, sharing: bool| json!({"user": user, "sharing": sharing});
+        // The server's word of who shares, and whether the app has something to take back.
+        for (voice, gives_up) in [
+            (json!({"3": [person(1, true), person(2, false)]}), true),
+            (json!({"3": [person(1, false), person(2, true)]}), false),
+            (json!({}), false),
+        ] {
+            app.call("rooms_open", json!({"server": id})).await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(listener.accept().await.unwrap().0).await.unwrap();
+            ws.send(Message::text(json!({"type": "hello", "me": {"id": 1}, "voice": voice}).to_string())).await.unwrap();
+            let said = tokio::time::timeout(Duration::from_millis(if gives_up { 10000 } else { 300 }), ws.next()).await;
+            let said = said.ok().map(|m| serde_json::from_str::<Value>(m.unwrap().unwrap().to_text().unwrap()).unwrap());
+            assert_eq!(said, gives_up.then(|| json!({"type": "share", "on": false})), "{voice}");
+        }
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
     /// Private messages are on this PC and nowhere else.
     #[test]
     fn private_messages_outlive_what_goes_wrong_around_them() {

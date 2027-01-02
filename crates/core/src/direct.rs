@@ -46,6 +46,12 @@ impl Lately {
     fn users(&self, room: u64) -> HashSet<u64> {
         self.people(room).filter_map(|p| p["user"].as_u64()).collect()
     }
+
+    /// Whether this account shares a screen, in whichever room.
+    fn shares(&self) -> bool {
+        self.voice.as_object().into_iter().flat_map(|rooms| rooms.values()).filter_map(Value::as_array).flatten()
+            .any(|p| p["user"] == self.me && p["sharing"] == true)
+    }
 }
 
 /// The STUN servers this server names, as "host:port". One inside someone's own network
@@ -110,6 +116,10 @@ impl App {
                     if lately.people(d.room).any(|p| p["user"] == lately.me && p["sharing"] != true) {
                         self.say_shared(&d);
                     }
+                } else if kind == "hello" && lately.shares() {
+                    // From before the app was closed, or stopped while there was no connection. The
+                    // server only does this for the PC that shared it.
+                    self.say(server, json!({"type": "share", "on": false}));
                 }
                 false
             }
