@@ -233,7 +233,7 @@ Fireshare is now running at `http://localhost:8080`, and anyone on your own netw
 
 **To let friends in from outside your network:**
 
-1. Put Fireshare behind HTTPS with a reverse proxy, such as [Caddy](https://caddyserver.com). Hearth refuses to sign in over the internet without it.
+1. Put Fireshare behind HTTPS with a reverse proxy, such as [Caddy](https://caddyserver.com). Hearth refuses to sign in over the internet without it. The proxy has to allow WebSockets, or rooms won't connect: in Nginx Proxy Manager, turn on **Websockets Support** for the proxy host.
 2. Set `DOMAIN` to your address, such as `DOMAIN=clips.example.com`, so shared links work.
 3. Forward ports `7882` (UDP) and `7881` (TCP) in your router to the computer running Fireshare.
 

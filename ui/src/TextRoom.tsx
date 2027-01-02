@@ -12,7 +12,7 @@ import { PinsButton, useShown, type Shown } from './Pins'
 import { PostFiles, Waiting } from './PostFiles'
 import { usePeopleMenu } from './Talks'
 import { EmojiPicker, Reactions, react } from './Reactions'
-import { typingLine } from './rooms'
+import { roomTrouble, typingLine } from './rooms'
 import { RoomDialog } from './Sidebar'
 import { addFiles, addRecording, attach, can, cantWrite, closeFieldNote, complain, dropUpload, go, has, isUnread, liveOf, loadOlder, loadTalk, markRead, note, noteAt, pasted, sendWritten, showField, tell, useLive, useStore, write, writingIn } from './store'
 import type { Attached, Message, Person } from './types'
@@ -406,7 +406,7 @@ export function TextRoom({ server, room: id }: { server: string; room: number })
   const [editing, setEditing] = useState(false)
   const [shown, show] = useShown(server, id)
   const room = live.rooms.find((r) => r.id === id)
-  if (!room) return <main className="page">{live.status === 'connecting' ? <Loading /> : <Empty icon="hash" title="That room is gone" />}</main>
+  if (!room) return <main className="page">{live.status === 'connecting' ? <Loading /> : roomTrouble(live) ? <Empty icon="warn" title="Rooms can't connect" /> : <Empty icon="hash" title="That room is gone" />}</main>
   return (
     <>
       <main className="page chat">

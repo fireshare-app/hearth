@@ -512,7 +512,7 @@ impl App {
                 rooms::Event::Message(m) if app.direct_news(&server, &m) || app.private_news(&server, &m) => return,
                 rooms::Event::Message(m) => json!({"server": server, "is": "message", "message": m}),
                 rooms::Event::Online => json!({"server": server, "is": "online"}),
-                rooms::Event::Offline => json!({"server": server, "is": "offline"}),
+                rooms::Event::Offline { blocked } => json!({"server": server, "is": "offline", "blocked": blocked}),
                 rooms::Event::NoRooms => json!({"server": server, "is": "no_rooms"}),
                 rooms::Event::SignedOut => return app.over(&server, &mine),
             };
