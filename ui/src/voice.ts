@@ -3,7 +3,8 @@
 import { useSyncExternalStore } from 'react'
 import { type Chime, type Device, type Ended, type FromVoice, type Hold, QUIETEST, type Signal, type Sound, type ToVoice } from '../voice/messages'
 import { call, failure, host, listen, MAC, type OutWindow, VOICE } from './bridge'
-import type { InVoice, Message, Route } from './types'
+import type { InVoice, Me, Message, Route } from './types'
+import { leftover } from './leftover'
 import { mentions, spoken } from './mentions'
 import { noticesOf, tells } from './notices'
 import { fileOf, isOn, keepFile, loudOf, MOST } from './sounds'
@@ -81,6 +82,7 @@ export async function join(server: string, room: number, andWatch: number | null
   if (v.state !== 'off') await leave(true)
   wanted = andWatch
   set({ server, room, state: 'joining', speaking: [], ms: null, over: null, apart: [], mic: 'ok', watching: null })
+  holdPlace(server)
   tries = 0
   setTimeout(() => {
     if (isReady || v.state === 'off') return
@@ -142,6 +144,31 @@ function again() {
   setTimeout(() => void enter(), 1000 * Math.min(tries * 2, 10))
 }
 
+/** Held for as long as this window is in voice. Hearth for Linux can have two windows, which are one
+ *  device to the server, and the one that isn't in voice must not give up the other's place. */
+const placeOf = (server: string) => `voice ${server}`
+let letGo = () => {}
+function holdPlace(server: string) {
+  const over = new Promise<void>((done) => { letGo = done })
+  void navigator.locks?.request(placeOf(server), () => over)
+}
+
+/** Takes back what the server still has of this app from before, and isn't so any more. */
+async function tidyUp(server: string, voice: Record<number, InVoice[]>, me?: number) {
+  const inVoice = () => v.server === server
+  const before = inVoice()
+  // While a room is only being joined, what there is may be another PC's. It is looked at again once in it.
+  if (before && !was) return
+  const old = leftover(voice, me, before, [...direct.values()].filter((d) => d.server === server).map((d) => d.user))
+  if (!old.length) return
+  if (!before) {
+    const { held } = await navigator.locks?.query() ?? {}
+    // A room may have been joined meanwhile.
+    if (inVoice() || held?.some((l) => l.name === placeOf(server))) return
+  }
+  for (const m of old) void tell(server, m).catch(() => {})
+}
+
 /** `quiet` when another room is joined right after, which has a sound of its own. */
 function off(quiet = false) {
   if (!quiet && was) chime('disconnected')
@@ -154,6 +181,7 @@ function off(quiet = false) {
   say({ do: 'leave' })
   if (onlyDirect && v.server) void tell(v.server, { type: 'voice', on: false }).catch(() => {})
   onlyDirect = false
+  letGo()
   host.inVoice(false)
   set({ server: null, room: null, state: 'off', speaking: [], watching: null, ms: null, over: null, apart: [], talking: false })
 }
@@ -432,6 +460,7 @@ function directNews(server: string, m: NonNullable<News['message']>) {
       sayVoice()
       set({ state: 'on' })
     }
+    void tidyUp(server, m.voice ?? {}, m.me?.id)
   }
   if (server !== v.server || !v.room) return
   const here = m.voice?.[v.room] ?? []
@@ -465,7 +494,7 @@ function sayMention(server: string, m: Message) {
 }
 
 let last = 0
-type News = { server: string; is: string; message?: { type: string; message?: Message; voice?: Record<number, InVoice[]>; from?: number; data?: Signal; why?: string; text?: string } }
+type News = { server: string; is: string; message?: { type: string; message?: Message; voice?: Record<number, InVoice[]>; me?: Me; from?: number; data?: Signal; why?: string; text?: string } }
 function roomsNews({ server, is, message: m }: News) {
   // Whoever came or went while the server couldn't be reached isn't news once it can.
   if (is === 'offline' && server === v.server) {
@@ -537,7 +566,9 @@ export function begin() {
           host.inVoice(true)
           if (!was) {
             was = true
-            there = v.server ? others(liveOf(get(), v.server).voice) : null
+            const { voice, me } = liveOf(get(), v.server)
+            there = v.server ? others(voice) : null
+            if (v.server) void tidyUp(v.server, voice, me?.id)
             chime('connected')
           }
           set({ state: 'on' })
