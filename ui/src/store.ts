@@ -7,6 +7,7 @@ import { forgetKept } from './kept'
 import { spaced } from './marks'
 import { mentions } from './mentions'
 import { type Kept, withNotices } from './notices'
+import { goneFrom, without } from './rooms'
 import type { Attached, Game, InVoice, Me, Message, Person, Room, Route, Server, Uploader } from './types'
 
 /** `message`: one to bring into view there. */
@@ -370,6 +371,19 @@ type Incoming = {
 
 const pending = new Map<string, (error: string | null) => void>()
 
+/** Takes up which rooms there are. What was kept of a deleted one goes with it, also what was being
+ *  written there: an older server gives its number to the next room, which would show all of it. */
+function roomsNow(id: string, rooms: Room[]) {
+  const l = liveOf(state, id)
+  const gone = goneFrom(l.rooms, rooms)
+  if (!gone.length) return setLive(id, { rooms })
+  setLive(id, { rooms, talk: without(l.talk, gone), newest: without(l.newest, gone), read: without(l.read, gone), mentions: without(l.mentions, gone), typing: without(l.typing, gone), pins: without(l.pins, gone) })
+  set({
+    writing: Object.fromEntries(Object.entries(state.writing).filter(([at]) => !gone.some((room) => at === `${id}/${room}`))),
+    sending: state.sending.filter((s) => s.server !== id || !s.inRoom || !gone.includes(s.postTo!) || (s.state !== 'added' && s.state !== 'draft')),
+  })
+}
+
 function heard(id: string, is: string, m?: Incoming) {
   if (is === 'offline') {
     pending.forEach((done) => done('Not sent: the server can\'t be reached.'))
@@ -384,10 +398,11 @@ function heard(id: string, is: string, m?: Incoming) {
   switch (m.type) {
     case 'hello':
       if (liveOf(state, id).status === 'offline') void refresh(id)
-      setLive(id, { status: 'online', me: m.me ?? null, rooms: m.rooms ?? [], people: m.people ?? [], voice: m.voice ?? {}, routes: m.routes ?? NOTHING.routes, stun: m.stun ?? [] })
+      roomsNow(id, m.rooms ?? [])
+      setLive(id, { status: 'online', me: m.me ?? null, people: m.people ?? [], voice: m.voice ?? {}, routes: m.routes ?? NOTHING.routes, stun: m.stun ?? [] })
       if (left) sayLeft(id)
       return void catchUp(id)
-    case 'rooms': return setLive(id, { rooms: m.rooms ?? [] })
+    case 'rooms': return roomsNow(id, m.rooms ?? [])
     case 'people': return setLive(id, { people: m.people ?? [] })
     case 'voice': return setLive(id, { voice: m.voice ?? {} })
     case 'me': return setLive(id, { me: m.me ?? null })
@@ -471,7 +486,8 @@ export async function loadTalk(id: string, room: number) {
   during.add(now)
   try {
     const p = await ask<Pageful>(id, `/api/rooms/${room}/messages`)
-    setLive(id, (l) => ({ talk: { ...l.talk, [room]: { list: p.messages, quoted: quotes(p), more: p.more, loaded: true } } }))
+    // The room can have been deleted while they were on their way.
+    setLive(id, (l) => (l.rooms.some((r) => r.id === room) ? { talk: { ...l.talk, [room]: { list: p.messages, quoted: quotes(p), more: p.more, loaded: true } } } : {}))
   } finally { during.delete(now) }
   for (const m of now.said) heard(id, 'message', m)
 }
@@ -480,7 +496,7 @@ export async function loadOlder(id: string, room: number) {
   if (!talk?.more || !talk.list.length) return
   const p = await ask<Pageful>(id, `/api/rooms/${room}/messages`, { query: { before: String(talk.list[0].id) } })
   // Asked for twice at once, by scrolling and by looking for a message, it comes twice.
-  setLive(id, (l) => ({ talk: { ...l.talk, [room]: { ...l.talk[room], list: [...p.messages.filter((m) => m.id < l.talk[room].list[0].id), ...l.talk[room].list], quoted: { ...quotes(p), ...l.talk[room].quoted }, more: p.more } } }))
+  setLive(id, (l) => (l.talk[room]?.list.length ? { talk: { ...l.talk, [room]: { ...l.talk[room], list: [...p.messages.filter((m) => m.id < l.talk[room].list[0].id), ...l.talk[room].list], quoted: { ...quotes(p), ...l.talk[room].quoted }, more: p.more } } } : {}))
 }
 
 export const tell = (server: string, message: object) => call<boolean>('rooms_send', { server, message })

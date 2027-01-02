@@ -12,6 +12,7 @@ import { PinsButton, useShown, type Shown } from './Pins'
 import { PostFiles, Waiting } from './PostFiles'
 import { usePeopleMenu } from './Talks'
 import { EmojiPicker, Reactions, react } from './Reactions'
+import { typingLine } from './rooms'
 import { RoomDialog } from './Sidebar'
 import { addFiles, addRecording, attach, can, cantWrite, closeFieldNote, complain, dropUpload, go, has, isUnread, liveOf, loadOlder, loadTalk, markRead, note, noteAt, pasted, sendWritten, showField, tell, useLive, useStore, write, writingIn } from './store'
 import type { Attached, Message, Person } from './types'
@@ -394,8 +395,8 @@ function Typing({ server, room }: { server: string; room: number }) {
   const live = useLive(server)
   const [, tick] = useState(0)
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 1500); return () => clearInterval(t) }, [])
-  const names = Object.entries(live.typing[room] ?? {}).filter(([, at]) => Date.now() - at < 5000).map(([id]) => live.people.find((p) => p.id === +id)?.name).filter(Boolean)
-  return <p className="typing" aria-live="polite">{names.length === 1 ? `${names[0]} is typing` : names.length > 1 ? `${names.length} people are typing` : ''}</p>
+  const names = Object.entries(live.typing[room] ?? {}).filter(([, at]) => Date.now() - at < 5000).flatMap(([id]) => live.people.find((p) => p.id === +id)?.name ?? [])
+  return <p className="typing" aria-live="polite">{typingLine(names)}</p>
 }
 
 export function TextRoom({ server, room: id }: { server: string; room: number }) {
